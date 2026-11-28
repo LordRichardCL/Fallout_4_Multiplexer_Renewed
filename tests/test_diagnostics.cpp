@@ -6,6 +6,7 @@
 
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
+#include "diagnostics/StartupRefs.hpp"
 #include "util/Binary.hpp"
 
 #include <cstdio>
@@ -642,4 +643,31 @@ TEST(overwritten_changes_names_the_later_plugins)
     const auto none = findOverwrittenChanges(s, nullptr, "Skills.esp");
     CHECK(none.found && !none.analysed);
     CHECK(formatOverwrittenChanges(s, none, "Skills.esp").find("has not run yet") != std::string::npos);
+}
+
+TEST(startup_refs_counts_placed_references_from_headers_up_to_a_record)
+{
+    using namespace fo4mx::fixtures;
+    const auto dir = tempDir("startup_refs");
+    // Own index 01 (one master): a new interior cell with two persistent and one temporary reference,
+    // and an override of a master's reference.
+    writePlugin(dir / "Refs.esp", {"Fallout4.esm"},
+                {record("CELL", 0x01000800, {zs("EDID", "TestCell")}),
+                 record("REFR", 0x01000801, {u32("NAME", 0x0000003B)}, fo4mx::RecordFlags::Persistent),
+                 record("REFR", 0x01000802, {u32("NAME", 0x0000003B)}, fo4mx::RecordFlags::Persistent),
+                 record("REFR", 0x01000803, {u32("NAME", 0x0000003B)}),
+                 record("REFR", 0x00012345, {u32("NAME", 0x0000003B)})});
+    const auto all = fo4mx::diagnostics::countPluginRefs(dir / "Refs.esp");
+    CHECK(all.found);
+    CHECK_EQ(all.masters, 1u);
+    CHECK_EQ(all.all.records, uint64_t(5));
+    CHECK_EQ(all.all.newRecords, uint64_t(4));
+    CHECK_EQ(all.all.newRefs, uint64_t(3));
+    CHECK_EQ(all.all.newPersistent, uint64_t(2));
+    CHECK_EQ(all.all.overrideRefs, uint64_t(1));
+    const auto upTo = fo4mx::diagnostics::countPluginRefs(dir / "Refs.esp", 0x000802);
+    CHECK(upTo.stopFound);
+    CHECK_EQ(upTo.beforeStop.newRefs, uint64_t(1)); // 0801 only: the stop record itself is not counted
+    CHECK_EQ(upTo.beforeStop.records, uint64_t(2));
+    CHECK(fo4mx::diagnostics::formatRefCounts(std::vector<fo4mx::diagnostics::PluginRefCounts>{all}).find("Refs.esp\t1\t0\t0") != std::string::npos);
 }

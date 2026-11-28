@@ -14,6 +14,7 @@
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "diagnostics/StartupCheck.hpp"
+#include "diagnostics/StartupRefs.hpp"
 #include "util/FileTransaction.hpp"
 #include "reference/FormIdReference.hpp"
 #include "engine/ReferenceIndex.hpp"
@@ -103,6 +104,12 @@ Usage:
                                             no message, and the MCM menus whose requirement was
                                             relinked. With --build and --f4se-log (the load order the
                                             game had) no scan is needed and <install> may be "none"
+  fo4mx startup-refs <install> [--at Plugin.esp:FORMID] [--out FILE]
+                                            count the placed references of every active plugin in
+                                            load order (record headers only, nothing is changed),
+                                            and with --at the counts inside that plugin up to that
+                                            record; writes a table (default Multiplexer_StartupRefs.tsv
+                                            in the current folder) for a support request
   fo4mx crash-log [Crash-*.log] [--formmap <export>\\Data\\Multiplexer_FormMap.tsv]
                                             name the original mods behind a Buffout 4 crash log
                  delete exports in the output folder beyond the newest N (default
@@ -886,6 +893,55 @@ int cmdSwitchBack(const Args& a)
     return 0;
 }
 
+// Placed references of every active plugin in load order, for finding where the game stops creating them.
+int cmdStartupRefs(const Args& a)
+{
+    auto cfg = makeConfig(a);
+    const auto install = resolveInstall(cfg.install);
+    std::string atPlugin;
+    std::optional<uint32_t> atId;
+    if (a.has("--at")) {
+        const std::string at = a.get("--at");
+        const auto colon = at.rfind(':');
+        if (colon == std::string::npos)
+            throw std::runtime_error("startup-refs: --at takes Plugin.esp:FORMID");
+        atPlugin = toLower(at.substr(0, colon));
+        atId = static_cast<uint32_t>(std::stoul(at.substr(colon + 1), nullptr, 16)) & 0xFFFFFFu;
+    }
+    // Where a plugin's file is: MO2's overwrite, then its mods from the highest priority, then Data.
+    std::vector<std::filesystem::path> dirs;
+    if (!install.overwritePath.empty())
+        dirs.push_back(install.overwritePath);
+    for (auto it = install.mods.rbegin(); it != install.mods.rend(); ++it)
+        if (it->enabled)
+            dirs.push_back(it->path);
+    dirs.push_back(install.dataPath);
+    std::vector<diagnostics::PluginRefCounts> rows;
+    for (const auto& e : install.plugins) {
+        if (!e.active && !e.implicit)
+            continue;
+        std::filesystem::path file;
+        for (const auto& d : dirs)
+            if (std::error_code ec; std::filesystem::exists(d / utf8ToPath(e.name), ec)) {
+                file = d / utf8ToPath(e.name);
+                break;
+            }
+        diagnostics::PluginRefCounts r;
+        if (!file.empty()) {
+            const bool stopHere = atId && toLower(e.name) == atPlugin;
+            r = diagnostics::countPluginRefs(file, stopHere ? atId : std::nullopt);
+        }
+        r.name = e.name;
+        std::fprintf(stderr, "%-60s %10llu references\n", e.name.c_str(), static_cast<unsigned long long>(r.all.newRefs));
+        rows.push_back(std::move(r));
+    }
+    const auto out = utf8ToPath(a.get("--out", "Multiplexer_StartupRefs.tsv"));
+    std::ofstream f(out, std::ios::binary);
+    f << diagnostics::formatRefCounts(rows);
+    std::printf("Wrote %s (%zu plugins)\n", pathToUtf8(out).c_str(), rows.size());
+    return 0;
+}
+
 int cmdFormId(const Args& a)
 {
     if (a.positional.size() < 2)
@@ -1158,6 +1214,8 @@ int main(int argc, char** argv)
             return cmdStartupCheck(a);
         if (a.command == "crash-log")
             return cmdCrashLog(a);
+        if (a.command == "startup-refs")
+            return cmdStartupRefs(a);
         if (a.command == "switch-back")
             return cmdSwitchBack(a);
         if (a.command == "clean-outputs")

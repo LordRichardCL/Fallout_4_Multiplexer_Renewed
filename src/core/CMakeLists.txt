@@ -73,6 +73,7 @@ add_library(fo4mx_core STATIC
     diagnostics/PapyrusLog.cpp
     diagnostics/SaveGame.cpp
     diagnostics/StartupCheck.cpp
+    diagnostics/StartupRefs.cpp
     assets/BcDecode.cpp
     engine/FieldModel.cpp
     engine/MergeEngine.cpp
