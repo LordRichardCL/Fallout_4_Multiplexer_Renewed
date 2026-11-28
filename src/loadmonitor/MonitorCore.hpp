@@ -69,6 +69,22 @@ inline bool underData(std::string_view lowerPath, std::string_view lowerDataDir)
     return !d.empty() && p.rfind(d, 0) == 0;
 }
 
+// One key per file however the game spells its path: the game names the same plugin "DATA\\x.esp",
+// "E:\\...\\DATA\\x.esp" and "E:/.../DATA/x.esp". Lower case, backslashes, relative to the game folder
+// when inside Data.
+inline std::string fileKey(std::string_view path, std::string_view lowerDataDir)
+{
+    std::string p = lowerAscii(path);
+    std::replace(p.begin(), p.end(), '/', '\\');
+    while (p.rfind(".\\", 0) == 0)
+        p.erase(0, 2);
+    std::string d(lowerDataDir);
+    std::replace(d.begin(), d.end(), '/', '\\');
+    if (!d.empty() && p.rfind(d, 0) == 0)
+        p = "data\\" + p.substr(d.size());
+    return p;
+}
+
 inline FileKind classify(std::string_view path, std::string_view lowerDataDir)
 {
     const std::string p = lowerAscii(path);
@@ -218,10 +234,17 @@ struct TrackedFile {
 // touch only atomics, so the game's reading threads do not wait for each other.
 class FileTable {
 public:
+    explicit FileTable(std::string lowerDataDir = {}) : dataDir_(std::move(lowerDataDir)) {}
+    void setDataDir(std::string lowerDataDir)
+    {
+        std::unique_lock<std::shared_mutex> lock(m_);
+        dataDir_ = std::move(lowerDataDir);
+    }
+
     TrackedFile* opened(std::uintptr_t handle, const std::string& path, FileKind kind, std::uint64_t size)
     {
         std::unique_lock<std::shared_mutex> lock(m_);
-        const std::string key = lowerAscii(path);
+        const std::string key = fileKey(path, dataDir_);
         auto it = byPath_.find(key);
         TrackedFile* f = nullptr;
         if (it == byPath_.end()) {
@@ -294,6 +317,7 @@ public:
 
 private:
     mutable std::shared_mutex m_;
+    std::string dataDir_;
     std::deque<std::unique_ptr<TrackedFile>> files_;
     std::unordered_map<std::string, TrackedFile*> byPath_;
     std::unordered_map<std::uintptr_t, TrackedFile*> byHandle_;

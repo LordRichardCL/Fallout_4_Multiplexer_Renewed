@@ -34,12 +34,14 @@
 #endif
 #include <windows.h>
 #include <shlobj.h>
+#include <tlhelp32.h>
 
 #include <atomic>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace {
@@ -47,8 +49,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 1, 0);
-constexpr const char* kVersionText = "0.1.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 2, 0);
+constexpr const char* kVersionText = "0.2.0";
 constexpr const char* kName = "MultiplexerLoadMonitor";
 
 // Settings, from MultiplexerLoadMonitor.ini beside the DLL ([Monitor] section); all optional.
@@ -59,6 +61,7 @@ struct Config {
     bool menus = true;         // register the Scaleform callback to see menu movies being created
     long long quietMs = 15000; // no observed activity for this long while loading: a log note
     long long summaryMs = 5000;
+    bool threads = true;       // sample the game's threads during a silence
 } g_cfg;
 
 HMODULE g_module = nullptr;
@@ -82,6 +85,9 @@ std::atomic<unsigned> g_failedOpens{0};
 std::atomic<unsigned> g_looseOpens{0};
 std::atomic<bool> g_sawArchive{false}, g_sawPlugin{false};
 f4se_abi::PluginHandle g_handle = f4se_abi::kPluginHandleInvalid;
+DWORD g_mainThread = 0;   // the thread F4SE loads plugins on: the game's main thread
+DWORD g_dataThread = 0;   // the thread that sent GameDataReady (the game's data loader)
+DWORD g_watchThread = 0;
 
 using CreateFileW_t = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileA_t = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -194,6 +200,7 @@ void readConfig()
     g_cfg.trackReads = GetPrivateProfileIntW(L"Monitor", L"TrackReads", 1, file.c_str()) != 0;
     g_cfg.menus = GetPrivateProfileIntW(L"Monitor", L"MenuMovies", 1, file.c_str()) != 0;
     g_cfg.quietMs = 1000LL * std::max(5, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"QuietSeconds", 15, file.c_str())));
+    g_cfg.threads = GetPrivateProfileIntW(L"Monitor", L"ThreadSamples", 1, file.c_str()) != 0;
     g_cfg.summaryMs = 1000LL * std::max(1, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"SummarySeconds", 5, file.c_str())));
 }
 
@@ -386,6 +393,7 @@ void onMessage(Msg::Message* msg)
             log("F4SE message PostPostLoad" + thread);
             break;
         case Msg::kGameDataReady:
+            g_dataThread = GetCurrentThreadId();
             if (msg->data) {
                 g_dataReady.store(true);
                 milestone("Game data ready", "F4SE message GameDataReady: the game has loaded its plugins" + thread);
@@ -465,6 +473,177 @@ bool onMenu(void*, void*)
     return true;
 }
 
+// ---- thread samples during a silence ----------------------------------------------------------------
+// When nothing has been observed for a while, which threads use CPU, and where the main thread (and the
+// busiest others) are in the code, as module+offset like a crash log: spinning inside Fallout4.exe,
+// waiting in Windows, or inside a mod's DLL. A thread is suspended only for the moment its registers are
+// read (nothing is allocated and no lock is taken while it is suspended); its stack is walked after it
+// runs again, guarded against bad memory. This reads; it changes nothing.
+
+std::string where(DWORD64 address)
+{
+    HMODULE m = nullptr;
+    char buf[320];
+    if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCWSTR>(address), &m) &&
+        m) {
+        wchar_t path[MAX_PATH];
+        const DWORD n = GetModuleFileNameW(m, path, MAX_PATH);
+        std::snprintf(buf, sizeof(buf), "%s+0x%llX", fileName(utf8(std::wstring(path, n))).c_str(),
+                      static_cast<unsigned long long>(address - reinterpret_cast<DWORD64>(m)));
+    } else {
+        std::snprintf(buf, sizeof(buf), "0x%llX (no module)", static_cast<unsigned long long>(address));
+    }
+    return buf;
+}
+
+bool capture(DWORD tid, CONTEXT& ctx)
+{
+    HANDLE h = OpenThread(THREAD_SUSPEND_RESUME | THREAD_GET_CONTEXT | THREAD_QUERY_INFORMATION, FALSE, tid);
+    if (!h)
+        return false;
+    bool ok = false;
+    if (SuspendThread(h) != static_cast<DWORD>(-1)) {
+        ctx.ContextFlags = CONTEXT_FULL;
+        ok = GetThreadContext(h, &ctx) != 0;
+        ResumeThread(h);
+    }
+    CloseHandle(h);
+    return ok;
+}
+
+#ifdef _MSC_VER
+// Return addresses from a captured context, outermost last. Only reads the stack above the captured
+// stack pointer (never the guard page below it) and stops at anything implausible.
+int walkStack(CONTEXT* ctx, DWORD64* frames, int max)
+{
+    int n = 0;
+    const DWORD64 low = ctx->Rsp, high = ctx->Rsp + 8 * 1024 * 1024;
+    __try {
+        while (n < max && ctx->Rip) {
+            frames[n++] = ctx->Rip;
+            DWORD64 image = 0;
+            PRUNTIME_FUNCTION fn = RtlLookupFunctionEntry(ctx->Rip, &image, nullptr);
+            const DWORD64 sp = ctx->Rsp;
+            if (!fn) {
+                if (sp < low || sp + 8 > high)
+                    break;
+                ctx->Rip = *reinterpret_cast<DWORD64*>(sp);
+                ctx->Rsp = sp + 8;
+            } else {
+                PVOID handler = nullptr;
+                DWORD64 establisher = 0;
+                RtlVirtualUnwind(UNW_FLAG_NHANDLER, image, ctx->Rip, fn, ctx, &handler, &establisher, nullptr);
+            }
+            if (ctx->Rsp <= sp || ctx->Rsp < low || ctx->Rsp >= high)
+                break;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return n;
+}
+#endif
+
+std::string stackText(DWORD tid)
+{
+    alignas(16) CONTEXT ctx{};
+    if (!capture(tid, ctx))
+        return "could not be read";
+#ifdef _MSC_VER
+    DWORD64 frames[24];
+    const int n = walkStack(&ctx, frames, 24);
+    std::string s;
+    for (int i = 0; i < n; ++i)
+        s += (i ? " <- " : "") + where(frames[i]);
+    return s.empty() ? where(ctx.Rip) : s;
+#else
+    return where(ctx.Rip);
+#endif
+}
+
+// CPU time (100 ns units) of every thread of the game.
+std::unordered_map<DWORD, unsigned long long> threadTimes()
+{
+    std::unordered_map<DWORD, unsigned long long> out;
+    const DWORD pid = GetCurrentProcessId();
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    if (snap == INVALID_HANDLE_VALUE)
+        return out;
+    THREADENTRY32 te{};
+    te.dwSize = sizeof(te);
+    for (BOOL more = Thread32First(snap, &te); more; more = Thread32Next(snap, &te)) {
+        if (te.th32OwnerProcessID != pid)
+            continue;
+        if (HANDLE h = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, te.th32ThreadID)) {
+            FILETIME c, e, k, u;
+            if (GetThreadTimes(h, &c, &e, &k, &u))
+                out[te.th32ThreadID] =
+                    ((static_cast<unsigned long long>(k.dwHighDateTime) << 32) | k.dwLowDateTime) +
+                    ((static_cast<unsigned long long>(u.dwHighDateTime) << 32) | u.dwLowDateTime);
+            CloseHandle(h);
+        }
+    }
+    CloseHandle(snap);
+    return out;
+}
+
+void sampleThreads()
+{
+    struct Usage {
+        DWORD tid;
+        unsigned long long delta;
+    };
+    const auto before = threadTimes();
+    const long long t0 = now();
+    Sleep(1000);
+    const auto after = threadTimes();
+    const long long span = std::max(1LL, now() - t0);
+    std::vector<Usage> usage;
+    for (const auto& [tid, total] : after) {
+        const auto it = before.find(tid);
+        usage.push_back({tid, it == before.end() ? 0 : total - std::min(total, it->second)});
+    }
+    std::sort(usage.begin(), usage.end(), [](const Usage& a, const Usage& b) { return a.delta > b.delta; });
+    const auto label = [](DWORD tid) {
+        std::string s = "thread " + std::to_string(tid);
+        if (tid == g_mainThread)
+            s += " (main)";
+        else if (tid == g_dataThread)
+            s += " (data loader)";
+        return s;
+    };
+    const auto percent = [span](unsigned long long delta) {
+        // 100 ns units over span ms: percent of one core.
+        return static_cast<long long>(delta / 100ULL / static_cast<unsigned long long>(span));
+    };
+    {
+        std::string line = "Threads using CPU, measured over " + duration(span) + " (" + std::to_string(usage.size()) +
+                           " threads; 100% = one core):";
+        int shown = 0;
+        for (const auto& u : usage) {
+            if (shown == 6 || percent(u.delta) < 1)
+                break;
+            line += (shown++ ? ", " : " ") + label(u.tid) + " " + std::to_string(percent(u.delta)) + "%";
+        }
+        if (!shown)
+            line += " none (every thread is waiting)";
+        const auto main = std::find_if(usage.begin(), usage.end(), [](const Usage& u) { return u.tid == g_mainThread; });
+        if (main != usage.end())
+            line += "; main thread " + std::to_string(percent(main->delta)) + "%";
+        log(line);
+    }
+    // Where the main thread and the two busiest others are.
+    std::vector<DWORD> look{g_mainThread};
+    for (const auto& u : usage)
+        if (look.size() < 3 && u.tid != g_mainThread && u.tid != g_watchThread && u.tid != GetCurrentThreadId() &&
+            percent(u.delta) >= 5)
+            look.push_back(u.tid);
+    for (const DWORD tid : look)
+        if (tid && tid != GetCurrentThreadId())
+            log("  " + label(tid) + " is at: " + stackText(tid));
+    FlushFileBuffers(g_log);
+}
+
 // ---- watchdog: quiet notes and read summaries -------------------------------------------------------
 
 DWORD WINAPI watchdog(LPVOID)
@@ -491,6 +670,8 @@ DWORD WINAPI watchdog(LPVOID)
                 }
                 if (t >= nextNote) {
                     log(quietLine(s, t), true);
+                    if (g_cfg.threads)
+                        sampleThreads();
                     // 15 s, then every 30 s, growing to every 10 minutes for a long silence.
                     const long long gap = std::min<long long>(600000, std::max<long long>(30000, (t - s.lastActivity) / 2));
                     nextNote = t + gap;
@@ -723,6 +904,8 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         const std::wstring exePath(exe, n);
         g_dataDirW = exePath.substr(0, exePath.find_last_of(L"\\/") + 1) + L"Data\\";
         g_dataDir = lowerAscii(utf8(g_dataDirW));
+        g_files.setDataDir(g_dataDir);
+        g_mainThread = GetCurrentThreadId();
         std::wstring saveFolder = L"Fallout4";
         if (f4se->f4seVersion >= f4se_abi::packVersion(0, 7, 1) && f4se->GetSaveFolderName)
             if (const char* folder = f4se->GetSaveFolderName(); folder && *folder)
@@ -748,7 +931,8 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         log(std::string("Settings: overlay ") + (g_cfg.overlay < 0 ? "auto" : g_cfg.overlay ? "on" : "off") +
             ", loose files " + (g_cfg.looseFiles ? "tracked" : "counted only") + ", reads " +
             (g_cfg.trackReads ? "observed" : "not observed") + ", menu movies " + (g_cfg.menus ? "counted" : "not counted") +
-            ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s");
+            ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s, thread samples " +
+            (g_cfg.threads ? "on" : "off"));
         g_state.stage("F4SE loading plugins", now());
         g_state.completed("F4SEPlugin_Load", now());
 
@@ -780,7 +964,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         log(std::string("F4SE interfaces: messages ") + (messages ? "yes" : "NO") + ", Papyrus callback " +
             (papyrus ? "yes" : "NO") + ", Scaleform callback " + (menus ? "yes" : g_cfg.menus ? "NO" : "off"));
 
-        if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, nullptr))
+        if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, &g_watchThread))
             CloseHandle(t);
         const bool fullScreen = exclusiveFullScreen();
         if (g_cfg.overlay == 1 || (g_cfg.overlay < 0 && !fullScreen)) {

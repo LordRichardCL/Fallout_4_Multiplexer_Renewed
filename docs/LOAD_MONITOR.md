@@ -8,7 +8,7 @@
 ## Install
 
 1. Copy `MultiplexerLoadMonitor.dll` into `Data\F4SE\Plugins\`. It is in the release package.
-2. Optionally, put `MultiplexerLoadMonitor.ini` next to it (see Settings).
+2. Optionally, copy `MultiplexerLoadMonitor.ini` from the package next to it (see Settings).
 3. Start the game through F4SE.
 
 The log is written to `Data\F4SE\Plugins\MultiplexerLoadMonitor.log` and is replaced at each start. If that folder can't be written to, the log goes to `Documents\My Games\Fallout4\F4SE\` instead. Under MO2, files the game writes into `Data` land in the `overwrite` folder.
@@ -57,6 +57,7 @@ The mechanisms were checked against the F4SE source (`PluginAPI.h`, `Hooks_Papyr
   - It hides when another program is in front, and 10 s after the main menu is reached or a save has loaded. After `NewGame` it stays, because no event says the world has loaded.
   - It isn't shown when `Fallout4Prefs.ini` asks for exclusive full screen, because a window over the game can make it leave full screen. Use borderless windowed, or set `Overlay=1`.
 - **Log.** Lines are written without forcing each to disk: Windows keeps written data when the game hangs or is ended. Milestones and watchdog notes are flushed. Times are computed in integer milliseconds, because the game changes the floating-point settings of its threads.
+- **Thread samples** (v0.2). Each silence note is followed by two lines. The first lists which of the game's threads used CPU over one second. The second gives where the main thread, and the two busiest other threads, are in the code: a call stack written as module+offset (`Fallout4.exe+0x…`, `SomeMod.dll+0x…`), like a crash log. This tells you whether the game is computing inside Fallout4.exe, waiting in Windows (`ntdll.dll`, `KERNELBASE.dll`), or inside a mod's DLL. A thread is suspended only long enough to read its registers: nothing is allocated and no lock is taken while it is stopped. Its stack is walked after it runs again, and only the memory above its stack pointer is read, guarded against bad memory. An offset in Fallout4.exe names a place in the game's code. It does not name a mod. `ThreadSamples=0` turns this off.
 - **Shutdown.** When the process exits, a last line is written and the log is closed. If the DLL were ever unloaded before the process ends, the game's imports are put back first.
 
 The overlay shows:
@@ -84,6 +85,7 @@ TrackReads=1        ; 0 = only opens, no read observation
 MenuMovies=1        ; 0 = do not register the Scaleform callback
 QuietSeconds=15     ; no observed activity for this long while loading: a log note
 SummarySeconds=5    ; interval of the read summaries during loads
+ThreadSamples=1     ; with each silence note, log thread CPU use and where the main thread is
 ```
 
 ## Reading the log
@@ -93,6 +95,9 @@ SummarySeconds=5    ; interval of the read summaries during loads
 - `At game data ready: …` gives the totals: archives and plugin files opened, the reads seen on them, loose-file opens and failed opens. These read counts show how much of plugin loading is visible as reads.
 - `Reads in the last 5 s: …` lists the files the game was reading from.
 - `No observed activity for …` lines are the watchdog notes. Read them together with the warning at their end.
+- `Threads using CPU …` follows each note. One thread near 100% means it is computing. All threads near 0% means everything is waiting, which can be a deadlock.
+- `thread … (main) is at: A <- B <- C` is the main thread's call stack, innermost first. The same stack in note after note means the thread isn't moving on. A stack that changes each time while the thread uses 100% CPU means a long computation or a loop.
+- File counts are per file. v0.1 counted a file once for each spelling of its path the game used, which tripled them.
 
 ## Version 0.1 scope and next steps
 

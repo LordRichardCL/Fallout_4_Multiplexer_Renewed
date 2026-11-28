@@ -66,6 +66,18 @@ TEST(load_monitor_counts_reads_per_file_and_by_handle)
     CHECK_EQ(t.totals().files[static_cast<size_t>(FileKind::Plugin)], size_t(1));
 }
 
+TEST(load_monitor_counts_one_file_however_the_game_spells_its_path)
+{
+    // Seen in the owner's log: every plugin and archive was opened under three spellings.
+    FileTable t("e:\\steamlibrary\\steamapps\\common\\fallout 4\\data\\");
+    TrackedFile* a = t.opened(1, "DATA\\Foo.esp", FileKind::Plugin, 0);
+    CHECK(t.opened(2, "E:\\SteamLibrary\\steamapps\\common\\Fallout 4\\DATA\\Foo.esp", FileKind::Plugin, 0) == a);
+    CHECK(t.opened(3, "E:/SteamLibrary/steamapps/common/Fallout 4/DATA/foo.ESP", FileKind::Plugin, 0) == a);
+    CHECK(t.opened(4, ".\\Data\\Foo.esp", FileKind::Plugin, 0) == a);
+    CHECK_EQ(a->opens.load(), 4u);
+    CHECK_EQ(t.totals().files[static_cast<size_t>(FileKind::Plugin)], size_t(1));
+}
+
 TEST(load_monitor_text_never_presents_the_last_item_as_the_cause)
 {
     Snapshot s;
