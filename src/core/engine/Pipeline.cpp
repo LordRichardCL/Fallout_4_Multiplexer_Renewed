@@ -469,6 +469,7 @@ bool Pipeline::restoreLastBuild()
         op.index = index++;
         op.name = o.name;
         op.light = o.light;
+        op.master = o.master;
         op.patch = o.patch;
         op.newRecords = o.newRecords;
         op.overrides = o.overrides;

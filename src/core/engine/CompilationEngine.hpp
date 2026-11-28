@@ -105,6 +105,17 @@ struct CompileOptions {
     // (AutoMerger::sameOutputGroups). Set by the pipeline with the Auto-Merger on.
     std::vector<std::vector<uint64_t>> sameOutputGroups;
 
+    // Load tiers: records that need no plain ESP plugin (no plain ESP master, and no plain ESP that changes
+    // them) go into ESM-flagged outputs, which the game loads before plain ESPs; the rest go into plain ESP
+    // outputs after them. The game creates every placed reference of a plain ESP at start-up and stops
+    // creating references at a fixed total (about 2.1 million, seen in a large load order), while an
+    // ESM-flagged plugin's temporary references are created only when their cell loads.
+    bool esmOutputs = true;
+    // Load tiers are used when the game would create at least this many placed references at start-up
+    // with every output a plain ESP (estimated over the whole load order); below it, all outputs are
+    // plain ESPs as before (fewer outputs). 0: always.
+    uint64_t esmOutputsAbove = 1000000;
+
     std::string author = "Fallout 4 Multiplexer Renewed";
     std::filesystem::path previousFormMap; // reuse FormIDs from an earlier compilation
     std::unordered_map<uint64_t, PluginIndex> forcedWinners; // FormKey::packed() -> plugin
@@ -155,11 +166,15 @@ struct OutputPlugin {
     int index = 0;
     std::string name;
     bool light = false;
+    bool master = false; // ESM-flagged (a load tier output: loads before the plain ESP plugins)
     bool patch = false; // the conflict resolution patch rather than a compiled-state output
     std::vector<PluginIndex> retainedMasters;
     std::vector<int> outputMasters;
     std::vector<std::string> masterNames;
     std::vector<uint32_t> records; // indices into CompiledOutput::records
+    // Cells and worldspaces written here as copies to hold this output's placed references, whose own
+    // output (CompiledOutput::records[i].output, which loads after this one) writes the same record.
+    std::vector<uint32_t> copies;
     uint32_t newRecords = 0;
     uint32_t overrides = 0;
     uint64_t bytes = 0;
@@ -265,6 +280,9 @@ struct CompiledOutput {
     size_t mergesReused = 0;   // override chains restored from the build cache
     size_t mergesComputed = 0; // override chains merged in this compilation
     size_t containers = 0;     // cells and worldspaces copied to hold compiled references
+    size_t esmTierRecords = 0; // records the load tiers put in ESM-flagged outputs
+    size_t madePersistent = 0; // temporary references made persistent for an ESM-flagged output
+    uint64_t startupReferences = 0; // placed references the game creates at start-up with this build
     size_t configRecords = 0;  // cells and worldspaces written only for the cell configuration merge
     // Reopened from an export after a restart (no records in memory): enough to switch the load order
     // over (Apply to Game), never to export again.

@@ -690,17 +690,19 @@ std::string compilationReport(const ReportContext& ctx)
              {"Records Written", formatCount(c.records.size())},
              {"New FormIDs", formatCount(c.mappings.size())},
              {"Merged Records", formatCount(c.mergedRecords)},
-             {"Cells Copied", formatCount(c.containers)}});
+             {"Cells Copied", formatCount(c.containers)},
+             {"Startup References", formatCount(c.startupReferences)}});
     h.note(std::string("Strategy: ") + allocationStrategyName(c.options.strategy) +
            (c.options.mergeCompatible ? " · compatible edits merged" : " · last plugin wins"));
 
     h.h2("Output plugins");
-    h.tableStart({"Plugin", "Records", "New", "Overrides", "Size", "Light", "Masters"});
+    h.tableStart({"Plugin", "Records", "New", "Overrides", "Size", "Light", "ESM", "Masters"});
     for (const auto& op : c.outputs) {
         if (op.records.empty())
             continue;
         h.row({op.name, formatCount(op.records.size()), formatCount(op.newRecords), formatCount(op.overrides),
-               formatBytes(op.bytes), op.light ? "Yes" : "No", join(op.masterNames, ", ")});
+               formatBytes(op.bytes), op.light ? "Yes" : "No", op.master ? "Yes" : "No",
+                    join(op.masterNames, ", ")});
     }
     h.tableEnd(used, used);
 
@@ -1336,6 +1338,7 @@ std::string ReportGenerator::json(ReportKind kind, const ReportContext& ctx)
             o.set("newRecords", op.newRecords);
             o.set("overrides", op.overrides);
             o.set("light", op.light);
+            o.set("esm", op.master);
             json::Value masters;
             for (const auto& m : op.masterNames)
                 masters.push(m);

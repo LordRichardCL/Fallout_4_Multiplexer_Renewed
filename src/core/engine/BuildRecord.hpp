@@ -28,6 +28,7 @@ inline constexpr int kFormat = 1;
 struct Output {
     std::string name;
     bool light = false;
+    bool master = false; // ESM-flagged (load tiers)
     bool patch = false;
     uint32_t newRecords = 0;
     uint32_t overrides = 0;

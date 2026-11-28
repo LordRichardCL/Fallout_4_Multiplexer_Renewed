@@ -147,6 +147,9 @@ Compile options:
   --rule PATTERN=N     strategy "user": send records whose signature or plugin
                        matches PATTERN to output N (repeatable)
   --no-merge           last plugin wins instead of merging compatible edits
+  --no-esm-outputs     never ESM-flag outputs (load tiers: by default, a build whose plain ESP
+                       outputs would make the game create over a million placed references at
+                       start-up puts what needs no plain ESP into ESM-flagged outputs)
   --light              ESL-flag outputs that fit the light plugin range
   --light-headroom N   new records a new light output leaves free (default 200)
   --no-previs-translation  do not write translated previs files (only the export changes: the same
@@ -219,7 +222,7 @@ struct Args {
 
 Args parseArgs(int argc, char** argv)
 {
-    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--no-cache",
+    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--no-cache",
                                                    "--diagnostic-recorder", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished",
                                                    "--yes", "--verbose", "-v"};
@@ -313,6 +316,8 @@ PipelineConfig makeConfig(const Args& a)
                                  std::to_string(CompileOptions::kMaxOutputs));
     c.outputPrefix = a.get("--prefix", c.outputPrefix);
     auto strategy = a.get("--strategy", "balanced");
+    if (a.has("--no-esm-outputs"))
+        c.esmOutputs = false;
     c.strategy = strategy == "type"   ? AllocationStrategy::ByRecordType
                  : strategy == "user" ? AllocationStrategy::UserDefined
                                       : AllocationStrategy::Balanced;

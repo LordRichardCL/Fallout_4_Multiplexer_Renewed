@@ -469,7 +469,10 @@ std::string PostCompilation::instructions(const Session& session, const Compilat
     t += "Leave every other plugin where your mod manager or LOOT sorted it; only the outputs move. The build\n"
          "decided which version of each record wins with the outputs loading last: a plugin loading after them\n"
          "wins again, and can undo what the build merged. Apply to Game puts them at the end of plugins.txt (and\n"
-         "loadorder.txt, where there is one) and changes nothing else.\n";
+         "loadorder.txt, where there is one) and changes nothing else.\n"
+         "In a build with many placed references some outputs are ESM-flagged (load tiers, see the Compilation\n"
+         "Report): the game itself loads those before every plain ESP. That is intended: they hold only records\n"
+         "that no plain ESP changes, and the game then creates their references only when their cells load.\n";
     switch (kind) {
     case InstallKind::Vortex:
         t += "A later Sort Now (LOOT) in Vortex can move them. Check that they are still last on the Plugins page,\n"

@@ -95,6 +95,7 @@ Record make(const Session& session, const CompiledOutput& c, const ExportResult&
         Output o;
         o.name = op.name;
         o.light = op.light;
+        o.master = op.master;
         o.patch = op.patch;
         o.newRecords = op.newRecords;
         o.overrides = op.overrides;
@@ -134,6 +135,7 @@ void write(const fs::path& exportFolder, const Record& r)
         json::Value ov(json::Object{});
         ov.set("name", o.name);
         ov.set("light", o.light);
+        ov.set("esm", o.master);
         ov.set("patch", o.patch);
         ov.set("newRecords", o.newRecords);
         ov.set("overrides", o.overrides);
@@ -180,6 +182,7 @@ Record read(const fs::path& exportFolder)
             Output o;
             o.name = ov["name"].asString();
             o.light = ov["light"].asBool();
+            o.master = ov["esm"].isBool() && ov["esm"].asBool();
             o.patch = ov["patch"].asBool();
             o.newRecords = static_cast<uint32_t>(ov["newRecords"].asNumber());
             o.overrides = static_cast<uint32_t>(ov["overrides"].asNumber());

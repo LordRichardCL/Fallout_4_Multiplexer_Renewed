@@ -1783,6 +1783,215 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         e.deps.assign(deps.begin(), deps.end());
     }
 
+    // ---- Load tiers -----------------------------------------------------------------
+    // The game creates every placed reference of a plain ESP at start-up, and stops creating references
+    // at a fixed total (about 2.1 million, seen in a large load order: everything after that point was
+    // missing in game); an ESM-flagged plugin's temporary references are created only when their cell
+    // loads. Records that need no plain ESP go into ESM-flagged outputs, which the game loads before
+    // every plain ESP; the rest go into plain ESP outputs after them. A record needs a plain ESP when:
+    // - it overrides a record of a plain ESP that stays, or references one (an ESM cannot master an ESP);
+    // - a plain ESP that stays also changes it (loading first, an ESM-flagged output would lose to it);
+    // - it references a record that needs one, or it is placed in one (a new cell, a topic, a quest:
+    //   written with everything in it), or, for such a parent, something placed in it needs one;
+    // - it is a temporary reference in an exterior cell that another record refers to (an ESM's
+    //   temporary references are not loaded until their cell is; an interior one is made persistent).
+    // A cell or worldspace override that references no new record and no plain ESP can be copied into
+    // more than one output (the copies are identical; the one in the output loading last is the winner),
+    // so its references may sit in either tier.
+    std::vector<uint8_t> espTier(out.records.size(), 0);
+    std::vector<uint8_t> copyable(out.records.size(), 0);
+    std::vector<int64_t> parentOf(out.records.size(), -1);
+    bool anyEsmTier = false, anyEspTier = false;
+    auto placedRef = [](const EmittedRecord& e) {
+        static const std::set<std::string> kPlaced = {"REFR", "ACHR", "PGRE", "PMIS", "PHZD",
+                                                      "PARW", "PBAR", "PBEA", "PCON", "PFLA"};
+        return e.placement == Placement::Kind::CellChild && kPlaced.count(e.sig.str());
+    };
+    for (uint32_t v = 0; v < out.records.size(); ++v)
+        if (const auto& e = out.records[v]; e.parent.valid())
+            if (auto it = out.indexByKey.find(e.parent); it != out.indexByKey.end())
+                parentOf[v] = it->second;
+    // Placed references the game creates at start-up: every one of a plain ESP's own, an ESM-flagged
+    // plugin's persistent ones (the plugins that stay, as the session read them, and the outputs).
+    auto startupReferences = [&](bool tiered) {
+        uint64_t total = 0;
+        for (const auto& r : session.records) {
+            if (r.plugin >= session.plugins.size())
+                continue;
+            const auto& p = session.plugins[r.plugin];
+            if (p.loadOrder < 0 || p.generated || out.compiledFlag_[r.plugin] || r.key.origin != r.plugin ||
+                r.placement != static_cast<uint8_t>(Placement::Kind::CellChild))
+                continue;
+            static const std::set<std::string> kPlaced = {"REFR", "ACHR", "PGRE", "PMIS", "PHZD",
+                                                          "PARW", "PBAR", "PBEA", "PCON", "PFLA"};
+            if (!kPlaced.count(r.signature.str()))
+                continue;
+            if (!p.isMaster() || r.persistent)
+                ++total;
+        }
+        for (const auto& e : out.records) {
+            if (!e.isNew || e.patch || !placedRef(e))
+                continue;
+            const bool esm = tiered && e.output >= 0 && static_cast<size_t>(e.output) < out.outputs.size() &&
+                             out.outputs[static_cast<size_t>(e.output)].master;
+            if (!esm || e.persistent)
+                ++total;
+        }
+        return total;
+    };
+    const uint64_t startupAsEsp = startupReferences(false);
+    const bool useTiers = options.esmOutputs && startupAsEsp >= options.esmOutputsAbove;
+    if (options.esmOutputs && useTiers)
+        addIssue(Severity::Info, "Load Tiers",
+                 "With every output a plain ESP the game would create about " + std::to_string(startupAsEsp) +
+                     " placed references at start-up (it stops creating them at about 2.1 million, and everything "
+                     "after that point is missing in game): records that need no plain ESP go into ESM-flagged "
+                     "outputs, whose temporary references the game creates only when their cell loads");
+    if (useTiers) {
+        const size_t n = out.records.size();
+        auto plainEsp = [&](PluginIndex p) {
+            return p != kInvalidPlugin && p < session.plugins.size() && !out.compiledFlag_[p] &&
+                   !session.plugins[p].isMaster();
+        };
+        std::vector<std::vector<uint32_t>> rdeps(n), children(n);
+        std::vector<uint8_t> refsEsp(n, 0);
+        for (uint32_t v = 0; v < n; ++v) {
+            const auto& e = out.records[v];
+            for (auto d : e.deps)
+                rdeps[d].push_back(v);
+            if (parentOf[v] >= 0)
+                children[static_cast<size_t>(parentOf[v])].push_back(v);
+            if (e.patch) {
+                espTier[v] = 1;
+                continue;
+            }
+            bool viaRefs = !e.isNew && e.key.valid() && plainEsp(e.key.origin);
+            for (const auto& [k, via] : collectRefs(e.fields))
+                if (k.valid() && plainEsp(k.origin))
+                    viaRefs = true;
+            if (auto it = configPrevisRecords.find(e.key); it != configPrevisRecords.end())
+                for (const auto& k : it->second)
+                    if (plainEsp(k.origin))
+                        viaRefs = true;
+            refsEsp[v] = viaRefs;
+            bool contested = false;
+            for (auto p : e.chain)
+                if (plainEsp(p))
+                    contested = true;
+            espTier[v] = viaRefs || contested;
+        }
+        // Copyable: an override (or copy) of a cell or worldspace with no new record and no plain ESP in
+        // it, whose own worldspace is copyable too.
+        for (uint32_t v = 0; v < n; ++v) {
+            const auto& e = out.records[v];
+            copyable[v] = !e.isNew && !e.patch && (e.sig == sig::CELL || e.sig == Signature("WRLD")) &&
+                          e.deps.empty() && !refsEsp[v];
+        }
+        for (bool changed = true; changed;) {
+            changed = false;
+            for (uint32_t v = 0; v < n; ++v)
+                if (copyable[v] && parentOf[v] >= 0 && !copyable[static_cast<size_t>(parentOf[v])]) {
+                    copyable[v] = 0;
+                    changed = true;
+                }
+        }
+        // Temporary references other records refer to.
+        std::vector<uint8_t> referenced(n, 0);
+        for (uint32_t u = 0; u < n; ++u) {
+            const auto& ue = out.records[u];
+            for (const auto& [k, via] : collectRefs(ue.fields)) {
+                auto it = out.indexByKey.find(k);
+                if (it == out.indexByKey.end() || it->second == u)
+                    continue;
+                const auto w = it->second;
+                const auto& we = out.records[w];
+                if (!we.isNew || we.persistent || !placedRef(we))
+                    continue;
+                if (ue.key == we.parent) // its cell listing it (precombined and previs references)
+                    continue;
+                if (ue.placement == Placement::Kind::CellChild && ue.parent == we.parent)
+                    continue; // from the same cell: loaded with it
+                referenced[w] = 1;
+            }
+        }
+        for (uint32_t w = 0; w < n; ++w) {
+            if (!referenced[w])
+                continue;
+            const int64_t p = parentOf[w];
+            const bool exterior = p >= 0 && out.records[static_cast<size_t>(p)].placement == Placement::Kind::WorldCell;
+            bool listedByCell = false;
+            if (p >= 0)
+                for (const auto& [k, via] : collectRefs(out.records[static_cast<size_t>(p)].fields))
+                    if (k == out.records[w].key)
+                        listedByCell = true;
+            if (exterior || listedByCell)
+                espTier[w] = 1; // stays temporary, in a plain ESP output
+        }
+        // Propagation: who needs a record in a plain ESP output needs one too.
+        std::vector<uint32_t> work;
+        for (uint32_t v = 0; v < n; ++v)
+            if (espTier[v])
+                work.push_back(v);
+        auto mark = [&](uint32_t u) {
+            if (!espTier[u]) {
+                espTier[u] = 1;
+                work.push_back(u);
+            }
+        };
+        for (;;) {
+            while (!work.empty()) {
+                const uint32_t v = work.back();
+                work.pop_back();
+                for (auto u : rdeps[v])
+                    mark(u);
+                if (parentOf[v] >= 0)
+                    mark(static_cast<uint32_t>(parentOf[v])); // a copyable parent: its winning copy loads last
+                if (!copyable[v])
+                    for (auto c : children[v])
+                        mark(c);
+            }
+            // Records one plugin name in a script must find (Auto-Merger) share an output, so a tier.
+            for (const auto& g : options.sameOutputGroups) {
+                bool any = false;
+                std::vector<uint32_t> members;
+                for (uint64_t k : g)
+                    if (auto it = out.indexByKey.find(FormKey::unpack(k)); it != out.indexByKey.end()) {
+                        members.push_back(it->second);
+                        any = any || espTier[it->second];
+                    }
+                if (any)
+                    for (auto m : members)
+                        mark(m);
+            }
+            if (work.empty())
+                break;
+        }
+        for (uint32_t v = 0; v < n; ++v) {
+            if (out.records[v].patch)
+                continue;
+            (espTier[v] ? anyEspTier : anyEsmTier) = true;
+        }
+        // Interior temporary references other records refer to: persistent in an ESM-flagged output.
+        std::vector<std::string> examples;
+        for (uint32_t w = 0; w < n; ++w) {
+            auto& we = out.records[w];
+            if (!referenced[w] || espTier[w])
+                continue;
+            we.persistent = true;
+            if (Field* f = we.fields.find("@flags"); f && !f->subs.empty() && f->subs[0].bytes.size() >= 4)
+                storeLE<uint32_t>(f->subs[0].bytes.data(), we.fields.flags() | RecordFlags::Persistent);
+            ++out.madePersistent;
+            if (examples.size() < 5)
+                examples.push_back(session.formLabel(we.key));
+        }
+        if (out.madePersistent)
+            addIssue(Severity::Info, "Load Tiers",
+                     std::to_string(out.madePersistent) +
+                         " temporary references that other records refer to are written persistent in an ESM-flagged "
+                         "output, where the game would otherwise not load them until their cell is (e.g. " +
+                         join(examples, ", ") + ")");
+    }
+
     // ---- Allocation -------------------------------------------------------------
     progress.stage("Compile");
     // Allocation, FormIDs and master lists for N output plugins. Automatic: the fewest outputs whose
@@ -1850,6 +2059,29 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         out.outputs[static_cast<size_t>(o)].index = o;
         out.outputs[static_cast<size_t>(o)].name = outputFileName(options, o);
     }
+    // Load tiers: ESM-flagged outputs first (0..K-1), plain ESP outputs after them (K..N-1), each tier's
+    // share of outputs by size. With one output, or no records for one tier, there is a single tier.
+    int K = 0;
+    if (options.esmOutputs && anyEsmTier) {
+        if (!anyEspTier) {
+            K = N;
+        } else if (N >= 2) {
+            uint64_t esmBytes = 0, allBytes = 0;
+            for (uint32_t v = 0; v < out.records.size(); ++v)
+                if (!out.records[v].patch) {
+                    allBytes += out.records[v].size;
+                    if (!espTier[v])
+                        esmBytes += out.records[v].size;
+                }
+            const double share = allBytes ? static_cast<double>(esmBytes) / static_cast<double>(allBytes) : 0.0;
+            K = std::clamp(static_cast<int>(std::lround(share * N)), 1, N - 1);
+        }
+    }
+    auto esmOf = [&](uint32_t v) { return K > 0 && !espTier[v]; };
+    auto tierLo = [&](uint32_t v) { return esmOf(v) ? 0 : K; };
+    auto tierHi = [&](uint32_t v) { return esmOf(v) ? K : N; }; // one past the last
+    for (int o = 0; o < K && o < N; ++o)
+        out.outputs[static_cast<size_t>(o)].master = true;
     for (int k = 0; k < patchCount; ++k) {
         // Patches add no records, so they never need a full load order slot.
         auto& patch = out.outputs[static_cast<size_t>(N + k)];
@@ -1874,19 +2106,33 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // Fill outputs in order; small load orders use few plugins instead of
     // spreading a handful of records over every output slot.
     constexpr uint64_t kMinBytesPerOutput = 2ull * 1024 * 1024;
-    const uint64_t capacity = std::max<uint64_t>((totalSize + N - 1) / N, kMinBytesPerOutput);
+    // Within each load tier's outputs (all outputs with a single tier).
     auto balanced = [&](std::vector<int>& target) {
-        uint64_t acc = 0;
-        for (const auto& comp : sccs) {
-            if (out.records[comp.front()].patch)
+        for (int tier = 0; tier < 2; ++tier) {
+            const int tlo = tier == 0 ? 0 : K, thi = tier == 0 ? K : N;
+            if (thi <= tlo)
                 continue;
-            uint64_t compSize = 0;
-            for (auto v : comp)
-                compSize += out.records[v].size;
-            int o = static_cast<int>(std::min<uint64_t>(acc / capacity, static_cast<uint64_t>(N - 1)));
-            for (auto v : comp)
-                target[v] = o;
-            acc += compSize;
+            auto inTier = [&](uint32_t v) { return esmOf(v) == (tier == 0); };
+            uint64_t tierSize = 0;
+            for (const auto& comp : sccs)
+                if (!out.records[comp.front()].patch && inTier(comp.front()))
+                    for (auto v : comp)
+                        tierSize += out.records[v].size;
+            const uint64_t count = static_cast<uint64_t>(thi - tlo);
+            const uint64_t capacity = std::max<uint64_t>((std::max<uint64_t>(tierSize, 1) + count - 1) / count,
+                                                         kMinBytesPerOutput);
+            uint64_t acc = 0;
+            for (const auto& comp : sccs) {
+                if (out.records[comp.front()].patch || !inTier(comp.front()))
+                    continue;
+                uint64_t compSize = 0;
+                for (auto v : comp)
+                    compSize += out.records[v].size;
+                const int o = tlo + static_cast<int>(std::min<uint64_t>(acc / capacity, count - 1));
+                for (auto v : comp)
+                    target[v] = o;
+                acc += compSize;
+            }
         }
     };
 
@@ -1971,6 +2217,18 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     }
     }
 
+    // Every record within its load tier's outputs: by record type, the tier's share of the outputs in
+    // proportion; a user rule's output, the nearest one of its tier.
+    if (K > 0)
+        for (uint32_t v = 0; v < out.records.size(); ++v) {
+            if (out.records[v].patch)
+                continue;
+            const int lo = tierLo(v), hi = tierHi(v);
+            if (options.strategy == AllocationStrategy::ByRecordType)
+                pref[v] = lo + pref[v] * (hi - lo) / N;
+            pref[v] = std::clamp(pref[v], lo, hi - 1);
+        }
+
     // Previous compilation: keep records where they were (save compatibility).
     std::map<std::pair<std::string, uint32_t>, FormMapping> previous;
     if (!options.previousFormMap.empty() && std::filesystem::exists(options.previousFormMap)) {
@@ -1993,7 +2251,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             auto it = outputByName.find(toLower(m->outputPlugin));
             if (it != outputByName.end()) {
                 previousOutput[v] = it->second;
-                pref[v] = it->second;
+                if (out.records[v].patch || (it->second >= tierLo(v) && it->second < tierHi(v)))
+                    pref[v] = it->second; // a record whose load tier changed moves (and is reported)
             }
         }
 
@@ -2018,6 +2277,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         std::vector<uint32_t> stack;
         auto lower = [&](uint32_t d, int to) {
             const auto& r = out.records[d];
+            to = std::max(to, tierLo(d));
             if (previousOutput[d] >= 0 || r.patch || r.world || to >= cap[d])
                 return;
             cap[d] = to;
@@ -2061,8 +2321,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // it, or a worldspace with all its cells. When a cluster's masters would not fit in that output,
     // the next one takes it. A cluster that needs more masters than any plugin may have keeps its
     // compiled plugins out (validation isolates them).
+    // With load tiers, per tier: the last output in use of the tier, and clusters by tier.
     {
-        int worldOutput = 0;
+        int worldOutputOf[2] = {0, K};
         bool anyWorld = false;
         for (uint32_t v = 0; v < out.records.size(); ++v) {
             if (out.records[v].patch)
@@ -2070,7 +2331,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             if (out.records[v].world)
                 anyWorld = true;
             else
-                worldOutput = std::max(worldOutput, pref[v]);
+                worldOutputOf[esmOf(v) ? 0 : 1] = std::max(worldOutputOf[esmOf(v) ? 0 : 1], pref[v]);
         }
         if (anyWorld) {
             auto retainedMastersOf = [&](const EmittedRecord& e, std::set<PluginIndex>& m) {
@@ -2086,7 +2347,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             };
             // Room for other outputs as masters.
             const size_t limit = 254 > static_cast<size_t>(N) ? 254 - static_cast<size_t>(N) : 1;
-            std::map<FormKey, std::vector<uint32_t>> clusters; // root (interior cell or worldspace) -> records
+            // (tier, root: interior cell or worldspace) -> records
+            std::map<std::pair<int, FormKey>, std::vector<uint32_t>> clusters;
             for (uint32_t v = 0; v < out.records.size(); ++v) {
                 if (!out.records[v].world || out.records[v].patch)
                     continue;
@@ -2097,22 +2359,29 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                         break;
                     root = out.records[it->second].parent;
                 }
-                clusters[root].push_back(v);
+                clusters[{esmOf(v) ? 0 : 1, root}].push_back(v);
             }
-            std::set<PluginIndex> current;
-            for (uint32_t v = 0; v < out.records.size(); ++v)
-                if (!out.records[v].world && !out.records[v].patch && pref[v] == worldOutput)
-                    retainedMastersOf(out.records[v], current);
+            std::set<PluginIndex> currentOf[2];
+            for (uint32_t v = 0; v < out.records.size(); ++v) {
+                const int t = esmOf(v) ? 0 : 1;
+                if (!out.records[v].world && !out.records[v].patch && pref[v] == worldOutputOf[t])
+                    retainedMastersOf(out.records[v], currentOf[t]);
+            }
             for (const auto& [root, members] : clusters)
                 worldClusters.push_back(members);
-            int o = worldOutput;
-            for (const auto& [root, members] : clusters) {
+            int oOf[2] = {worldOutputOf[0], worldOutputOf[1]};
+            for (const auto& [tierRoot, members] : clusters) {
+                const int t = tierRoot.first;
+                const FormKey root = tierRoot.second;
+                int& o = oOf[t];
+                auto& current = currentOf[t];
+                const int tierEnd = t == 0 ? K : N;
                 std::set<PluginIndex> need;
                 for (auto v : members)
                     retainedMastersOf(out.records[v], need);
                 std::set<PluginIndex> merged = current;
                 merged.insert(need.begin(), need.end());
-                if (merged.size() > limit && o + 1 < N) {
+                if (merged.size() > limit && o + 1 < tierEnd) {
                     ++o;
                     merged = need;
                 }
@@ -2175,6 +2444,48 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         }
     }
 
+    // Load tiers: a record of the ESM tier never needs one of the plain ESP tier, so it never moves past
+    // the ESM-flagged outputs (checked). A copyable cell or worldspace whose references sit in other
+    // outputs is copied there; its own record goes to the output loading last of them (the winner).
+    std::vector<std::vector<uint32_t>> copiesOf(static_cast<size_t>(N));
+    {
+        std::map<uint32_t, std::set<int>> heldIn;
+        for (uint32_t v = 0; v < out.records.size(); ++v) {
+            if (out.records[v].patch || out.records[v].output < 0)
+                continue;
+            const int o = out.records[v].output;
+            for (int64_t p = parentOf[v]; p >= 0; p = parentOf[static_cast<size_t>(p)]) {
+                const auto& pe = out.records[static_cast<size_t>(p)];
+                if (pe.patch || pe.output == o || !copyable[static_cast<size_t>(p)])
+                    break; // in this output already (its parent then is too), or not copyable (layout error)
+                heldIn[static_cast<uint32_t>(p)].insert(o);
+            }
+        }
+        for (auto& [p, outs] : heldIn) {
+            auto& pe = out.records[p];
+            outs.insert(pe.output);
+            pe.output = *outs.rbegin();
+            for (int o : outs)
+                if (o != pe.output)
+                    copiesOf[static_cast<size_t>(o)].push_back(p);
+        }
+        for (auto& c : copiesOf)
+            std::sort(c.begin(), c.end());
+        out.esmTierRecords = 0;
+        for (uint32_t v = 0; v < out.records.size(); ++v) {
+            const auto& e = out.records[v];
+            if (e.patch)
+                continue;
+            if (e.output < K)
+                ++out.esmTierRecords;
+            if (esmOf(v) && e.output >= K)
+                addIssue(Severity::Error, "Load Tiers",
+                         session.formLabel(e.key) + " needs no plain ESP but was placed in " + out.outputName(e.output) +
+                             ", after the ESM-flagged outputs (a compiler fault: please report it)",
+                         e.key);
+        }
+    }
+
     // Records whose FormID differs from the previous compilation's (saves made with it may break):
     // listed one by one when few, otherwise summed up per change.
     struct StabilityChange {
@@ -2202,6 +2513,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                                      " because of new dependencies; saves referencing it may break"});
         }
     }
+
+    for (int o = 0; o < N; ++o)
+        out.outputs[static_cast<size_t>(o)].copies = copiesOf[static_cast<size_t>(o)];
 
     // ---- FormIDs --------------------------------------------------------------
     for (auto& op : out.outputs) {
@@ -2318,7 +2632,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     for (auto& op : out.outputs) {
         std::set<PluginIndex> retained(basePrefix.begin(), basePrefix.end());
         std::set<int> outs;
-        for (auto v : op.records) {
+        std::vector<uint32_t> written = op.records;
+        written.insert(written.end(), op.copies.begin(), op.copies.end());
+        for (auto v : written) {
             const auto& e = out.records[v];
             if (!e.isNew && e.key.valid())
                 retained.insert(e.key.origin);
@@ -2353,6 +2669,19 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         if (op.masterNames.size() > 254)
             addIssue(Severity::Error, "Missing Masters",
                      op.name + " would need " + std::to_string(op.masterNames.size()) + " masters (limit 254)");
+        // An ESM-flagged output loads before every plain ESP: it can master none (checked).
+        if (op.master) {
+            for (auto pi : op.retainedMasters)
+                if (!session.plugins[pi].isMaster())
+                    addIssue(Severity::Error, "Load Tiers",
+                             op.name + " is ESM-flagged but would need the plain ESP " + session.plugins[pi].name +
+                                 " as a master (a compiler fault: please report it)");
+            for (int o : op.outputMasters)
+                if (!out.outputs[static_cast<size_t>(o)].master)
+                    addIssue(Severity::Error, "Load Tiers",
+                             op.name + " is ESM-flagged but would need " + out.outputName(o) +
+                                 ", a plain ESP, as a master (a compiler fault: please report it)");
+        }
     }
 
     for (size_t i = issuesBeforeAllocation; i < out.issues.size(); ++i)
@@ -2364,8 +2693,11 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     int N = options.outputCount;
     if (options.autoOutputs) {
         // Fewest outputs: 1, 2, 4, ... until the masters fit, then the smallest count in between.
-        int fits = -1, fails = 0;
-        for (int n = 1; n <= CompileOptions::kMaxOutputs; n = std::min(n * 2, CompileOptions::kMaxOutputs + 1)) {
+        int fits = -1;
+        // Two load tiers need two outputs at least.
+        const int first = useTiers && anyEsmTier && anyEspTier ? 2 : 1;
+        int fails = first - 1;
+        for (int n = first; n <= CompileOptions::kMaxOutputs; n = std::min(n * 2, CompileOptions::kMaxOutputs + 1)) {
             if (allocate(n)) {
                 fits = n;
                 break;
@@ -2392,11 +2724,37 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     }
     allocate(N);
 
+    // Placed references the game creates at start-up with this build, and the load tiers used.
+    out.startupReferences = startupReferences(true);
+    {
+        int esmOutputs = 0;
+        for (const auto& op : out.outputs)
+            esmOutputs += op.master && !op.records.empty();
+        if (useTiers && esmOutputs)
+            addIssue(Severity::Info, "Load Tiers",
+                     std::to_string(out.esmTierRecords) + " records in " + std::to_string(esmOutputs) +
+                         " ESM-flagged output(s), which load before every plain ESP; the game now creates about " +
+                         std::to_string(out.startupReferences) + " placed references at start-up instead of about " +
+                         std::to_string(startupAsEsp));
+        else if (useTiers)
+            addIssue(Severity::Warning, "Load Tiers",
+                     "Load tiers were not used (one output plugin, or no record that needs no plain ESP): every "
+                     "output is a plain ESP");
+        constexpr uint64_t kStartupWarning = 1900000;
+        if (out.startupReferences >= kStartupWarning)
+            addIssue(Severity::Warning, "Startup References",
+                     "The game creates about " + std::to_string(out.startupReferences) +
+                         " placed references at start-up with this build. In a large load order it stopped creating "
+                         "them at about 2.1 million: the references after that point were missing in game (scripts "
+                         "found no markers, a new game never finished loading). Plain ESP plugins that stay count "
+                         "every reference they add; ESM-flagged ones only their persistent references");
+    }
+
     // ---- Materialise records -------------------------------------------------
     for (auto& op : out.outputs) {
         op.header = PluginHeader{};
         op.header.record.signature = sig::TES4;
-        op.header.record.flags = op.light ? RecordFlags::Light : 0;
+        op.header.record.flags = (op.light ? RecordFlags::Light : 0) | (op.master ? RecordFlags::Master : 0);
         op.header.record.formVersion = 131;
         op.header.version = 1.0f;
         op.header.author = options.author;
@@ -2411,11 +2769,20 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             op.header.masters.push_back({m, 0});
 
         op.built.clear();
-        op.built.reserve(op.records.size());
+        op.built.reserve(op.records.size() + op.copies.size());
         op.placements.clear();
-        op.placements.reserve(op.records.size());
-        for (auto v : op.records) {
+        op.placements.reserve(op.records.size() + op.copies.size());
+        // Its own records, then the copies of cells and worldspaces holding its references.
+        std::vector<uint32_t> toWrite = op.records;
+        toWrite.insert(toWrite.end(), op.copies.begin(), op.copies.end());
+        auto heldHere = [&](uint32_t i) {
+            return out.records[i].output == op.index || std::binary_search(op.copies.begin(), op.copies.end(), i);
+        };
+        for (size_t wi = 0; wi < toWrite.size(); ++wi) {
+            const uint32_t v = toWrite[wi];
+            const bool isCopy = wi >= op.records.size();
             auto& e = out.records[v];
+            const uint32_t ownRawFormId = e.rawFormId;
             bool ok = true;
             Record rec;
             rec.header.signature = e.sig;
@@ -2437,7 +2804,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 }
             }
             rec.header.formId = out.translate(session, e.key, op.index, &ok);
-            e.rawFormId = rec.header.formId;
+            e.rawFormId = isCopy ? ownRawFormId : rec.header.formId;
             if (!ok)
                 addIssue(Severity::Error, "Broken FormID", "Cannot express the FormID of " + session.formLabel(e.key),
                          e.key, op.name);
@@ -2468,7 +2835,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 bool parentOk = true;
                 placement.parent = out.translate(session, e.parent, op.index, &parentOk);
                 const auto pit = out.indexByKey.find(e.parent);
-                if (!parentOk || pit == out.indexByKey.end() || out.records[pit->second].output != op.index)
+                if (!parentOk || pit == out.indexByKey.end() || !heldHere(pit->second))
                     addIssue(Severity::Error, "World Layout",
                              session.formLabel(e.key) + " is not in the same output as its cell or worldspace " +
                                  session.formLabel(e.parent),
@@ -2501,7 +2868,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     if (sr.signature == Signature("OFST") &&
                         std::any_of(sr.data.begin(), sr.data.end(), [](uint8_t b) { return b != 0; })) {
                         std::fill(sr.data.begin(), sr.data.end(), uint8_t(0));
-                        addIssue(Severity::Info, "World Offsets",
+                        if (!isCopy)
+                            addIssue(Severity::Info, "World Offsets",
                                  session.formLabel(e.key) + ": its cell offset table (OFST) points into " +
                                      session.pluginName(e.winner == kInvalidPlugin ? e.key.origin : e.winner) +
                                      "; written as zeros (no offsets), as the official DLC overrides write it",

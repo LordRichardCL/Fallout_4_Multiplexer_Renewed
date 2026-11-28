@@ -10775,3 +10775,140 @@ TEST(switch_over_through_a_mod_manager_is_not_a_change)
     ref.participants.push_back("Other1.esp");
     CHECK(ChangeDetector::compare(&ref, now).status == BuildStatus::RequiresRebuild);
 }
+
+// Load tiers: records that need no plain ESP go into an ESM-flagged output (the game creates its temporary
+// references only when their cell loads); a reference that needs a plain ESP stays in a plain ESP output.
+// The vanilla cell holding both is written in both outputs (the copy in the plain ESP, loading last, wins),
+// and an interior temporary reference another record names is made persistent in the ESM-flagged output.
+TEST(load_tiers_put_esm_only_records_in_esm_flagged_outputs)
+{
+    auto root = tempDir("loadtiers");
+    auto data = root / "Game" / "Data";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    const uint32_t P = RecordFlags::Persistent;
+    writePlugin(data / "Fallout4.esm", {},
+                {record("STAT", 0x00000800, {zs("EDID", "BaseStatic")}),
+                 record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
+                 record("CELL", 0x0000E000, {zs("EDID", "VanillaExterior"), raw("XCLC", gridBytes(0, 0))})},
+                ESM);
+    // A plain ESP that stays (its dialogue topic is never compiled).
+    writePlugin(data / "Keeper.esp", {"Fallout4.esm"},
+                {record("STAT", 0x01000800, {zs("EDID", "KeeperStatic")}), record("NOCM", 0x01000801, {zs("EDID", "KeeperTopic")})});
+    writePlugin(data / "ModT.esp", {"Fallout4.esm", "Keeper.esp"},
+                {record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
+                 record("CELL", 0x0000E000, {zs("EDID", "VanillaExterior"), raw("XCLC", gridBytes(0, 0))}),
+                 record("REFR", 0x02000801, {zs("EDID", "EsmRef"), u32("NAME", 0x00000800)}),
+                 record("REFR", 0x02000802, {zs("EDID", "EspRef"), u32("NAME", 0x01000800)}),
+                 record("CELL", 0x02000810, {zs("EDID", "NewRoom")}),
+                 record("REFR", 0x02000811, {zs("EDID", "RoomMarker"), u32("NAME", 0x00000800)}),
+                 record("FLST", 0x02000820, {zs("EDID", "RoomList"), u32("LNAM", 0x02000811)})});
+    writeFile(root / "plugins.txt", "*Keeper.esp\n*ModT.esp\n");
+    auto cfg = configFor(root);
+    cfg.compile.esmOutputsAbove = 0; // always, for the test
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK_EQ(p.session().findPlugin("ModT.esp")->eligibility, Eligibility::Eligible);
+    CHECK(p.compile());
+    const auto* c = p.compiledOutput();
+    CHECK(c->esmTierRecords > 0);
+    CHECK_EQ(c->madePersistent, size_t(1));
+    auto result = p.exportOutputs();
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    for (const auto& is : p.validation()->issues)
+        if (is.severity == Severity::Error)
+            std::printf("ISSUE %s: %s\n", is.category.c_str(), is.message.c_str());
+
+    OutputSet out(result.pluginFiles);
+    auto headerOf = [&](const std::string& plugin) {
+        for (const auto& f : result.pluginFiles)
+            if (pathToUtf8(f.filename()) == plugin)
+                return PluginFile::load(f).header();
+        return PluginHeader{};
+    };
+    const auto* esmRef = out.byEditorId("EsmRef");
+    const auto* espRef = out.byEditorId("EspRef");
+    const auto* marker = out.byEditorId("RoomMarker");
+    const auto* room = out.byEditorId("NewRoom");
+    CHECK(esmRef && espRef && marker && room);
+    if (!(esmRef && espRef && marker && room))
+        return;
+    CHECK(headerOf(esmRef->plugin).isMasterFlagged());
+    CHECK(!headerOf(espRef->plugin).isMasterFlagged());
+    CHECK(esmRef->plugin != espRef->plugin);
+    for (const auto& m : esmRef->masters)
+        CHECK(m != "Keeper.esp"); // an ESM-flagged output masters no plain ESP
+    // The vanilla exterior cell: in both outputs, each holding its own reference.
+    size_t cells = 0;
+    for (const auto& r : out.records)
+        if (r.record.editorId() == "VanillaExterior" && r.record.signature() == sig::CELL)
+            ++cells;
+    CHECK_EQ(cells, size_t(2));
+    CHECK(out.resolve(*esmRef, esmRef->placement.parent) == std::make_pair(std::string("Fallout4.esm"), uint32_t(0xE000)));
+    CHECK(out.resolve(*espRef, espRef->placement.parent) == std::make_pair(std::string("Fallout4.esm"), uint32_t(0xE000)));
+    // The new room and its marker: ESM-flagged, the marker persistent (the list names it).
+    CHECK_EQ(room->plugin, esmRef->plugin);
+    CHECK_EQ(marker->plugin, esmRef->plugin);
+    CHECK(marker->placement.persistent);
+    CHECK((marker->record.header.flags & RecordFlags::Persistent) != 0);
+    bool reported = false;
+    for (const auto& is : c->issues)
+        reported |= is.category == "Load Tiers" && is.message.find("ESM-flagged output") != std::string::npos;
+    CHECK(reported);
+}
+
+// Load tiers stay faithful to conflicts: a record a plain ESP that stays also changes is written in a plain
+// ESP output (an ESM-flagged one would load before that plugin and lose to it), and a new cell is written
+// whole in the tier its contents need (one reference with a plain ESP base keeps the cell in a plain ESP).
+TEST(load_tiers_keep_contested_records_and_whole_cells_in_plain_esp_outputs)
+{
+    auto root = tempDir("loadtiers2");
+    auto data = root / "Game" / "Data";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    writePlugin(data / "Fallout4.esm", {},
+                {record("STAT", 0x00000800, {zs("EDID", "BaseStatic")}),
+                 record("KYWD", 0x00000801, {zs("EDID", "BaseKeyword")})},
+                ESM);
+    writePlugin(data / "ModT.esp", {"Fallout4.esm"},
+                {record("KYWD", 0x00000801, {zs("EDID", "BaseKeyword"), zs("FULL", "Mod T")}),
+                 record("KYWD", 0x01000802, {zs("EDID", "FreeKeyword")})});
+    // Loads after ModT, stays (dialogue), and changes the same keyword: it wins today.
+    writePlugin(data / "Keeper.esp", {"Fallout4.esm"},
+                {record("KYWD", 0x00000801, {zs("EDID", "BaseKeyword"), zs("FULL", "Keeper")}),
+                 record("STAT", 0x01000800, {zs("EDID", "KeeperStatic")}), record("NOCM", 0x01000801, {zs("EDID", "KeeperTopic")})});
+    writePlugin(data / "ModR.esp", {"Fallout4.esm", "Keeper.esp"},
+                {record("CELL", 0x02000800, {zs("EDID", "MixedRoom")}),
+                 record("REFR", 0x02000801, {zs("EDID", "PlainRef"), u32("NAME", 0x00000800)}),
+                 record("REFR", 0x02000802, {zs("EDID", "KeeperRef"), u32("NAME", 0x01000800)})});
+    writeFile(root / "plugins.txt", "*ModT.esp\n*Keeper.esp\n*ModR.esp\n");
+    auto cfg = configFor(root);
+    cfg.compile.esmOutputsAbove = 0;
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK(p.compile());
+    auto result = p.exportOutputs();
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    OutputSet out(result.pluginFiles);
+    auto esmFlagged = [&](const OutputSet::Rec* r) {
+        for (const auto& f : result.pluginFiles)
+            if (r && pathToUtf8(f.filename()) == r->plugin)
+                return PluginFile::load(f).header().isMasterFlagged();
+        return false;
+    };
+    const auto* free = out.byEditorId("FreeKeyword");
+    const auto* room = out.byEditorId("MixedRoom");
+    const auto* plain = out.byEditorId("PlainRef");
+    const auto* keeper = out.byEditorId("KeeperRef");
+    CHECK(free && room && plain && keeper);
+    CHECK(esmFlagged(free));
+    CHECK(!esmFlagged(room) && !esmFlagged(plain) && !esmFlagged(keeper));
+    if (room && plain)
+        CHECK_EQ(plain->plugin, room->plugin);
+    // The contested keyword: if an output writes it, a plain ESP one.
+    for (const auto& r : out.records)
+        if (r.record.editorId() == "BaseKeyword")
+            CHECK(!esmFlagged(&r));
+}
