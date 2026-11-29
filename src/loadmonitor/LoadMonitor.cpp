@@ -49,8 +49,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 3, 0);
-constexpr const char* kVersionText = "0.3.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 4, 0);
+constexpr const char* kVersionText = "0.4.0";
 constexpr const char* kName = "MultiplexerLoadMonitor";
 
 // Settings, from MultiplexerLoadMonitor.ini beside the DLL ([Monitor] section); all optional.
@@ -63,6 +63,8 @@ struct Config {
     long long summaryMs = 5000;
     bool threads = true;       // sample the game's threads during a silence
     int fontSize = 14;         // overlay text height in pixels (10 to 48); the overlay scales with it
+    HotKey toggleKey;          // shows or hides the overlay (default F10; "none": no key)
+    std::string toggleKeyText = "F10";
 } g_cfg;
 
 HMODULE g_module = nullptr;
@@ -202,6 +204,12 @@ void readConfig()
     g_cfg.menus = GetPrivateProfileIntW(L"Monitor", L"MenuMovies", 1, file.c_str()) != 0;
     g_cfg.quietMs = 1000LL * std::max(5, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"QuietSeconds", 15, file.c_str())));
     g_cfg.threads = GetPrivateProfileIntW(L"Monitor", L"ThreadSamples", 1, file.c_str()) != 0;
+    {
+        wchar_t key[64] = {};
+        GetPrivateProfileStringW(L"Monitor", L"ToggleKey", L"F10", key, 64, file.c_str());
+        g_cfg.toggleKeyText = utf8(key);
+        g_cfg.toggleKey = parseHotKey(g_cfg.toggleKeyText);
+    }
     g_cfg.fontSize = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"FontSize", 14, file.c_str())), 10, 48);
     g_cfg.summaryMs = 1000LL * std::max(1, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"SummarySeconds", 5, file.c_str())));
 }
@@ -701,6 +709,8 @@ std::vector<std::wstring> g_lines;
 int g_lineH = 18, g_pad = 7, g_barH = 18, g_width = 0;
 BarState g_bar;
 std::wstring g_barLabel;
+// The toggle key's choice: -1 automatic (shown while loading), 0 hidden, 1 shown. Kept until pressed again.
+int g_userShow = -1;
 
 struct FindGame {
     DWORD pid;
@@ -825,6 +835,9 @@ DWORD WINAPI overlayThread(LPVOID)
             return 0;
         SetLayeredWindowAttributes(g_overlay, 0, 215, LWA_ALPHA);
         SetTimer(g_overlay, 1, 250, nullptr);
+        if (g_cfg.toggleKey.vk)
+            SetTimer(g_overlay, 2, 40, nullptr); // the toggle key, read (never caught: the game gets it too)
+        bool keyWasDown = false;
         bool shown = false, announced = false;
         long long idleSince = -1;
         MSG msg;
@@ -833,6 +846,24 @@ DWORD WINAPI overlayThread(LPVOID)
                 TranslateMessage(&msg);
                 DispatchMessageW(&msg);
                 continue;
+            }
+            if (msg.wParam == 2) {
+                // Only while the game is in front; the modifiers named must be held.
+                DWORD fgPid = 0;
+                if (const HWND fgw = GetForegroundWindow())
+                    GetWindowThreadProcessId(fgw, &fgPid);
+                const auto down = [](int vk) { return (GetAsyncKeyState(vk) & 0x8000) != 0; };
+                const auto& k = g_cfg.toggleKey;
+                const bool isDown = fgPid == GetCurrentProcessId() && down(k.vk) && (!k.ctrl || down(VK_CONTROL)) &&
+                                    (!k.shift || down(VK_SHIFT)) && (!k.alt || down(VK_MENU));
+                const bool pressed = isDown && !keyWasDown;
+                keyWasDown = isDown;
+                if (!pressed)
+                    continue;
+                g_userShow = shown ? 0 : 1;
+                log(std::string("Toggle key ") + g_cfg.toggleKeyText + ": overlay " + (g_userShow ? "shown" : "hidden") +
+                    " until the key is pressed again");
+                // Falls through to show or hide it at once.
             }
             FindGame f{GetCurrentProcessId()};
             EnumWindows(findGameWindow, reinterpret_cast<LPARAM>(&f));
@@ -849,7 +880,8 @@ DWORD WINAPI overlayThread(LPVOID)
             if (fg)
                 GetWindowThreadProcessId(fg, &fgPid);
             const bool front = fgPid == GetCurrentProcessId() || (shown && f.best && IsHungAppWindow(f.best));
-            const bool want = f.best && front && (idleSince < 0 || t - idleSince < 10000);
+            const bool automatic = idleSince < 0 || t - idleSince < 10000;
+            const bool want = f.best && front && (g_userShow == 1 || (g_userShow < 0 && automatic));
             if (want) {
                 if (!announced) {
                     announced = true;
@@ -1003,7 +1035,11 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             ", loose files " + (g_cfg.looseFiles ? "tracked" : "counted only") + ", reads " +
             (g_cfg.trackReads ? "observed" : "not observed") + ", menu movies " + (g_cfg.menus ? "counted" : "not counted") +
             ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s, thread samples " +
-            (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize));
+            (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize) + ", toggle key " +
+            (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +
+                 (g_cfg.toggleKeyText.empty() || lowerAscii(g_cfg.toggleKeyText) == "none"
+                      ? std::string()
+                      : " (\"" + g_cfg.toggleKeyText + "\" not understood)")));
         g_state.stage("F4SE loading plugins", now());
         g_state.completed("F4SEPlugin_Load", now());
 

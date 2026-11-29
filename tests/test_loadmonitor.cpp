@@ -113,3 +113,21 @@ TEST(load_monitor_bar_measures_only_the_file_being_read)
     CHECK(over.fraction == 1.0);
     CHECK_EQ(over.label, std::string("A.esp: 100% read (parts read again)"));
 }
+
+TEST(load_monitor_reads_the_overlay_toggle_key)
+{
+    const auto f10 = parseHotKey("F10");
+    CHECK_EQ(f10.vk, 0x79);
+    CHECK(!f10.ctrl && !f10.shift && !f10.alt);
+    const auto cx = parseHotKey("Ctrl+X");
+    CHECK_EQ(cx.vk, int('X'));
+    CHECK(cx.ctrl && !cx.shift);
+    const auto csm = parseHotKey(" ctrl + shift + m ");
+    CHECK(csm.ctrl && csm.shift && csm.vk == int('M'));
+    CHECK_EQ(parseHotKey("Alt+PageUp").vk, 0x21);
+    CHECK_EQ(parseHotKey("none").vk, 0);
+    CHECK_EQ(parseHotKey("Ctrl").vk, 0);     // a modifier alone is no key
+    CHECK_EQ(parseHotKey("X+Y").vk, 0);      // two keys
+    CHECK_EQ(parseHotKey("F25").vk, 0);
+    CHECK_EQ(parseHotKey("Banana").vk, 0);
+}

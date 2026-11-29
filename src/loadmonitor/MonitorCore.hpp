@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <deque>
@@ -381,6 +382,61 @@ inline BarState fileBar(const std::string& name, std::uint64_t bytes, std::uint6
     const int percent = static_cast<int>(b.fraction * 100.0);
     b.label = name + ": " + std::to_string(percent) + "% read" + (bytes > size ? " (parts read again)" : "");
     return b;
+}
+
+// A key combination from the INI ("F10", "Ctrl+X", "Ctrl+Shift+M"): a Windows virtual-key code and the
+// modifiers held with it. vk 0: none (the setting is empty, "none", or not understood).
+struct HotKey {
+    int vk = 0;
+    bool ctrl = false, shift = false, alt = false;
+};
+
+inline HotKey parseHotKey(std::string_view text)
+{
+    HotKey k;
+    std::string t = lowerAscii(text);
+    t.erase(std::remove(t.begin(), t.end(), ' '), t.end());
+    if (t.empty() || t == "none" || t == "0")
+        return k;
+    size_t start = 0;
+    std::vector<std::string> parts;
+    for (size_t i = 0; i <= t.size(); ++i)
+        if (i == t.size() || t[i] == '+') {
+            parts.push_back(t.substr(start, i - start));
+            start = i + 1;
+        }
+    int vk = 0;
+    for (const auto& p : parts) {
+        if (p == "ctrl" || p == "control")
+            k.ctrl = true;
+        else if (p == "shift")
+            k.shift = true;
+        else if (p == "alt")
+            k.alt = true;
+        else if (vk)
+            return {}; // two keys
+        else if (p.size() == 1 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= '0' && p[0] <= '9')))
+            vk = std::toupper(static_cast<unsigned char>(p[0]));
+        else if (p.size() >= 2 && p[0] == 'f' && std::all_of(p.begin() + 1, p.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+            const int n = std::stoi(p.substr(1));
+            if (n < 1 || n > 24)
+                return {};
+            vk = 0x70 + n - 1; // VK_F1..VK_F24
+        } else {
+            static const std::pair<const char*, int> kNamed[] = {
+                {"home", 0x24}, {"end", 0x23}, {"insert", 0x2D}, {"delete", 0x2E}, {"pageup", 0x21},
+                {"pagedown", 0x22}, {"pause", 0x13}, {"scrolllock", 0x91}};
+            for (const auto& [name, code] : kNamed)
+                if (p == name)
+                    vk = code;
+            if (!vk)
+                return {};
+        }
+    }
+    k.vk = vk;
+    if (!vk)
+        return {};
+    return k;
 }
 
 // The overlay's text, one entry per line.
