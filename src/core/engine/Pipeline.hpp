@@ -37,6 +37,23 @@ struct ConfigHook : std::function<Signature> {
     bool operator==(const ConfigHook& other) const { return bool(*this) == bool(other); }
 };
 
+// Whether the results in the database (from an earlier session) still describe the install: the scan's
+// snapshot of the mod space and the analysis's inputs, compared with the install as it is now
+// (Pipeline::checkForChanges). Shown when the app reopens, so earlier results are used, not redone, while
+// they hold, and never trusted once something they depend on changed.
+struct WorkspaceStatus {
+    bool checked = false;      // compared with the install in this session
+    bool hasScan = false;      // a scan's results are in the database
+    bool hasAnalysis = false;  // an analysis's results are in the database
+    int64_t scannedAt = 0;     // when (Unix seconds)
+    int64_t analysedAt = 0;
+    bool recordsCurrent = false;  // no plugin, mod or load order change since the scan
+    bool assetsCurrent = false;   // no archive or loose-file change since the scan
+    bool analysisCurrent = false; // records current, and the analysis was made from this scan with these settings
+    std::vector<ChangeItem> sinceScan; // what changed since the scan
+    std::string analysisNote;          // why the analysis is out of date (empty: it is current, or none)
+};
+
 struct PipelineConfig {
     InstallConfig install;
     ScanOptions scan;
@@ -117,6 +134,8 @@ public:
     // Compares the mod space with the last exported build without a full scan.
     ChangeReport checkForChanges(ProgressSink& progress = nullProgress());
     const ChangeReport& changes() const { return changes_; }
+    // Set by checkForChanges: whether the database's earlier results still describe the install.
+    const WorkspaceStatus& workspace() const { return workspace_; }
     // The build cache in use (null without one): its components' state and this run's counters.
     const BuildCache* cache() const { return cache_.get(); }
     // What each inactive plugin would bring if enabled (empty unless ScanOptions::previewInactive).
@@ -248,6 +267,10 @@ private:
     std::unique_ptr<BuildCache> cache_;
     AssetTrace assetTrace_;
     ChangeReport changes_;
+    WorkspaceStatus workspace_;
+    // What the analysis depends on besides the scan: the plugins chosen or excluded, the record definitions
+    // and the conflict resolutions (not the compile settings: they change the build, not the analysis).
+    std::string analysisInputsKey();
     // The configuration of the last compilation (acceptance of FormID changes left out), cleared by
     // anything else that shapes a compilation; and the FormID Stability error that stopped it, if one did.
     std::optional<PipelineConfig> lastCompileInputs_;

@@ -543,9 +543,25 @@ private slots:
             db.exec("INSERT OR REPLACE INTO UserResolutions VALUES ('Fallout4.esm', 16, 'Weapons.esp')");
             db.exec("INSERT INTO ValidationResults (stage, severity, category, message) VALUES ('x', 'Error', 'c', 'm')");
         }
+        // A new build of the app keeps the earlier results (checked against the install, not thrown away), and
+        // says they came from an earlier version until a scan redoes them.
         QSettings().setValue("app/build", "0.1.0 earlier");
-        QVERIFY(app_->clearResultsAfterUpgrade("0.2.0 now"));
-        QVERIFY(!app_->clearResultsAfterUpgrade("0.2.0 now")); // once per build
+        QSettings().setValue("results/build", "0.1.0 earlier");
+        QVERIFY(!app_->clearResultsAfterUpgrade("0.2.0 now"));
+        QVERIFY(app_->resultsFromEarlierVersion());
+        {
+            fo4mx::db::Database db(gui::toPath(dbPath()));
+            QCOMPARE(db.scalar("SELECT COUNT(*) FROM ValidationResults").value_or(-1), qint64(1));
+            QVERIFY(db.scalar("SELECT COUNT(*) FROM Plugins").value_or(0) > 0);
+        }
+        // A results database of another layout is cleared: everything but the resolutions and snapshots.
+        {
+            fo4mx::db::Database db(gui::toPath(dbPath()));
+            db.exec("INSERT OR REPLACE INTO Meta (key, value) VALUES ('schema_version', '0')");
+        }
+        QSettings().setValue("app/build", "0.2.0 now");
+        QVERIFY(app_->clearResultsAfterUpgrade("0.3.0 later"));
+        QVERIFY(!app_->clearResultsAfterUpgrade("0.3.0 later")); // once per build
         QVERIFY(QFile::exists(cache));
         QVERIFY(QFile::exists(decisions));
         {
@@ -554,6 +570,7 @@ private slots:
             QCOMPARE(db.scalar("SELECT COUNT(*) FROM UserResolutions").value_or(-1), qint64(1));
             QCOMPARE(db.scalar("SELECT COUNT(*) FROM ValidationResults").value_or(-1), qint64(0));
             QCOMPARE(db.scalar("SELECT COUNT(*) FROM Plugins").value_or(-1), qint64(0));
+            db.exec("DELETE FROM Snapshots");
         }
         QFile::remove(cache);
         QFile::remove(decisions);

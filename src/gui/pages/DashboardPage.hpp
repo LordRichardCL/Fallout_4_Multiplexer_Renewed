@@ -27,6 +27,7 @@ public:
 
 private:
     void fillHero(bool have);
+    qint64 pendingChoices();
     void fillAttention(bool have);
     // Scan, after asking what to read (ScanDialog) unless the user said not to ask.
     void requestScan();

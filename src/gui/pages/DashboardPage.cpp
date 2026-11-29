@@ -208,6 +208,14 @@ DashboardPage::DashboardPage(AppController* app, QWidget* parent) : Page(app, pa
     l->addStretch();
 }
 
+// Patch choices waiting: from the analysis in memory, or (after the app reopened) the review state it saved.
+qint64 DashboardPage::pendingChoices()
+{
+    if (const auto* plan = app_->pipeline() ? app_->pipeline()->patchPlan() : nullptr)
+        return qint64(plan->pending);
+    return scalar("SELECT COUNT(*) FROM ConflictReview WHERE state = 'waiting'").toLongLong();
+}
+
 void DashboardPage::fillHero(bool have)
 {
     const QString status = meta("build_status");
@@ -228,8 +236,8 @@ void DashboardPage::fillHero(bool have)
         detail = QString("Last build %1 · checked %2 · nothing has changed since")
                      .arg(when(meta("build_reference").toLongLong()), when(meta("build_checked").toLongLong()));
         // Patch choices still waiting do not make the build out of date, but are worth saying here too.
-        if (const auto* plan = app_->pipeline() ? app_->pipeline()->patchPlan() : nullptr; plan && plan->pending)
-            detail += QString(" · %1 patch choice(s) waiting (Review)").arg(formatCount(qint64(plan->pending)));
+        if (const qint64 pending = pendingChoices())
+            detail += QString(" · %1 patch choice(s) waiting (Review)").arg(formatCount(pending));
     } else if (status == "Changes Detected") {
         title = "Some files changed";
         detail = QString("Assets changed since the build %1. The compiled records are still valid.")
@@ -294,14 +302,68 @@ void DashboardPage::fillAttention(bool have)
         attentionCount_->hide();
         return;
     }
+    // Results restored from an earlier session: whether they still describe the mods.
+    {
+        const auto* p = app_->pipeline();
+        const bool inMemory = p && p->scanned();
+        const auto* ws = p ? &p->workspace() : nullptr;
+        const QString version = app_->resultsFromEarlierVersion()
+                                    ? " They were made by an earlier version of the app; Scan to redo them with this one."
+                                    : QString();
+        if (!inMemory && ws && ws->checked && ws->hasScan) {
+            auto* scan = makeButton("Scan");
+            connect(scan, &QPushButton::clicked, this, [this] { requestScan(); });
+            if (!ws->recordsCurrent) {
+                QStringList what;
+                for (size_t i = 0; i < ws->sinceScan.size() && what.size() < 3; ++i)
+                    if (ws->sinceScan[i].category == "Plugin" || ws->sinceScan[i].category == "Load Order")
+                        what << QString::fromStdString(ws->sinceScan[i].kind + " " + ws->sinceScan[i].name);
+                attention_->addWidget(makeAttentionRow(
+                    "changes", theme::kYellow,
+                    QString("Your plugins changed since the scan of %1").arg(when(ws->scannedAt)),
+                    QString("%1 change(s)%2. The plugin, conflict and dependency results shown are from before; Scan "
+                            "to update them.")
+                        .arg(ws->sinceScan.size())
+                        .arg(what.isEmpty() ? QString() : " (" + what.join(", ") + ")"),
+                    scan));
+                ++count;
+            } else if (!ws->assetsCurrent) {
+                attention_->addWidget(makeAttentionRow(
+                    "changes", theme::kYellow, QString("Files changed since the scan of %1").arg(when(ws->scannedAt)),
+                    "Plugins and conflicts still hold; the asset results are from before. Scan to update them.", scan));
+                ++count;
+            } else if (ws->hasAnalysis && !ws->analysisCurrent) {
+                auto* analyse = makeButton("Analyse");
+                connect(analyse, &QPushButton::clicked, app_, &AppController::runAnalyse);
+                attention_->addWidget(makeAttentionRow(
+                    "changes", theme::kYellow, "The analysis is out of date",
+                    QString("The scan of %1 still holds, but %2. Analyse again to update conflicts and dependencies.")
+                        .arg(when(ws->scannedAt), QString::fromStdString(ws->analysisNote)),
+                    analyse));
+                ++count;
+            } else {
+                attention_->addWidget(makeAttentionRow(
+                    "check", theme::kGreen, "Your earlier results are still valid",
+                    QString("Restored the scan of %1%2: nothing they were made from has changed. Browse them as "
+                            "they are.%3")
+                        .arg(when(ws->scannedAt),
+                             ws->hasAnalysis ? QString(" and the analysis of %1").arg(when(ws->analysedAt)) : QString(),
+                             version),
+                    nullptr));
+            }
+        } else if (!inMemory && (!ws || !ws->checked)) {
+            attention_->addWidget(makeAttentionRow("info", theme::kBlue, "Earlier results restored",
+                                                   "Checking whether your mods changed since they were made…" + version,
+                                                   nullptr));
+        }
+    }
     const QString status = meta("build_status");
     if (status == "Requires Rebuild" || status == "Changes Detected")
         add("changes", theme::kYellow, "Your mods changed since the last build",
             status == "Requires Rebuild" ? "Rebuild so the game gets the same data again." : "Only assets changed.",
             "Review", "Changes");
-    const auto* plan = app_->pipeline() ? app_->pipeline()->patchPlan() : nullptr;
-    if (plan && plan->pending)
-        add("conflicts", theme::kYellow, QString("%1 patch choice(s) are waiting").arg(formatCount(qint64(plan->pending))),
+    if (const qint64 pending = pendingChoices())
+        add("conflicts", theme::kYellow, QString("%1 patch choice(s) are waiting").arg(formatCount(pending)),
             "Two mods changed the same thing differently. Pick which to keep.", "Review", "Conflicts");
     const int errors = meta("validation_pre-export_errors").toInt();
     if (errors > 0)
@@ -390,16 +452,25 @@ void DashboardPage::refresh()
     const QString compiled = meta("compiled_plugins");
     const QString outputs = meta("output_plugins");
     const QString status = meta("build_status");
-    const auto* plan = app_->pipeline() ? app_->pipeline()->patchPlan() : nullptr;
+    const qint64 pending = pendingChoices();
+    // Restored results that no longer hold are shown as such, not as done.
+    const auto* ws = app_->pipeline() && !app_->pipeline()->scanned() ? &app_->pipeline()->workspace() : nullptr;
+    const bool scanStale = ws && ws->checked && ws->hasScan && !(ws->recordsCurrent && ws->assetsCurrent);
+    const bool analysisStale = ws && ws->checked && ws->hasAnalysis && !ws->analysisCurrent;
     using S = JourneyView::State;
     std::vector<JourneyView::Step> steps;
-    steps.push_back({"scan", "Scan", have ? QString("%1 plugins found").arg(formatCount(total)) : "find your mods",
-                     have ? S::Done : S::Attention});
+    steps.push_back({"scan", "Scan",
+                     !have       ? "find your mods"
+                     : scanStale ? "mods changed since"
+                                 : QString("%1 plugins found").arg(formatCount(total)),
+                     have && !scanStale ? S::Done : S::Attention});
     steps.push_back({"analyse", "Analyse",
-                     conflicts.isEmpty() ? "find conflicts" : QString("%1 conflicts sorted").arg(formatCount(conflicts.toLongLong())),
-                     conflicts.isEmpty() ? (have ? S::Attention : S::Pending) : S::Done});
-    if (plan && plan->pending)
-        steps.push_back({"review", "Review", QString("%1 choices waiting").arg(formatCount(qint64(plan->pending))), S::Attention});
+                     conflicts.isEmpty() ? "find conflicts"
+                     : analysisStale     ? "out of date"
+                                         : QString("%1 conflicts sorted").arg(formatCount(conflicts.toLongLong())),
+                     conflicts.isEmpty() ? (have ? S::Attention : S::Pending) : analysisStale ? S::Attention : S::Done});
+    if (pending)
+        steps.push_back({"review", "Review", QString("%1 choices waiting").arg(formatCount(pending)), S::Attention});
     else
         steps.push_back({"review", "Review", conflicts.isEmpty() ? "your choices" : "nothing waiting",
                          conflicts.isEmpty() ? S::Pending : S::Done});
@@ -453,8 +524,8 @@ void DashboardPage::refresh()
     }
     tiles_["conflicts"]->setValue(n(conflicts),
                                   conflicts.isEmpty() ? QString("conflicts · after Analyse")
-                                  : plan && plan->pending
-                                      ? QString("conflicts · %1 need you").arg(formatCount(qint64(plan->pending)))
+                                  : pending
+                                      ? QString("conflicts · %1 need you").arg(formatCount(pending))
                                       : QString("conflicts · %1 hard").arg(n(meta("conflicts_type3"))));
     const QString errors = meta("validation_pre-export_errors");
     tiles_["validation"]->setValue(errors.isEmpty() ? QString("—") : QString("%1 errors").arg(n(errors)),

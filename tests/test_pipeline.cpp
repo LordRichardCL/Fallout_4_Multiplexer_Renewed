@@ -10925,3 +10925,53 @@ TEST(load_tiers_keep_contested_records_and_whole_cells_in_plain_esp_outputs)
         if (r.record.editorId() == "BaseKeyword")
             CHECK(!esmFlagged(&r));
 }
+
+// Reopening: a new session (no scan in memory) checks the earlier session's results against the install. They
+// hold while nothing they were made from changed; a changed exclusion makes the analysis out of date (the scan
+// still holds); a changed plugin makes both out of date.
+TEST(earlier_results_are_checked_against_the_install_when_reopened)
+{
+    auto root = buildInstall("workspace");
+    {
+        Pipeline p(configFor(root));
+        p.scan();
+        p.analyse();
+    }
+    {
+        Pipeline p(configFor(root));
+        p.checkForChanges();
+        const auto& ws = p.workspace();
+        CHECK(ws.checked && ws.hasScan && ws.hasAnalysis);
+        CHECK(ws.scannedAt > 0 && ws.analysedAt > 0);
+        CHECK(ws.recordsCurrent);
+        CHECK(ws.assetsCurrent);
+        CHECK(ws.analysisCurrent);
+        CHECK(ws.sinceScan.empty());
+    }
+    {
+        auto cfg = configFor(root);
+        cfg.analysis.excludedPlugins = {"ModB.esp"};
+        Pipeline p(cfg);
+        p.checkForChanges();
+        const auto& ws = p.workspace();
+        CHECK(ws.recordsCurrent);
+        CHECK(!ws.analysisCurrent);
+        CHECK(ws.analysisNote.find("exclusions") != std::string::npos);
+    }
+    writeModB(root / "Game" / "Data", true); // ModB.esp changes on disk (later, as a real edit is)
+    {
+        const auto file = root / "Game" / "Data" / "ModB.esp";
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::seconds(10));
+    }
+    {
+        Pipeline p(configFor(root));
+        p.checkForChanges();
+        const auto& ws = p.workspace();
+        CHECK(!ws.recordsCurrent);
+        CHECK(!ws.analysisCurrent);
+        bool named = false;
+        for (const auto& item : ws.sinceScan)
+            named |= item.category == "Plugin" && item.name == "ModB.esp";
+        CHECK(named);
+    }
+}

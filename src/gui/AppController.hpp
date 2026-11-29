@@ -71,7 +71,13 @@ public:
     QStringList resetToFreshState(bool keepSettings = false);
     // On the first start of a different build: clears the previous build's derived results (settings,
     // conflict resolutions and build snapshots are kept; the build cache checks itself). Returns true when it did.
+    // Called once at start-up with this app build's id. A different build keeps the earlier results (they are
+    // checked against the install, not thrown away); only a change of the results database's layout clears
+    // them. Returns whether they were cleared.
     bool clearResultsAfterUpgrade(const QString& buildId);
+    // The results in the database were computed by another build of the app (shown with them; a scan redoes
+    // them with this one).
+    bool resultsFromEarlierVersion() const;
     // Empties the results database's derived tables (what Scan and Analyse compute), keeping the user's
     // conflict resolutions and the build snapshots. The build cache is left to check itself.
     void clearDerivedResults();
@@ -201,6 +207,7 @@ private:
     void autoCheck();
     bool hasBuild() const;
     QString lastMessage_;
+    QString appBuild_;
     QString connectionName_ = "fo4mx-ui";
     std::shared_ptr<void> logSink_;
 };

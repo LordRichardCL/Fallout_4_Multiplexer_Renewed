@@ -8,6 +8,7 @@
 
 #include "db/Database.hpp"
 #include "db/DatabaseWriter.hpp"
+#include "db/Schema.hpp"
 #include "engine/BuildCache.hpp"
 #include "engine/Exporter.hpp"
 #include "engine/CompilationResult.hpp"
@@ -140,13 +141,37 @@ bool AppController::clearResultsAfterUpgrade(const QString& buildId)
     QSettings s;
     QString previous = s.value("app/build").toString();
     s.setValue("app/build", buildId);
+    appBuild_ = buildId;
     if (previous.isEmpty() || previous == buildId)
         return false;
-    spdlog::info("New build ({} -> {}): clearing the previous build's results; the build cache checks each of its "
-                 "parts against the new code when it opens",
+    // The results stay: the start-up check compares what they were made from with the install, and the pages
+    // say when they came from an earlier version. Only a database whose layout this build does not read is
+    // cleared (the build cache checks each of its parts against the new code by itself).
+    std::string stored;
+    std::error_code ec;
+    if (!activeDatabase_.empty() && std::filesystem::exists(activeDatabase_, ec)) {
+        try {
+            db::Database d(activeDatabase_);
+            stored = db::DatabaseWriter(d).meta("schema_version").value_or("");
+        } catch (const std::exception& e) {
+            spdlog::warn("Could not read the results database's version: {}", e.what());
+        }
+    }
+    if (!stored.empty() && stored != std::to_string(db::kSchemaVersion)) {
+        spdlog::info("New build ({} -> {}) with another results database layout ({} -> {}): clearing the earlier "
+                     "results",
+                     previous.toStdString(), buildId.toStdString(), stored, db::kSchemaVersion);
+        clearDerivedResults();
+        return true;
+    }
+    spdlog::info("New build ({} -> {}): the earlier results are kept and checked against your mods",
                  previous.toStdString(), buildId.toStdString());
-    clearDerivedResults();
-    return true;
+    return false;
+}
+
+bool AppController::resultsFromEarlierVersion() const
+{
+    return QSettings().value("results/build").toString() != appBuild_;
 }
 
 void AppController::clearDerivedResults()
@@ -684,6 +709,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
         worker_ = nullptr;
         busy_ = false;
         lastMessage_ = *message;
+        if (*ok && (name == "Scan" || name == "Analyse" || name == "Rebuild"))
+            QSettings().setValue("results/build", appBuild_); // the results now come from this build
         reopenDatabase();
         emit busyChanged(false);
         emit taskFinished(name, *ok, *message);
@@ -918,7 +945,9 @@ void AppController::checkOnStartup()
     try {
         db::Database db(activeDatabase_);
         db::DatabaseWriter(db).initSchema();
-        if (db.scalar("SELECT COUNT(*) FROM Snapshots WHERE kind = 'build'").value_or(0) > 0)
+        // Earlier results (a scan, a build): checked against the install, so the pages can say whether they still
+        // hold. Never a scan: only a quick comparison of file sizes and dates.
+        if (db.scalar("SELECT COUNT(*) FROM Snapshots WHERE kind IN ('build', 'scan')").value_or(0) > 0)
             runCheck();
         watchInstall();
     } catch (const std::exception& e) {

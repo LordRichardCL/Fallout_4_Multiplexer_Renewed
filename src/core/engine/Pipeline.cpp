@@ -118,7 +118,48 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
         build = w.loadSnapshot("build");
         resolutions = w.resolutionStrings();
     }
-    auto current = ChangeDetector::captureQuick(config_.install, build ? &*build : nullptr, progress);
+    std::optional<InstallSnapshot> scanned;
+    if (db_)
+        scanned = db::DatabaseWriter(*db_).loadSnapshot("scan");
+    auto current = ChangeDetector::captureQuick(config_.install, build ? &*build : scanned ? &*scanned : nullptr, progress);
+    // The earlier session's results: still valid while nothing they were made from changed.
+    workspace_ = WorkspaceStatus{};
+    workspace_.checked = true;
+    if (scanned && db_) {
+        db::DatabaseWriter w(*db_);
+        workspace_.hasScan = true;
+        workspace_.scannedAt = scanned->created;
+        workspace_.recordsCurrent = true;
+        workspace_.assetsCurrent = true;
+        // compare() reads a build snapshot; the scan's, as one without compiled plugins or outputs, is compared
+        // file by file the same way.
+        InstallSnapshot reference = *scanned;
+        reference.isBuild = true;
+        for (auto& item : ChangeDetector::compare(&reference, current).items) {
+            if (item.category == "Output")
+                continue; // this app's own outputs: not part of what was scanned
+            // A plugin or the load order: the records (and so the analysis); a mod's files or an archive: the
+            // assets (a mod's changed plugin is reported as a plugin of its own).
+            if (item.category == "Plugin" || item.category == "Load Order")
+                workspace_.recordsCurrent = false;
+            else
+                workspace_.assetsCurrent = false;
+            workspace_.sinceScan.push_back(std::move(item));
+        }
+        const auto analysedAt = w.meta("analysed_at");
+        workspace_.hasAnalysis = analysedAt && !analysedAt->empty();
+        if (workspace_.hasAnalysis) {
+            workspace_.analysedAt = std::stoll(*analysedAt);
+            if (!workspace_.recordsCurrent)
+                workspace_.analysisNote = "the mods changed since the scan it was made from";
+            else if (w.meta("analysis_scan").value_or("") != std::to_string(scanned->created))
+                workspace_.analysisNote = "it was made from an earlier scan";
+            else if (w.meta("analysis_key").value_or("") != analysisInputsKey())
+                workspace_.analysisNote = "the plugin selection, exclusions, record definitions or conflict resolutions "
+                                          "changed since";
+            workspace_.analysisCurrent = workspace_.analysisNote.empty();
+        }
+    }
     uint64_t settings = ChangeDetector::settingsHash(config_.compile, config_.analysis.selectionKey(),
                                                      definitionsId(definitions(config_)),
                                                      std::move(resolutions));
@@ -579,11 +620,32 @@ void Pipeline::analyse(ProgressSink& progress)
     }
     compiled_.reset();
     validation_.reset();
-    if (db_)
-        db::DatabaseWriter(*db_).writeAnalysis(*session_, *conflicts_, *dependencies_, progress);
+    if (db_) {
+        db::DatabaseWriter w(*db_);
+        w.writeAnalysis(*session_, *conflicts_, *dependencies_, progress);
+        // What this analysis was made from, so a later session can tell whether it still holds.
+        const auto scanned = w.loadSnapshot("scan");
+        w.setMeta("analysis_scan", scanned ? std::to_string(scanned->created) : std::string());
+        w.setMeta("analysis_key", analysisInputsKey());
+        w.setMeta("analysed_at",
+                  std::to_string(std::chrono::duration_cast<std::chrono::seconds>(
+                                     std::chrono::system_clock::now().time_since_epoch())
+                                     .count()));
+    }
     writeReviewState();
     if (db_)
         db::DatabaseWriter(*db_).writeAutoMerge(*session_, autoMerge(), nullptr);
+}
+
+std::string Pipeline::analysisInputsKey()
+{
+    std::string text = definitionsId(definitions(config_));
+    for (const auto& s : config_.analysis.selectionKey())
+        text += "\n" + s;
+    if (db_)
+        for (const auto& r : db::DatabaseWriter(*db_).resolutionStrings())
+            text += "\nR" + r;
+    return std::to_string(fnv1a64(text.data(), text.size()));
 }
 
 std::filesystem::path Pipeline::planDecisionsPath() const
