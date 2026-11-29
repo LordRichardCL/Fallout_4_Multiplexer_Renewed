@@ -1830,8 +1830,12 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 ++total;
         }
         for (const auto& e : out.records) {
-            if (!e.isNew || e.patch || !placedRef(e))
+            if (e.patch || !placedRef(e))
                 continue;
+            if (!e.isNew) { // an override: loaded with a plain ESP, listed in an ESM's ONAM (loaded up front)
+                ++total;
+                continue;
+            }
             const bool esm = tiered && e.output >= 0 && static_cast<size_t>(e.output) < out.outputs.size() &&
                              out.outputs[static_cast<size_t>(e.output)].master;
             if (!esm || e.persistent)
@@ -2877,6 +2881,28 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     }
             op.built.push_back(std::move(rec));
             op.placements.push_back(placement);
+        }
+        // ONAM: an ESM-flagged plugin lists the records of its masters it overrides among those the game
+        // otherwise loads only with their cell (placed references, navmeshes, landscape), as the Creation Kit
+        // and xEdit write it; the game loads them up front, so the overrides apply. Without the list an
+        // ESM's overrides of its masters' temporary references are not applied.
+        if (op.master) {
+            static const std::set<std::string> kOnam = {"REFR", "ACHR", "PGRE", "PMIS", "PHZD", "PARW",
+                                                        "PBAR", "PBEA", "PCON", "PFLA", "NAVM", "LAND"};
+            const uint32_t own = static_cast<uint32_t>(op.masterNames.size());
+            std::vector<uint32_t> onam;
+            for (const auto& r : op.built)
+                if ((r.header.formId >> 24) < own && kOnam.count(r.signature().str()))
+                    onam.push_back(r.header.formId);
+            std::sort(onam.begin(), onam.end());
+            onam.erase(std::unique(onam.begin(), onam.end()), onam.end());
+            op.header.overriddenForms = onam;
+            if (!onam.empty()) {
+                std::vector<uint8_t> bytes(onam.size() * 4);
+                for (size_t i = 0; i < onam.size(); ++i)
+                    storeLE<uint32_t>(bytes.data() + i * 4, onam[i]);
+                op.header.extra.push_back(Subrecord(Signature("ONAM"), std::move(bytes)));
+            }
         }
         // TIFC, a topic's response count, is the number of responses written under it in this plugin (as
         // the Creation Kit and xEdit keep it), not the winning version's count. The writer sets the same

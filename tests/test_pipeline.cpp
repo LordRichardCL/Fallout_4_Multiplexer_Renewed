@@ -10790,7 +10790,8 @@ TEST(load_tiers_put_esm_only_records_in_esm_flagged_outputs)
     writePlugin(data / "Fallout4.esm", {},
                 {record("STAT", 0x00000800, {zs("EDID", "BaseStatic")}),
                  record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
-                 record("CELL", 0x0000E000, {zs("EDID", "VanillaExterior"), raw("XCLC", gridBytes(0, 0))})},
+                 record("CELL", 0x0000E000, {zs("EDID", "VanillaExterior"), raw("XCLC", gridBytes(0, 0))}),
+                 record("REFR", 0x0000E001, {zs("EDID", "VanillaRock"), u32("NAME", 0x00000800)})},
                 ESM);
     // A plain ESP that stays (its dialogue topic is never compiled).
     writePlugin(data / "Keeper.esp", {"Fallout4.esm"},
@@ -10800,6 +10801,9 @@ TEST(load_tiers_put_esm_only_records_in_esm_flagged_outputs)
                  record("CELL", 0x0000E000, {zs("EDID", "VanillaExterior"), raw("XCLC", gridBytes(0, 0))}),
                  record("REFR", 0x02000801, {zs("EDID", "EsmRef"), u32("NAME", 0x00000800)}),
                  record("REFR", 0x02000802, {zs("EDID", "EspRef"), u32("NAME", 0x01000800)}),
+                 // An override of the master's temporary reference (moved: a DATA of its own).
+                 record("REFR", 0x0000E001, {zs("EDID", "VanillaRock"), u32("NAME", 0x00000800),
+                                             raw("DATA", std::vector<uint8_t>(24, 1))}),
                  record("CELL", 0x02000810, {zs("EDID", "NewRoom")}),
                  record("REFR", 0x02000811, {zs("EDID", "RoomMarker"), u32("NAME", 0x00000800)}),
                  record("FLST", 0x02000820, {zs("EDID", "RoomList"), u32("LNAM", 0x02000811)})});
@@ -10835,6 +10839,15 @@ TEST(load_tiers_put_esm_only_records_in_esm_flagged_outputs)
     if (!(esmRef && espRef && marker && room))
         return;
     CHECK(headerOf(esmRef->plugin).isMasterFlagged());
+    // ONAM: the ESM-flagged output lists the master's reference it overrides (the game loads it up front).
+    const auto* rock = out.byEditorId("VanillaRock");
+    CHECK(rock != nullptr);
+    if (rock) {
+        CHECK_EQ(rock->plugin, esmRef->plugin);
+        const auto onam = headerOf(rock->plugin).overriddenForms;
+        CHECK(std::find(onam.begin(), onam.end(), rock->record.header.formId) != onam.end());
+        CHECK(headerOf(espRef->plugin).overriddenForms.empty()); // a plain ESP lists none
+    }
     CHECK(!headerOf(espRef->plugin).isMasterFlagged());
     CHECK(esmRef->plugin != espRef->plugin);
     for (const auto& m : esmRef->masters)
