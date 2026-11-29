@@ -4,6 +4,7 @@
 #include "AppController.hpp"
 #include "Format.hpp"
 #include "Theme.hpp"
+#include "ViewState.hpp"
 #include "pages/AssetsPage.hpp"
 #include "pages/ChangesPage.hpp"
 #include "pages/CompilationPage.hpp"
@@ -208,8 +209,18 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
             return;
         const int index = item->data(kStackIndex).toInt();
         stack_->setCurrentIndex(index);
-        if (index >= 0 && index < pages_.size())
+        if (index >= 0 && index < pages_.size()) {
             pages_[index]->refresh();
+            // The first time a page shows in this session: what it showed when the app last closed.
+            if (!viewRestored_.contains(index)) {
+                viewRestored_.insert(index);
+                const QString name = pageNames_.value(index);
+                if (view_state::kept(name)) {
+                    view_state::restoreInputs(pages_[index], name);
+                    view_state::restoreSelection(pages_[index], name);
+                }
+            }
+        }
     });
     // Ctrl+1..9: the pages in order.
     for (int i = 0; i < pages_.size() && i < 9; ++i) {
@@ -345,7 +356,12 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
             });
     }
 
-    nav_->setCurrentRow(0);
+    // The page that was open when the app last closed (the Dashboard the first time).
+    const QString lastPage = QSettings().value("view/page").toString();
+    if (navRow_.contains(lastPage))
+        showPage(lastPage);
+    else
+        nav_->setCurrentRow(0);
     refreshBadges();
 }
 
@@ -360,6 +376,7 @@ void MainWindow::addPage(const QString& name, const QString& label, const QStrin
 {
     const int index = stack_->addWidget(page);
     pageIndex_[name] = index;
+    pageNames_[index] = name;
     pages_.push_back(page);
     auto* item = new QListWidgetItem(label);
     item->setData(kStackIndex, index);
@@ -569,9 +586,9 @@ void MainWindow::resizeEvent(QResizeEvent* e)
 void MainWindow::refreshAll()
 {
     // Only the visible page reloads immediately; others reload when shown.
-    int row = nav_->currentRow();
-    if (row >= 0 && row < pages_.size())
-        pages_[row]->refresh();
+    const int index = stack_->currentIndex();
+    if (index >= 0 && index < pages_.size())
+        pages_[index]->refresh();
 }
 
 void MainWindow::closeEvent(QCloseEvent* e)
@@ -597,6 +614,11 @@ void MainWindow::closeEvent(QCloseEvent* e)
         if (answer == QMessageBox::Save)
             app_->saveSettings();
     }
+    // What each page showed, and which page was open, for the next time the app opens.
+    for (auto it = pageNames_.begin(); it != pageNames_.end(); ++it)
+        if (it.key() < pages_.size() && viewRestored_.contains(it.key())) // shown in this session
+            view_state::save(pages_[it.key()], it.value());
+    QSettings().setValue("view/page", pageNames_.value(stack_->currentIndex()));
     e->accept();
 }
 

@@ -268,6 +268,44 @@ private slots:
         QVERIFY(found);
     }
 
+    // Reopening the app shows the page that was open, with its search text and the selected row as they were.
+    void the_view_is_restored_when_the_app_reopens()
+    {
+        QSettings().remove("view");
+        start();
+        auto* page = window_->findChild<gui::PluginsPage*>();
+        QVERIFY(page);
+        window_->showPage("Plugins");
+        QLineEdit* search = nullptr;
+        for (auto* e : page->findChildren<QLineEdit*>())
+            if (!e->isReadOnly() && !search)
+                search = e;
+        QVERIFY(search);
+        page->focusPlugin("armour.esp"); // shows it by name in the search box and selects it
+        QCloseEvent close;
+        QApplication::sendEvent(window_.get(), &close);
+        QVERIFY(close.isAccepted());
+
+        start();
+        page = window_->findChild<gui::PluginsPage*>();
+        QCOMPARE(currentPage(), static_cast<QWidget*>(page));
+        search = nullptr;
+        for (auto* e : page->findChildren<QLineEdit*>())
+            if (!e->isReadOnly() && !search)
+                search = e;
+        const QString restored = search->text();
+        QSettings().remove("view"); // the other tests start on the Dashboard with no search
+        QCOMPARE(restored, QString("armour.esp"));
+        bool selected = false;
+        for (auto* view : page->findChildren<QTableView*>()) {
+            auto* model = qobject_cast<gui::SqlModel*>(view->model());
+            if (model && view->currentIndex().isValid())
+                selected |= model->value(view->currentIndex().row(), 1).toString() == "Armour.esp";
+        }
+        QVERIFY(selected);
+        start();
+    }
+
     // The Plugins page lists what the game loads; inactive plugins only with the switch on (or asked for by
     // name), with what the preview says each would bring.
     void inactive_plugins_are_hidden_until_asked_for()

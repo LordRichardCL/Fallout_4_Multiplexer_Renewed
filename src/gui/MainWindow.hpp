@@ -3,6 +3,7 @@
 #include <QElapsedTimer>
 #include <QMainWindow>
 #include <QMap>
+#include <QSet>
 
 class QLabel;
 class QListWidget;
@@ -43,6 +44,8 @@ private:
     QMap<QString, int> pageIndex_; // page name -> stack index
     QMap<QString, int> navRow_;    // page name -> navigation row (group headers have rows too)
     QList<Page*> pages_;
+    QMap<int, QString> pageNames_;  // stack index -> page name
+    QSet<int> viewRestored_;        // pages shown (and their view restored) in this session
     std::vector<std::pair<QString, QString>> pageLabels_; // (label, page name), for quick search
     // Ctrl+K: jump to a page, plugin or record.
     void quickSearch();
