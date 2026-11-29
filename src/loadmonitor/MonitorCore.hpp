@@ -359,6 +359,30 @@ inline std::string quietLine(const Snapshot& s, long long now)
     return line + kNotACause;
 }
 
+// The overlay's bar: how much of the file the game is reading has been read. A real measurement for that
+// one file (what the game asked for, against the file's size), not progress of the whole load: nothing
+// tells how much of a load is left. Without a file being read there is nothing to measure, and the bar
+// says so instead of moving.
+struct BarState {
+    bool measurable = false;
+    double fraction = 0;
+    std::string label;
+};
+
+inline BarState fileBar(const std::string& name, std::uint64_t bytes, std::uint64_t size)
+{
+    BarState b;
+    if (name.empty() || size == 0) {
+        b.label = "No file being read: the game is working in memory";
+        return b;
+    }
+    b.measurable = true;
+    b.fraction = bytes >= size ? 1.0 : static_cast<double>(bytes) / static_cast<double>(size);
+    const int percent = static_cast<int>(b.fraction * 100.0);
+    b.label = name + ": " + std::to_string(percent) + "% read" + (bytes > size ? " (parts read again)" : "");
+    return b;
+}
+
 // The overlay's text, one entry per line.
 inline std::vector<std::string> overlayLines(const Snapshot& s, long long now)
 {

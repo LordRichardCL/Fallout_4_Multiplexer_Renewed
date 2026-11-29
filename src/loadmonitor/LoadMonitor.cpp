@@ -49,8 +49,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 2, 0);
-constexpr const char* kVersionText = "0.2.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 3, 0);
+constexpr const char* kVersionText = "0.3.0";
 constexpr const char* kName = "MultiplexerLoadMonitor";
 
 // Settings, from MultiplexerLoadMonitor.ini beside the DLL ([Monitor] section); all optional.
@@ -62,6 +62,7 @@ struct Config {
     long long quietMs = 15000; // no observed activity for this long while loading: a log note
     long long summaryMs = 5000;
     bool threads = true;       // sample the game's threads during a silence
+    int fontSize = 14;         // overlay text height in pixels (10 to 48); the overlay scales with it
 } g_cfg;
 
 HMODULE g_module = nullptr;
@@ -201,6 +202,7 @@ void readConfig()
     g_cfg.menus = GetPrivateProfileIntW(L"Monitor", L"MenuMovies", 1, file.c_str()) != 0;
     g_cfg.quietMs = 1000LL * std::max(5, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"QuietSeconds", 15, file.c_str())));
     g_cfg.threads = GetPrivateProfileIntW(L"Monitor", L"ThreadSamples", 1, file.c_str()) != 0;
+    g_cfg.fontSize = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"FontSize", 14, file.c_str())), 10, 48);
     g_cfg.summaryMs = 1000LL * std::max(1, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"SummarySeconds", 5, file.c_str())));
 }
 
@@ -694,6 +696,11 @@ DWORD WINAPI watchdog(LPVOID)
 HWND g_overlay = nullptr;
 HFONT g_font = nullptr;
 std::vector<std::wstring> g_lines;
+// Layout, from the font (FontSize): line height, padding, bar height; the width grows to fit the text
+// (never shrinking, so the box does not jump about) up to the game window's width.
+int g_lineH = 18, g_pad = 7, g_barH = 18, g_width = 0;
+BarState g_bar;
+std::wstring g_barLabel;
 
 struct FindGame {
     DWORD pid;
@@ -743,14 +750,36 @@ LRESULT CALLBACK overlayProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         DeleteObject(bg);
         HGDIOBJ old = SelectObject(dc, g_font);
         SetBkMode(dc, TRANSPARENT);
-        int y = 6;
+        int y = g_pad;
         for (size_t i = 0; i < g_lines.size(); ++i) {
             SetTextColor(dc, i == 0 ? RGB(255, 200, 80) : i + 1 == g_lines.size() ? RGB(170, 170, 170) : RGB(235, 235, 235));
-            RECT line{8, y, r.right - 8, y + 18};
+            RECT line{g_pad, y, r.right - g_pad, y + g_lineH};
             DrawTextW(dc, g_lines[i].c_str(), static_cast<int>(g_lines[i].size()), &line,
-                      DT_LEFT | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
-            y += 18;
+                      DT_LEFT | DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            y += g_lineH;
         }
+        // The bar: how much of the file being read has been read (empty, with a note, when none is).
+        y += g_pad / 2;
+        RECT bar{g_pad, y, r.right - g_pad, y + g_barH};
+        HBRUSH track = CreateSolidBrush(RGB(42, 42, 42));
+        FillRect(dc, &bar, track);
+        DeleteObject(track);
+        if (g_bar.measurable) {
+            RECT fill = bar;
+            fill.right = bar.left + static_cast<LONG>((bar.right - bar.left) * g_bar.fraction);
+            HBRUSH amber = CreateSolidBrush(RGB(176, 128, 32));
+            FillRect(dc, &fill, amber);
+            DeleteObject(amber);
+        }
+        HBRUSH edge = CreateSolidBrush(RGB(96, 96, 96));
+        FrameRect(dc, &bar, edge);
+        DeleteObject(edge);
+        SetTextColor(dc, g_bar.measurable ? RGB(255, 255, 255) : RGB(150, 150, 150));
+        RECT label = bar;
+        label.left += g_pad / 2;
+        label.right -= g_pad / 2;
+        DrawTextW(dc, g_barLabel.c_str(), static_cast<int>(g_barLabel.size()), &label,
+                  DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
         EndPaint(w, &ps);
         return 0;
@@ -772,8 +801,22 @@ DWORD WINAPI overlayThread(LPVOID)
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         if (!RegisterClassW(&wc))
             return 0;
-        g_font = CreateFontW(-14, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+        g_font = CreateFontW(-g_cfg.fontSize, 0, 0, 0, FW_NORMAL, FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                              CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH | FF_SWISS, L"Segoe UI");
+        {
+            HDC screen = GetDC(nullptr);
+            HGDIOBJ old = SelectObject(screen, g_font);
+            TEXTMETRICW tm{};
+            if (GetTextMetricsW(screen, &tm))
+                g_lineH = tm.tmHeight + tm.tmExternalLeading + 2;
+            else
+                g_lineH = g_cfg.fontSize + 4;
+            SelectObject(screen, old);
+            ReleaseDC(nullptr, screen);
+            g_pad = std::max(6, g_cfg.fontSize / 2);
+            g_barH = g_lineH + 2;
+            g_width = g_cfg.fontSize * 26; // the narrowest box (364 pixels at the default 14)
+        }
         g_overlay = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW |
                                         WS_EX_NOACTIVATE,
                                     wc.lpszClassName, L"Multiplexer Load Monitor", WS_POPUP, 0, 0, 520, 122, nullptr,
@@ -817,10 +860,38 @@ DWORD WINAPI overlayThread(LPVOID)
                 g_lines.clear();
                 for (const auto& l : overlayLines(s, t))
                     g_lines.push_back(wide(l));
+                if (const TrackedFile* rf = g_lastRead.load())
+                    g_bar = fileBar(rf->name, rf->bytes.load(std::memory_order_relaxed),
+                                    rf->size.load(std::memory_order_relaxed));
+                else
+                    g_bar = fileBar({}, 0, 0);
+                g_barLabel = wide(g_bar.label);
+                // Fit the text: as wide as the longest line (or the bar's label), never narrower than
+                // before, never wider than the game window.
+                RECT client{};
+                GetClientRect(f.best, &client);
+                {
+                    HDC dc = GetDC(g_overlay);
+                    HGDIOBJ old = SelectObject(dc, g_font);
+                    auto widthOf = [&](const std::wstring& text) {
+                        SIZE sz{};
+                        GetTextExtentPoint32W(dc, text.c_str(), static_cast<int>(text.size()), &sz);
+                        return static_cast<int>(sz.cx);
+                    };
+                    int needed = widthOf(g_barLabel) + 2 * g_pad;
+                    for (const auto& l : g_lines)
+                        needed = std::max(needed, widthOf(l));
+                    SelectObject(dc, old);
+                    ReleaseDC(g_overlay, dc);
+                    g_width = std::max(g_width, needed + 2 * g_pad);
+                }
+                const int maxWidth = std::max(200, static_cast<int>(client.right) - 24);
+                const int width = std::min(g_width, maxWidth);
+                const int height = g_pad + g_lineH * static_cast<int>(g_lines.size()) + g_pad / 2 + g_barH + g_pad;
                 POINT corner{0, 0};
                 ClientToScreen(f.best, &corner);
-                SetWindowPos(g_overlay, HWND_TOPMOST, corner.x + 12, corner.y + 12, 520,
-                             static_cast<int>(12 + 18 * g_lines.size()), SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                SetWindowPos(g_overlay, HWND_TOPMOST, corner.x + 12, corner.y + 12, width, height,
+                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 InvalidateRect(g_overlay, nullptr, FALSE);
                 shown = true;
             } else if (shown) {
@@ -932,7 +1003,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             ", loose files " + (g_cfg.looseFiles ? "tracked" : "counted only") + ", reads " +
             (g_cfg.trackReads ? "observed" : "not observed") + ", menu movies " + (g_cfg.menus ? "counted" : "not counted") +
             ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s, thread samples " +
-            (g_cfg.threads ? "on" : "off"));
+            (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize));
         g_state.stage("F4SE loading plugins", now());
         g_state.completed("F4SEPlugin_Load", now());
 

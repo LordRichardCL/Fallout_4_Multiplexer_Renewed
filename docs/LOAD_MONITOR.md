@@ -69,9 +69,14 @@ Current: Reading Dummy_Plugin_05.esp (120.4 MB of 189.7 MB read so far)
 Previous: Opened plugin PennsWoods.esp
 On current: 12.3 s   No new activity: 6.0 s
 Last observed is not a confirmed cause
+[██████████░░░░░░  Dummy_Plugin_05.esp: 63% read  ]
 ```
 
 "Read so far" is what the game asked for, not progress: a file can be read more than once, or out of order.
+
+The bar at the bottom (0.3) fills with how much of the file being read has been read, against the file's size. That's a real measurement for that one file, not a progress bar for the whole load: nothing tells how much of a load is left. When no file is being read, the bar stays empty and says "No file being read: the game is working in memory", rather than moving. A file read more than once shows 100% with "(parts read again)".
+
+`FontSize` (10 to 48 pixels, default 14) sets the text size. The line height, padding, bar and width all follow it. The box widens to fit its longest line and never shrinks back, so it doesn't jump about while text changes. It's never wider than the game window.
 
 ## Settings
 
@@ -86,6 +91,7 @@ MenuMovies=1        ; 0 = do not register the Scaleform callback
 QuietSeconds=15     ; no observed activity for this long while loading: a log note
 SummarySeconds=5    ; interval of the read summaries during loads
 ThreadSamples=1     ; with each silence note, log thread CPU use and where the main thread is
+FontSize=14         ; overlay text size in pixels (10 to 48); the box and its bar scale with it
 ```
 
 ## Reading the log

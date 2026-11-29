@@ -99,3 +99,17 @@ TEST(load_monitor_text_never_presents_the_last_item_as_the_cause)
     CHECK_EQ(lines[5], std::string("Last observed is not a confirmed cause"));
     CHECK_EQ(duration(3723000), std::string("1 h 02 min"));
 }
+
+TEST(load_monitor_bar_measures_only_the_file_being_read)
+{
+    const auto none = fileBar("", 0, 0);
+    CHECK(!none.measurable);
+    CHECK(none.label.find("working in memory") != std::string::npos);
+    CHECK(!fileBar("Fallout4.esm", 10, 0).measurable); // size unknown: nothing to measure
+    const auto half = fileBar("Dummy_Plugin_05.esp", 50, 200);
+    CHECK(half.measurable);
+    CHECK_EQ(half.label, std::string("Dummy_Plugin_05.esp: 25% read"));
+    const auto over = fileBar("A.esp", 300, 200); // read more than once: full, and said so
+    CHECK(over.fraction == 1.0);
+    CHECK_EQ(over.label, std::string("A.esp: 100% read (parts read again)"));
+}
