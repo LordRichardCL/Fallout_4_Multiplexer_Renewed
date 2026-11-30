@@ -1792,6 +1792,10 @@ diagnostics::SaveCheckInput Pipeline::saveCheckInput() const
     for (const auto& p : s.plugins) {
         if (p.generated)
             in.outputs.insert(p.name);
+        if (p.generated && p.active && !p.ghosted) { // the build the game loads now
+            in.outputsInGame.insert(p.name);
+            in.buildInGameSince = std::max(in.buildInGameSince, p.modified);
+        }
         if (p.reactivated || p.behindLoader) // compiled by the last build
             in.compiledBefore.insert(p.name);
     }
@@ -1873,6 +1877,11 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
             const auto check = diagnostics::checkSave(info, in);
             if (check.safe)
                 add(S::Pass, "Your newest save", pathToUtf8(save.filename()) + " loses nothing with this build.");
+            else if (check.earlierBuild && check.missing.empty() && check.compiledAway.empty())
+                add(S::Warn, "Your newest save",
+                    pathToUtf8(save.filename()) +
+                        " was made with an earlier build than the one the game loads: its FormIDs may name other "
+                        "records now (quests and scenes break). Start a new game.");
             else
                 add(S::Warn, "Your newest save",
                     pathToUtf8(save.filename()) + " would lose content (" +

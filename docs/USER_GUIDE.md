@@ -726,6 +726,8 @@ A quest that starts without problems leaves no trace in a Papyrus log, so "no tr
 - records of the build the save was made with that the next build moves, renumbers or drops (see *Changes since the previous build*);
 - plugins new to the save (usually fine).
 
+It also warns, first, when the save was **made with an earlier build** than the one the game loads now: it was saved before the output plugins in your load order were written (the save's own date, from its header, against theirs), or it names an output the current build does not have. Each build can renumber records and move them between outputs, so such a save holds them under FormIDs that now name other records, or none: quests, scenes and scripts can break (in `Papyrus.0.log`, "cannot be bound" errors for scenes and topics). Start a new game with the current build, or switch back to the build the save was made with. If you loaded such a save, restart the game before starting a new game. The readiness check before playing warns about your newest save the same way.
+
 It compares plugin lists only and does not read what the save holds of each plugin. Command line: `fo4mx check-save <install> [save.fos] [--next]`. It exits with code 2 when the save would lose something.
 
 **Diagnostics → Support Bundle…** saves one zip holding what it takes to look into a problem, ready to send:

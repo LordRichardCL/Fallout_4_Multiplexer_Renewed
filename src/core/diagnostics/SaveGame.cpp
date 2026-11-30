@@ -79,7 +79,9 @@ SaveGameInfo parseSaveGame(const std::vector<uint8_t>& bytes)
     (void)r.get<uint16_t>(); // sex
     (void)r.get<float>();    // experience
     (void)r.get<float>();    // experience for the next level
-    (void)r.get<uint64_t>(); // file time
+    // When it was saved: a Windows FILETIME (100 ns since 1601).
+    if (const auto ft = r.get<uint64_t>(); ft > 116444736000000000ull)
+        s.savedAt = static_cast<int64_t>((ft - 116444736000000000ull) / 10000000ull);
     const uint32_t width = r.get<uint32_t>();
     const uint32_t height = r.get<uint32_t>();
     if (headerSize < r.pos() - headerStart)
@@ -162,7 +164,19 @@ SaveCheck checkSave(const SaveGameInfo& save, const SaveCheckInput& in)
             c.added.push_back(p);
     if (in.comparison && !c.outputsInSave.empty())
         c.recordsChanged = in.comparison->formIdChanges();
-    c.safe = c.missing.empty() && c.compiledAway.empty() && c.recordsChanged == 0;
+    // Made with another build than the one in the game: outputs it names that this build has not, or saved
+    // before this build's outputs were written (a minute's grace for file times).
+    if (!c.outputsInSave.empty() && !in.outputsInGame.empty()) {
+        std::set<std::string> inGame;
+        for (const auto& o : in.outputsInGame)
+            inGame.insert(toLower(o));
+        for (const auto& o : c.outputsInSave)
+            if (!inGame.count(toLower(o)))
+                c.outputsGone.push_back(o);
+        c.earlierBuild = !c.outputsGone.empty() ||
+                         (save.savedAt > 0 && in.buildInGameSince > 0 && save.savedAt + 60 < in.buildInGameSince);
+    }
+    c.safe = c.missing.empty() && c.compiledAway.empty() && c.recordsChanged == 0 && !c.earlierBuild;
     return c;
 }
 
@@ -176,10 +190,23 @@ std::string formatSaveCheck(const SaveGameInfo& s, const SaveCheck& c, bool next
                                              : ", " + std::to_string(c.outputsInSave.size()) + " of them outputs") +
                     ".\nCompared with " + (nextBuild ? "the load order after the next build" : "the load order now") +
                     ":\n\n";
+    if (c.earlierBuild) {
+        o += "MADE WITH AN EARLIER BUILD. This save was made before the build the game loads now";
+        if (!c.outputsGone.empty()) {
+            o += " (it names outputs this build does not have:";
+            for (const auto& g : c.outputsGone)
+                o += " " + g;
+            o += ")";
+        }
+        o += ". Each build can renumber records and move them between outputs, so the save holds them under "
+             "FormIDs that now name other records, or none: quests, scenes and scripts can break (seen as "
+             "\"cannot be bound\" errors in Papyrus.0.log). Start a new game with this build, or switch back to the "
+             "build the save was made with. If you loaded it, restart the game before starting a new game.\n\n";
+    }
     if (c.safe)
         o += "Nothing the save needs goes away: every plugin it was made with still loads" +
              std::string(c.outputsInSave.empty() ? "" : ", and the outputs keep every FormID it can hold") + ".\n";
-    else
+    else if (!c.missing.empty() || !c.compiledAway.empty() || c.recordsChanged)
         o += "This save would lose content:\n";
     auto list = [&](const std::string& title, const std::vector<std::string>& v) {
         if (v.empty())

@@ -1419,7 +1419,8 @@ TEST(papyrus_log_names_the_original_mods)
 
 namespace {
 // A small save as the game writes it: header, a 2x1 screenshot, the plugin lists.
-std::vector<uint8_t> fakeSave(const std::vector<std::string>& full, const std::vector<std::string>& light)
+std::vector<uint8_t> fakeSave(const std::vector<std::string>& full, const std::vector<std::string>& light,
+                              uint64_t fileTime = 0)
 {
     std::vector<uint8_t> b;
     auto put = [&](const void* p, size_t n) { b.insert(b.end(), (const uint8_t*)p, (const uint8_t*)p + n); };
@@ -1442,7 +1443,7 @@ std::vector<uint8_t> fakeSave(const std::vector<std::string>& full, const std::v
     float f = 10.f;
     put(&f, 4);
     put(&f, 4);
-    uint64_t t = 0;
+    uint64_t t = fileTime;
     put(&t, 8);
     u32(2);
     u32(1);
@@ -1468,6 +1469,45 @@ std::vector<uint8_t> fakeSave(const std::vector<std::string>& full, const std::v
     return b;
 }
 } // namespace
+
+// A save made with an earlier build than the one the game loads now: saved before its outputs were written,
+// or naming an output it has not. Warned about: its FormIDs may now name other records.
+TEST(save_check_warns_about_a_save_from_an_earlier_build)
+{
+    // 30 Nov 2026 20:00:00 UTC as a FILETIME.
+    const int64_t at = 1796068800;
+    const uint64_t ft = uint64_t(at) * 10000000ull + 116444736000000000ull;
+    const auto s = diagnostics::parseSaveGame(fakeSave({"Fallout4.esm", "Dummy_Plugin_16.esp", "Dummy_Plugin_17.esp"}, {}, ft));
+    CHECK_EQ(s.savedAt, at);
+    diagnostics::SaveCheckInput in;
+    in.loadOrder = {"Fallout4.esm", "Dummy_Plugin_16.esp", "Dummy_Plugin_17.esp"};
+    in.outputs = {"Dummy_Plugin_16.esp", "Dummy_Plugin_17.esp"};
+    in.outputsInGame = in.outputs;
+    in.buildInGameSince = at - 3600; // the build was written an hour before the save: made with it
+    auto c = diagnostics::checkSave(s, in);
+    CHECK(!c.earlierBuild);
+    CHECK(c.safe);
+    in.buildInGameSince = at + 30; // written within a minute: still this build (file times are coarse)
+    CHECK(diagnostics::checkSave(s, in).safe);
+    in.buildInGameSince = at + 7200; // written two hours after the save: the save is from an earlier build
+    c = diagnostics::checkSave(s, in);
+    CHECK(c.earlierBuild);
+    CHECK(!c.safe);
+    const auto text = diagnostics::formatSaveCheck(s, c, false);
+    CHECK(text.find("MADE WITH AN EARLIER BUILD") != std::string::npos);
+    CHECK(text.find("Start a new game") != std::string::npos);
+    // An output the build in the game no longer has, whatever the times.
+    in.buildInGameSince = 0;
+    in.outputsInGame = {"Dummy_Plugin_16.esp"};
+    in.loadOrder = {"Fallout4.esm", "Dummy_Plugin_16.esp"};
+    c = diagnostics::checkSave(s, in);
+    CHECK(c.earlierBuild);
+    CHECK(c.outputsGone == std::vector<std::string>{"Dummy_Plugin_17.esp"});
+    // A save without outputs (before any build) is not called an earlier build's.
+    const auto plain = diagnostics::parseSaveGame(fakeSave({"Fallout4.esm"}, {}, ft));
+    in.buildInGameSince = at + 7200;
+    CHECK(!diagnostics::checkSave(plain, in).earlierBuild);
+}
 
 // Saves: the header and plugin lists are read; a damaged save is refused, never read past its end.
 TEST(save_game_plugin_lists_are_read)
