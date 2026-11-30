@@ -10819,6 +10819,95 @@ TEST(switch_over_through_a_mod_manager_is_not_a_change)
 // references only when their cell loads); a reference that needs a plain ESP stays in a plain ESP output.
 // The vanilla cell holding both is written in both outputs (the copy in the plain ESP, loading last, wins),
 // and an interior temporary reference another record names is made persistent in the ESM-flagged output.
+// Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is
+// written in its quest's output, whatever tier needs it, and a record naming a scene finds it there.
+TEST(load_tiers_keep_scenes_and_topics_with_their_quest)
+{
+    auto root = buildInstall("loadtiers_dialogue");
+    auto data = root / "Game" / "Data";
+    writePlugin(data / "Keeper.esp", {"Fallout4.esm"}, {record("STAT", 0x01000800, {zs("EDID", "KeeperStatic")})});
+    writePlugin(data / "ModD.esp", {"Fallout4.esm", "Keeper.esp"},
+                {// A quest needing nothing of a plain ESP: ESM tier with its dialogue.
+                 record("QUST", 0x02000810, {zs("EDID", "CalmQuest")}),
+                 record("DIAL", 0x02000811, {zs("EDID", "CalmTopic")}),
+                 record("INFO", 0x02000812, {zs("NAM1", "Calm line.")}),
+                 record("SCEN", 0x02000813, {zs("EDID", "CalmScene")}),
+                 // A quest whose scene names the plain ESP's record: the scene, and so its quest, plain ESP.
+                 record("QUST", 0x02000820, {zs("EDID", "BusyQuest")}),
+                 record("DIAL", 0x02000821, {zs("EDID", "BusyTopic")}),
+                 record("INFO", 0x02000822, {zs("NAM1", "Busy line.")}),
+                 record("SCEN", 0x02000823, {zs("EDID", "BusyScene"), u32("PNAM", 0x01000800)}),
+                 // Lists naming the scenes and topics (as script properties do).
+                 record("FLST", 0x02000830, {zs("EDID", "SceneList"), u32("LNAM", 0x02000813), u32("LNAM", 0x02000823),
+                                             u32("LNAM", 0x02000811), u32("LNAM", 0x02000821)})});
+    writeFile(root / "plugins.txt", "*Keeper.esp\n*ModD.esp\n");
+    auto cfg = configFor(root);
+    cfg.compile.esmOutputsAbove = 0;
+    cfg.analysis.excludedPlugins = {"Keeper.esp"}; // stays: a plain ESP
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK_EQ(p.session().findPlugin("ModD.esp")->eligibility, Eligibility::Eligible);
+    CHECK(p.compile());
+    auto result = p.exportOutputs();
+    for (const auto& is : p.validation()->issues)
+        if (is.severity == Severity::Error)
+            std::printf("ISSUE %s: %s\n", is.category.c_str(), is.message.c_str());
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    OutputSet out(result.pluginFiles);
+    using K = Placement::Kind;
+    auto find = [&](const char* sig, const std::string& text) -> const OutputSet::Rec* {
+        for (const auto& r : out.records)
+            if (r.record.signature() == Signature::fromString(sig) &&
+                (r.record.editorId() == text || (r.record.find(Signature("NAM1")) && ::text(r.record.find(Signature("NAM1"))) == text)))
+                return &r;
+        return nullptr;
+    };
+    for (const char* q : {"Calm", "Busy"}) {
+        const std::string n = q;
+        const auto* quest = find("QUST", n + "Quest");
+        const auto* topic = find("DIAL", n + "Topic");
+        const auto* line = find("INFO", n + " line.");
+        const auto* scene = find("SCEN", n + "Scene");
+        CHECK(quest && topic && line && scene);
+        if (!(quest && topic && line && scene))
+            continue;
+        CHECK_EQ(topic->plugin, quest->plugin);
+        CHECK_EQ(scene->plugin, quest->plugin);
+        CHECK_EQ(line->plugin, quest->plugin);
+        CHECK(topic->placement.kind == K::QuestChild && out.resolve(*topic, topic->placement.parent) == out.identity(*quest));
+        CHECK(scene->placement.kind == K::QuestChild && out.resolve(*scene, scene->placement.parent) == out.identity(*quest));
+        CHECK(out.resolve(*line, line->placement.parent) == out.identity(*topic));
+    }
+    // The list finds every scene and topic by the FormID it was written with.
+    const auto* list = find("FLST", "SceneList");
+    CHECK(list != nullptr);
+    if (list) {
+        std::vector<std::pair<std::string, uint32_t>> named;
+        for (const auto& sub : list->record.subrecords)
+            if (sub.signature == Signature("LNAM"))
+                named.push_back(out.resolve(*list, loadLE<uint32_t>(sub.data.data())));
+        for (const char* e : {"CalmScene", "BusyScene", "CalmTopic", "BusyTopic"}) {
+            const auto* r = find(std::string(e).find("Scene") != std::string::npos ? "SCEN" : "DIAL", e);
+            CHECK(r != nullptr);
+            if (r)
+                CHECK(std::find(named.begin(), named.end(), out.identity(*r)) != named.end());
+        }
+    }
+    const auto* calm = find("QUST", "CalmQuest");
+    const auto* busy = find("QUST", "BusyQuest");
+    if (calm && busy) {
+        auto flagged = [&](const std::string& plugin) {
+            for (const auto& f : result.pluginFiles)
+                if (pathToUtf8(f.filename()) == plugin)
+                    return PluginFile::load(f).header().isMasterFlagged();
+            return false;
+        };
+        CHECK(flagged(calm->plugin));  // needs no plain ESP
+        CHECK(!flagged(busy->plugin)); // its scene needs the plain ESP
+    }
+}
+
 TEST(load_tiers_put_esm_only_records_in_esm_flagged_outputs)
 {
     auto root = tempDir("loadtiers");

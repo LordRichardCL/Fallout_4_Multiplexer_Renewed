@@ -26,12 +26,16 @@ struct SupportBundleInputs {
     std::vector<std::pair<std::filesystem::path, std::string>> extraFiles;
     // Readings written as text files (path in the zip, text): Papyrus reading, save check, build comparison...
     std::vector<std::pair<std::string, std::string>> readings;
+    // Logs and reports keep their last this many bytes; the build's own records (FormID map, build record)
+    // are always included whole.
+    uint64_t maxLogBytes = 20ull << 20;
 };
 
 struct SupportBundleResult {
     std::filesystem::path zip;
     std::vector<std::string> included; // paths inside the zip
     std::vector<std::string> missing;  // what was asked for but not found (for the summary)
+    std::vector<std::string> clipped;  // included with only their end (long logs)
 };
 
 SupportBundleResult writeSupportBundle(const SupportBundleInputs& inputs, const std::filesystem::path& zip);

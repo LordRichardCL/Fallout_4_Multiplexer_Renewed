@@ -14,7 +14,8 @@ namespace fs = std::filesystem;
 
 namespace {
 
-constexpr uint64_t kMaxTextBytes = 20ull << 20; // logs can grow: the last 20 MB of each
+// The build's own records (the FormID map above all) are kept whole: a part of a map translates nothing.
+constexpr uint64_t kMaxRecordBytes = 1ull << 30;
 
 bool isText(const fs::path& p)
 {
@@ -107,7 +108,7 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
         }
     } cleanup{stage};
 
-    auto add = [&](const fs::path& from, const std::string& to) {
+    auto add = [&](const fs::path& from, const std::string& to, bool whole = false) {
         std::error_code e;
         if (from.empty() || !fs::is_regular_file(from, e)) {
             if (!from.empty())
@@ -120,7 +121,10 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
         fs::create_directories(dest.parent_path(), e);
         if (isText(from)) {
             std::ofstream out(dest, std::ios::binary);
-            const std::string text = redactText(readTail(from, kMaxTextBytes), secrets);
+            const uint64_t limit = whole ? kMaxRecordBytes : in.maxLogBytes;
+            if (fs::file_size(from, e) > limit)
+                r.clipped.push_back(to);
+            const std::string text = redactText(readTail(from, limit), secrets);
             out.write(text.data(), static_cast<std::streamsize>(text.size()));
         } else {
             fs::copy_file(from, dest, fs::copy_options::overwrite_existing, e);
@@ -142,14 +146,14 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
         for (const char* name : {"Multiplexer_Instructions.txt", "Multiplexer_Run.txt", "Multiplexer_Build.json",
                                  "Multiplexer_DisablePlugins.txt", "Multiplexer_plugins.txt", "Multiplexer_Archives.ini"})
             if (auto p = findPathCaseInsensitive(in.packageRoot, name); !p.empty())
-                add(p, std::string("export/") + name);
+                add(p, std::string("export/") + name, true);
         for (const auto& dir : {in.packageRoot / "Data", in.packageRoot})
             for (auto it = fs::directory_iterator(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
                 const std::string name = pathToUtf8(it->path().filename());
                 if (it->is_regular_file(ec) && istartsWith(name, "Multiplexer_") &&
                     (iendsWith(name, ".tsv") || iendsWith(name, ".txt") || iendsWith(name, ".json")) &&
                     std::find(r.included.begin(), r.included.end(), "export/" + name) == r.included.end())
-                    add(it->path(), "export/" + name);
+                    add(it->path(), "export/" + name, true);
             }
         const auto reports = in.packageRoot / "Multiplexer Reports";
         for (auto it = fs::directory_iterator(reports, ec); !ec && it != fs::directory_iterator(); it.increment(ec))
@@ -187,6 +191,11 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
         std::string readme = "Fallout 4 Multiplexer Renewed support bundle\n\nContents:\n";
         for (const auto& f : r.included)
             readme += "  " + f + "\n";
+        if (!r.clipped.empty()) {
+            readme += "\nOnly the end of each of these is included (they are long):\n";
+            for (const auto& f : r.clipped)
+                readme += "  " + f + "\n";
+        }
         if (!r.missing.empty()) {
             readme += "\nNot found:\n";
             for (const auto& f : r.missing)

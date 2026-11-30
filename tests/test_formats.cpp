@@ -1275,7 +1275,11 @@ TEST(support_bundle_collects_and_redacts)
     std::ofstream(dir / "Papyrus.0.log") << "[time] error: x in " << home << "\\Data\n";
     in.extraFiles = {{dir / "Papyrus.0.log", "papyrus/Papyrus.0.log"}};
     in.readings = {{"save check.txt", "Nothing the save needs goes away"}, {"empty.txt", ""}};
+    // A long log keeps its end; the FormID map, however long, is whole (a part of it translates nothing).
+    in.maxLogBytes = 40;
     const auto r = writeSupportBundle(in, dir / "bundle.zip");
+    CHECK(std::find(r.clipped.begin(), r.clipped.end(), "logs/multiplexer.log") != r.clipped.end());
+    CHECK(std::find(r.clipped.begin(), r.clipped.end(), "export/Multiplexer_FormMap.tsv") == r.clipped.end());
     CHECK(std::filesystem::file_size(dir / "bundle.zip") > 100);
     auto has = [&](const std::string& f) { return std::find(r.included.begin(), r.included.end(), f) != r.included.end(); };
     CHECK(has("export/Multiplexer_Instructions.txt"));
