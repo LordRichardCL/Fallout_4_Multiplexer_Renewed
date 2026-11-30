@@ -23,6 +23,7 @@
 
 #include <QMetaObject>
 #include <QCoreApplication>
+#include <QDateTime>
 #include <QSet>
 #include <QSettings>
 #include <QSqlError>
@@ -1228,6 +1229,95 @@ std::filesystem::path AppController::switchBackDirectory() const
     if (src && src.exported && !src.exported->outputRoot.empty())
         return src.exported->outputRoot;
     return pipeline_->outputRoot();
+}
+
+fo4mx::output::Location AppController::outputLocation() const
+{
+    if (pipeline_ && pipeline_->scanned())
+        return pipeline_->outputLocation();
+    const auto& game = config_.install.gamePath;
+    return fo4mx::output::locate(config_.exportOptions.outputDirectory, game,
+                                 game.empty() ? std::filesystem::path() : game / "Data", {});
+}
+
+std::vector<AppController::BuildFolder> AppController::builds() const
+{
+    std::vector<BuildFolder> out;
+    const auto loc = outputLocation();
+    if (loc.layout == fo4mx::output::Layout::GameData || loc.root.empty())
+        return out;
+    const auto latest = fo4mx::output::latestRun(loc);
+    std::optional<std::filesystem::path> inUse;
+    try {
+        if (auto applied = fo4mx::switch_back::latest(loc.root); applied && !applied->switchedBack &&
+                                                                 !applied->build.empty())
+            inUse = loc.root / fo4mx::utf8ToPath(applied->build);
+    } catch (const std::exception& e) {
+        spdlog::warn("Could not read which build the game uses: {}", e.what());
+    }
+    std::map<std::string, quint64> sized;
+    for (const auto& f : fo4mx::output::finishedRuns(loc)) {
+        BuildFolder b;
+        b.folder = f;
+        b.name = toQString(f.filename());
+        // "Multiplexer Output DDMMYY HHMMSS[ (n)]"
+        const QString stamp = b.name.mid(int(std::string(fo4mx::output::kRunPrefix).size()), 13);
+        QDateTime t = QDateTime::fromString(stamp, "ddMMyy HHmmss");
+        if (t.isValid() && t.date().year() < 2000)
+            t = t.addYears(100);
+        b.when = t.isValid() ? t.toString("d MMM yyyy HH:mm") : stamp;
+        const std::string key = fo4mx::pathToUtf8(f);
+        auto it = buildBytes_.find(key);
+        b.bytes = it != buildBytes_.end() ? it->second : fo4mx::output::folderBytes(f);
+        sized[key] = b.bytes;
+        b.latest = latest && *latest == f;
+        b.inUse = inUse && fo4mx::output::runFolderOf(loc, *inUse) == f;
+        b.hasReport = !fo4mx::output::reportFiles(f).empty();
+        out.push_back(std::move(b));
+    }
+    buildBytes_ = std::move(sized); // forgets deleted builds
+    return out;
+}
+
+int AppController::keepBuilds() const
+{
+    return std::max(1, QSettings().value("builds/keep", 3).toInt());
+}
+
+void AppController::setKeepBuilds(int keep)
+{
+    QSettings().setValue("builds/keep", std::max(1, keep));
+}
+
+std::vector<AppController::BuildFolder> AppController::olderBuilds(int keep) const
+{
+    std::vector<BuildFolder> out;
+    const auto all = builds();
+    for (size_t i = 0; i < all.size(); ++i)
+        if (int(i) >= std::max(1, keep) && !all[i].latest && !all[i].inUse)
+            out.push_back(all[i]);
+    return out;
+}
+
+void AppController::deleteOlderBuilds(int keep)
+{
+    const auto loc = outputLocation();
+    std::vector<std::filesystem::path> protect;
+    for (const auto& b : builds())
+        if (b.inUse)
+            protect.push_back(b.folder);
+    keep = std::max(1, keep);
+    runTask("Delete older builds", [loc, keep, protect](ProgressSink&) {
+        const auto r = fo4mx::output::cleanupRuns(loc, size_t(keep), true, protect);
+        QString text = QString("Deleted %1 older build(s).").arg(r.removed.size());
+        if (!r.skipped.empty()) {
+            QStringList why;
+            for (const auto& [folder, reason] : r.skipped)
+                why << QString("%1: %2").arg(toQString(folder.filename()), QString::fromStdString(reason));
+            text += QString(" Kept %1 that could not be deleted (in use?):\n").arg(r.skipped.size()) + why.join("\n");
+        }
+        return text;
+    });
 }
 
 bool AppController::canSwitchBack() const

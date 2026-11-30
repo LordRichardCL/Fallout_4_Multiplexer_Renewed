@@ -245,7 +245,8 @@ std::vector<fs::path> finishedRuns(const Location& location)
     return out;
 }
 
-CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished)
+CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished,
+                          const std::vector<fs::path>& protect)
 {
     CleanupResult out;
     std::error_code ec;
@@ -267,9 +268,13 @@ CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfi
         }
     }
     std::sort(finished.rbegin(), finished.rend()); // newest first
+    std::vector<std::string> kept; // protected exports, given by any path inside them
+    for (const auto& p : protect)
+        kept.push_back(norm(runFolderOf(location, p).value_or(p)));
     std::vector<fs::path> doomed;
     for (size_t i = 0; i < finished.size(); ++i)
-        if (i >= keep && !(latest && norm(*latest) == norm(finished[i].second)))
+        if (i >= keep && !(latest && norm(*latest) == norm(finished[i].second)) &&
+            std::find(kept.begin(), kept.end(), norm(finished[i].second)) == kept.end())
             doomed.push_back(finished[i].second);
     if (removeUnfinished)
         doomed.insert(doomed.end(), unfinished.begin(), unfinished.end());
@@ -292,6 +297,41 @@ CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfi
         out.removed.push_back(p);
         spdlog::info("Removed the old export {}", pathToUtf8(p));
     }
+    return out;
+}
+
+std::optional<fs::path> runFolderOf(const Location& location, const fs::path& inside)
+{
+    if (inside.empty() || location.root.empty())
+        return std::nullopt;
+    const std::string root = norm(location.root);
+    for (fs::path p = inside; !p.empty() && p.has_parent_path() && p != p.parent_path(); p = p.parent_path())
+        if (norm(p.parent_path()) == root)
+            return isRunName(pathToUtf8(p.filename())) ? std::optional<fs::path>(p) : std::nullopt;
+    return std::nullopt;
+}
+
+uint64_t folderBytes(const fs::path& folder)
+{
+    uint64_t total = 0;
+    std::error_code ec;
+    for (fs::recursive_directory_iterator it(folder, fs::directory_options::skip_permission_denied, ec), end;
+         !ec && it != end; it.increment(ec)) {
+        std::error_code fe;
+        if (it->is_regular_file(fe))
+            total += it->file_size(fe);
+    }
+    return total;
+}
+
+std::vector<fs::path> reportFiles(const fs::path& runFolder)
+{
+    std::vector<fs::path> out;
+    std::error_code ec;
+    for (const auto& dir : {runFolder / "Multiplexer Reports", runFolder})
+        for (const char* name : {"Multiplexer Report.html", "Multiplexer Report.txt", "Multiplexer Report.json"})
+            if (fs::is_regular_file(dir / name, ec))
+                out.push_back(dir / name);
     return out;
 }
 

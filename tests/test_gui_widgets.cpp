@@ -7,6 +7,9 @@
 #include "MainWindow.hpp"
 #include "pages/DiagnosticsPage.hpp"
 #include "pages/ConflictsPage.hpp"
+#include "pages/DashboardPage.hpp"
+#include "pages/ReportsPage.hpp"
+#include "engine/OutputRuns.hpp"
 #include <QMessageBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -38,6 +41,7 @@
 #include <QMenu>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QStackedWidget>
@@ -304,6 +308,73 @@ private slots:
         }
         QVERIFY(selected);
         start();
+    }
+
+    // Past builds: their saved reports can be read without a session, and older ones are offered for deletion,
+    // keeping the newest few.
+    void past_builds_show_their_reports_and_older_ones_can_be_deleted()
+    {
+        QSettings().remove("builds");
+        const auto out = gui::toPath(dir_.filePath("Out"));
+        app_->config().exportOptions.outputDirectory = out;
+        const fo4mx::output::Location loc{out, fo4mx::output::Layout::Package};
+        std::vector<std::filesystem::path> folders;
+        for (const char* stamp : {"011126 100000", "021126 100000", "031126 100000", "041126 100000", "291126 220432"}) {
+            auto r = fo4mx::output::beginRun(loc, stamp);
+            std::filesystem::create_directories(r.dataDir());
+            std::filesystem::create_directories(r.folder / "Multiplexer Reports");
+            QFile f(gui::toQString(r.folder / "Multiplexer Reports" / "Multiplexer Report.html"));
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray("<html><head><style>p{}</style></head><body><section id=\"conflict\"><p>Conflicts of ") +
+                    stamp + "</p></section></body></html>");
+            f.close();
+            fo4mx::output::finishRun(r);
+            fo4mx::output::setLatest(r);
+            folders.push_back(r.folder);
+        }
+        QCOMPARE(int(app_->builds().size()), 5);
+        QCOMPARE(app_->builds().front().when, QString("29 Nov 2026 22:04"));
+        QVERIFY(app_->builds().front().latest);
+
+        // No session: the Reports page shows the latest build's saved report.
+        auto* reports = window_->findChild<gui::ReportsPage*>();
+        QVERIFY(reports);
+        window_->showPage("Reports");
+        reports->refresh();
+        auto* list = reports->findChild<QListWidget*>();
+        list->setCurrentRow(0); // Conflict Report
+        auto* preview = reports->findChild<QTextBrowser*>();
+        QVERIFY(preview->toPlainText().contains("Conflicts of 291126 220432"));
+        QComboBox* source = nullptr;
+        for (auto* c : reports->findChildren<QComboBox*>())
+            if (c->accessibleName() == "Reports from")
+                source = c;
+        QVERIFY(source);
+        QCOMPARE(source->count(), 5);
+        source->setCurrentIndex(2);
+        QVERIFY(preview->toPlainText().contains("Conflicts of 031126 100000"));
+        list->setCurrentRow(3); // Compilation: none saved in that build
+        QVERIFY(preview->toPlainText().contains("has no Compilation report"));
+
+        // Keeping the newest 3: two older builds are offered, and deleting them leaves the rest.
+        app_->setKeepBuilds(3);
+        QCOMPARE(int(app_->olderBuilds(3).size()), 2);
+        auto* dash = window_->findChild<gui::DashboardPage*>();
+        dash->refresh();
+        QVERIFY(childWithText<QPushButton>(dash, "Manage builds"));
+        bool said = false;
+        for (auto* l : dash->findChildren<QLabel*>())
+            said |= l->text().startsWith("You have 2 older build(s)");
+        QVERIFY(said);
+        QSignalSpy done(app_.get(), &gui::AppController::taskFinished);
+        app_->deleteOlderBuilds(3);
+        QVERIFY(done.wait(10000));
+        QVERIFY(!std::filesystem::exists(folders[0]));
+        QVERIFY(!std::filesystem::exists(folders[1]));
+        for (size_t i = 2; i < folders.size(); ++i)
+            QVERIFY(std::filesystem::exists(folders[i]));
+        QVERIFY(app_->olderBuilds(3).empty());
+        QSettings().remove("builds");
     }
 
     // The Plugins page lists what the game loads; inactive plugins only with the switch on (or asked for by

@@ -3,6 +3,7 @@
 #include "Format.hpp"
 #include "Theme.hpp"
 #include "widgets/ScanDialog.hpp"
+#include "widgets/BuildsDialog.hpp"
 #include "widgets/Widgets.hpp"
 
 #include <QDateTime>
@@ -394,6 +395,31 @@ void DashboardPage::fillAttention(bool have)
     if (largeRefs > 0)
         add("info", theme::kBlue, QString("%1 worldspace(s) left as they are").arg(largeRefs),
             "Large references could not be kept exactly. Check distant objects in game.", "Open", "Validation");
+    // Older builds pile up (each holds its plugins, archives and reports): suggest keeping the newest few.
+    if (!app_->busy()) {
+        const int keep = app_->keepBuilds();
+        const auto older = app_->olderBuilds(keep);
+        if (!older.empty()) {
+            quint64 bytes = 0;
+            for (const auto& b : older)
+                bytes += b.bytes;
+            auto* manage = makeButton("Manage builds");
+            connect(manage, &QPushButton::clicked, this, [this] {
+                showBuildsDialog(app_, this);
+                refresh();
+            });
+            attention_->addWidget(makeAttentionRow(
+                "info", theme::kBlue,
+                QString("You have %1 older build(s) using %2")
+                    .arg(older.size())
+                    .arg(formatBytes(bytes)),
+                QString("Only the latest build is needed. We recommend deleting the older ones and keeping the newest "
+                        "%1; you choose how many in Manage builds.")
+                    .arg(keep),
+                manage));
+            ++count;
+        }
+    }
     if (!count)
         attention_->addWidget(makeAttentionRow("check", theme::kGreen, "Nothing needs you right now",
                                                "Everything the last run found is handled.", nullptr));

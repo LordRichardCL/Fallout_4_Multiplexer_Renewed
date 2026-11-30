@@ -620,7 +620,13 @@ int cmdCleanOutputs(const Args& a)
     const auto loc = output::locate(cfg.exportOptions.outputDirectory, install.gamePath, install.dataPath, install.modsPath);
     const size_t keep = std::stoul(a.get("--keep", "5"));
     std::printf("Exports in %s (keeping the newest %zu)\n", pathToUtf8(loc.root).c_str(), keep);
-    const auto r = output::cleanupRuns(loc, keep, a.has("--unfinished"));
+    // The build Apply to Game last switched the game to (and not switched back) is kept as well.
+    std::vector<std::filesystem::path> protect;
+    if (auto applied = switch_back::latest(loc.root); applied && !applied->switchedBack && !applied->build.empty()) {
+        protect.push_back(loc.root / utf8ToPath(applied->build));
+        std::printf("  in use by the game: %s (kept)\n", applied->build.c_str());
+    }
+    const auto r = output::cleanupRuns(loc, keep, a.has("--unfinished"), protect);
     for (const auto& p : r.removed)
         std::printf("  removed  %s\n", pathToUtf8(p.filename()).c_str());
     for (const auto& [p, why] : r.skipped)

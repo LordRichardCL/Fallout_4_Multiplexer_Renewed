@@ -12,6 +12,7 @@ add_library(fo4mx_gui STATIC
     Format.cpp
     widgets/GraphView.cpp
     widgets/Widgets.cpp
+    widgets/BuildsDialog.cpp
     widgets/PluginSelection.cpp
     widgets/Glossary.cpp
     widgets/QuickSearch.cpp

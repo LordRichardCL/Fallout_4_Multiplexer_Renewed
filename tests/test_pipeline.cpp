@@ -9105,6 +9105,45 @@ TEST(runs_cleanup_is_separate_safe_and_skips_what_it_cannot_move)
     CHECK(output::latestRun(loc) && *output::latestRun(loc) == runs[3].folder);
 }
 
+TEST(runs_cleanup_keeps_the_build_in_use_and_finds_sizes_and_saved_reports)
+{
+    auto dir = tempDir("runs_builds");
+    const output::Location loc{dir, output::Layout::Package};
+    std::vector<output::Run> runs;
+    for (const char* stamp : {"011126 100000", "021126 100000", "031126 100000", "041126 100000"}) {
+        auto r = output::beginRun(loc, stamp);
+        writeFile(r.dataDir() / "Dummy_Plugin_01.esp", std::string(100, 'x'));
+        output::finishRun(r);
+        output::setLatest(r);
+        runs.push_back(r);
+    }
+    writeFile(runs[1].folder / "Multiplexer Reports" / "Multiplexer Report.html", "<html>");
+    writeFile(runs[1].folder / "Multiplexer Reports" / "Multiplexer Report.txt", "text");
+
+    // The folder a path inside an export belongs to; nothing for paths outside one.
+    CHECK(output::runFolderOf(loc, runs[1].folder / "Data" / "Dummy_Plugin_01.esp") == runs[1].folder);
+    CHECK(output::runFolderOf(loc, runs[1].folder) == runs[1].folder);
+    CHECK(!output::runFolderOf(loc, dir / "notes.txt"));
+    CHECK(!output::runFolderOf(loc, dir));
+    CHECK(!output::runFolderOf(loc, tempDir("runs_builds_elsewhere") / "x"));
+
+    CHECK(output::folderBytes(runs[0].folder) >= 100);
+    CHECK_EQ(output::folderBytes(dir / "missing"), uint64_t(0));
+    const auto reports = output::reportFiles(runs[1].folder);
+    CHECK_EQ(reports.size(), size_t(2));
+    CHECK_EQ(reports[0].filename().string(), std::string("Multiplexer Report.html"));
+    CHECK(output::reportFiles(runs[0].folder).empty());
+
+    // Keep the newest one, but the game still uses the second oldest (given by a path inside it): it stays too.
+    auto r = output::cleanupRuns(loc, 1, false, {runs[1].folder / "Data"});
+    CHECK(r.skipped.empty());
+    CHECK_EQ(r.removed.size(), size_t(2));
+    CHECK(std::filesystem::exists(runs[1].folder));
+    CHECK(std::filesystem::exists(runs[3].folder));
+    CHECK(!std::filesystem::exists(runs[0].folder));
+    CHECK(!std::filesystem::exists(runs[2].folder));
+}
+
 TEST(runs_layouts_mods_folder_game_data_and_earlier_versions)
 {
     // The earlier package setting "...\Multiplexer Output\Data": the exports go into "...\Multiplexer Output".

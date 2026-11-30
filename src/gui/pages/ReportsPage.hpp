@@ -2,6 +2,11 @@
 
 #include "pages/Page.hpp"
 
+#include <QByteArray>
+
+#include <filesystem>
+
+class QComboBox;
 class QListWidget;
 class QTextBrowser;
 class QPushButton;
@@ -18,6 +23,16 @@ private:
     void showReport();
     void exportReport(const QString& format);
     void exportAll();
+    void fillSources();
+    // The past build chosen in "Showing" (empty: this session's results).
+    std::filesystem::path chosenBuild() const;
+    void showSaved(int row);
+
+    QComboBox* source_;
+    QPushButton* openFull_;
+    QPushButton* builds_;
+    std::filesystem::path savedFor_; // the build whose saved report is in saved_
+    QByteArray saved_;
 
     QListWidget* list_;
     QTextBrowser* preview_;

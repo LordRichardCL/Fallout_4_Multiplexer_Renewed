@@ -221,14 +221,15 @@ public:
 
     // The folder holding the exports (where Apply to Game records what it changed, for Switch back).
     std::filesystem::path outputRoot() const;
+    // Where exports go (the Output folder setting).
+    output::Location outputLocation() const;
 
 private:
     // This app's own files that stay open while it runs (results database, build cache): never moved
     // to an output backup and never packaged, even when they sit in the output folder.
     std::vector<std::filesystem::path> workingFiles() const;
-    // Where exports go (the Output folder setting), the latest finished export's folder of build
-    // records (FormID map, copy lists; empty: none), and where the next export will write.
-    output::Location outputLocation() const;
+    // The latest finished export's folder of build records (FormID map, copy lists; empty: none), and
+    // where the next export will write.
     std::filesystem::path previousBuildDirectory() const;
     std::filesystem::path pendingOutputDirectory() const;
     // The Mod Organizer 2 mod the next export writes into (archive loaders and master placeholders are

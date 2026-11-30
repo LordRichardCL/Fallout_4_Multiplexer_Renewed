@@ -2,6 +2,7 @@
 #include <QTimer>
 #include <QFileSystemWatcher>
 
+#include "engine/OutputRuns.hpp"
 #include "engine/Pipeline.hpp"
 
 #include <QObject>
@@ -12,6 +13,7 @@
 #include <atomic>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 
 class QThread;
@@ -81,6 +83,26 @@ public:
     // Empties the results database's derived tables (what Scan and Analyse compute), keeping the user's
     // conflict resolutions and the build snapshots. The build cache is left to check itself.
     void clearDerivedResults();
+
+    // Finished builds (export folders) in the output folder, newest first.
+    struct BuildFolder {
+        std::filesystem::path folder;
+        QString name;       // "Multiplexer Output 291126 220432"
+        QString when;       // "29 Nov 2026 22:04", from the name
+        quint64 bytes = 0;  // what deleting it frees
+        bool latest = false;
+        bool inUse = false; // the build Apply to Game last switched the game to (not switched back)
+        bool hasReport = false;
+    };
+    fo4mx::output::Location outputLocation() const;
+    std::vector<BuildFolder> builds() const;
+    // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
+    int keepBuilds() const;
+    void setKeepBuilds(int keep);
+    // The builds beyond the newest `keep` that would be deleted (never the latest or the one in use).
+    std::vector<BuildFolder> olderBuilds(int keep) const;
+    // Deletes them, and unfinished exports left by a failed run, as a task.
+    void deleteOlderBuilds(int keep);
 
     QStringList excludedPlugins() const;
     void setExcluded(const QString& plugin, bool excluded);
@@ -194,6 +216,7 @@ private:
     void setUnsaved(bool unsaved);
 
     fo4mx::PipelineConfig config_;
+    mutable std::map<std::string, quint64> buildBytes_; // finished builds never change: sized once
     std::filesystem::path activeDatabase_; // the saved results database (what readDb() opens)
     bool unsaved_ = false;
     std::unique_ptr<fo4mx::Pipeline> pipeline_;

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -86,7 +87,19 @@ struct CleanupResult {
     std::vector<std::filesystem::path> removed;
     std::vector<std::pair<std::filesystem::path, std::string>> skipped; // folder, why
 };
-CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished);
+// `protect`: exports never deleted besides the latest, each given by its folder or any path inside it (the
+// one the game uses, when that is not the latest).
+CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished,
+                          const std::vector<std::filesystem::path>& protect = {});
+
+// The export folder a path lies in (the folder directly under the root that holds it), if any.
+std::optional<std::filesystem::path> runFolderOf(const Location& location, const std::filesystem::path& inside);
+
+// Bytes of every file under `folder` (what deleting it frees).
+uint64_t folderBytes(const std::filesystem::path& folder);
+
+// The reports an export saved ("Multiplexer Reports\Multiplexer Report.html", .txt, .json), those found.
+std::vector<std::filesystem::path> reportFiles(const std::filesystem::path& runFolder);
 
 } // namespace output
 } // namespace fo4mx
