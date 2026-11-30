@@ -439,6 +439,44 @@ inline HotKey parseHotKey(std::string_view text)
     return k;
 }
 
+// Where the overlay sits in the game window: a corner or the middle of the top or bottom edge.
+enum class Corner { TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter, BottomRight };
+
+// "TopLeft", "top left", "Top-Middle", "bottom centre"...: case, spaces, '-' and '_' do not matter, and
+// middle, centre and center mean the same. Anything else: top left.
+inline Corner parseCorner(std::string_view text)
+{
+    std::string t;
+    for (char c : lowerAscii(text))
+        if (c != ' ' && c != '-' && c != '_')
+            t += c;
+    for (const char* mid : {"middle", "centre"})
+        if (auto at = t.find(mid); at != std::string::npos)
+            t.replace(at, std::string(mid).size(), "center");
+    if (t == "topcenter" || t == "top")
+        return Corner::TopCenter;
+    if (t == "topright")
+        return Corner::TopRight;
+    if (t == "bottomleft")
+        return Corner::BottomLeft;
+    if (t == "bottomcenter" || t == "bottom")
+        return Corner::BottomCenter;
+    if (t == "bottomright")
+        return Corner::BottomRight;
+    return Corner::TopLeft;
+}
+
+// The overlay's top-left corner inside a client area of the given size, `margin` from its edges.
+inline std::pair<int, int> placeBox(Corner c, int clientW, int clientH, int boxW, int boxH, int margin)
+{
+    const bool right = c == Corner::TopRight || c == Corner::BottomRight;
+    const bool center = c == Corner::TopCenter || c == Corner::BottomCenter;
+    const bool bottom = c == Corner::BottomLeft || c == Corner::BottomCenter || c == Corner::BottomRight;
+    int x = right ? clientW - boxW - margin : center ? (clientW - boxW) / 2 : margin;
+    int y = bottom ? clientH - boxH - margin : margin;
+    return {std::max(0, x), std::max(0, y)};
+}
+
 // The overlay's text, one entry per line.
 inline std::vector<std::string> overlayLines(const Snapshot& s, long long now)
 {

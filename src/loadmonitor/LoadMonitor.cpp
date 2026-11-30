@@ -49,8 +49,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 4, 0);
-constexpr const char* kVersionText = "0.4.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 5, 0);
+constexpr const char* kVersionText = "0.5.0";
 constexpr const char* kName = "MultiplexerLoadMonitor";
 
 // Settings, from MultiplexerLoadMonitor.ini beside the DLL ([Monitor] section); all optional.
@@ -65,6 +65,9 @@ struct Config {
     int fontSize = 14;         // overlay text height in pixels (10 to 48); the overlay scales with it
     HotKey toggleKey;          // shows or hides the overlay (default F10; "none": no key)
     std::string toggleKeyText = "F10";
+    Corner position = Corner::TopLeft; // where in the game window
+    std::string positionText = "TopLeft";
+    int margin = 12;                    // pixels from the window's edges
 } g_cfg;
 
 HMODULE g_module = nullptr;
@@ -209,6 +212,13 @@ void readConfig()
         GetPrivateProfileStringW(L"Monitor", L"ToggleKey", L"F10", key, 64, file.c_str());
         g_cfg.toggleKeyText = utf8(key);
         g_cfg.toggleKey = parseHotKey(g_cfg.toggleKeyText);
+    }
+    {
+        wchar_t where[64] = {};
+        GetPrivateProfileStringW(L"Monitor", L"Position", L"TopLeft", where, 64, file.c_str());
+        g_cfg.positionText = utf8(where);
+        g_cfg.position = parseCorner(g_cfg.positionText);
+        g_cfg.margin = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"Margin", 12, file.c_str())), 0, 400);
     }
     g_cfg.fontSize = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"FontSize", 14, file.c_str())), 10, 48);
     g_cfg.summaryMs = 1000LL * std::max(1, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"SummarySeconds", 5, file.c_str())));
@@ -922,7 +932,9 @@ DWORD WINAPI overlayThread(LPVOID)
                 const int height = g_pad + g_lineH * static_cast<int>(g_lines.size()) + g_pad / 2 + g_barH + g_pad;
                 POINT corner{0, 0};
                 ClientToScreen(f.best, &corner);
-                SetWindowPos(g_overlay, HWND_TOPMOST, corner.x + 12, corner.y + 12, width, height,
+                const auto [dx, dy] = placeBox(g_cfg.position, static_cast<int>(client.right),
+                                               static_cast<int>(client.bottom), width, height, g_cfg.margin);
+                SetWindowPos(g_overlay, HWND_TOPMOST, corner.x + dx, corner.y + dy, width, height,
                              SWP_NOACTIVATE | SWP_SHOWWINDOW);
                 InvalidateRect(g_overlay, nullptr, FALSE);
                 shown = true;
@@ -1035,7 +1047,8 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             ", loose files " + (g_cfg.looseFiles ? "tracked" : "counted only") + ", reads " +
             (g_cfg.trackReads ? "observed" : "not observed") + ", menu movies " + (g_cfg.menus ? "counted" : "not counted") +
             ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s, thread samples " +
-            (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize) + ", toggle key " +
+            (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize) + ", position " + g_cfg.positionText +
+            " (margin " + std::to_string(g_cfg.margin) + ")" + ", toggle key " +
             (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +
                  (g_cfg.toggleKeyText.empty() || lowerAscii(g_cfg.toggleKeyText) == "none"
                       ? std::string()

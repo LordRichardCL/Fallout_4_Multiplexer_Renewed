@@ -93,6 +93,8 @@ SummarySeconds=5    ; interval of the read summaries during loads
 ThreadSamples=1     ; with each silence note, log thread CPU use and where the main thread is
 FontSize=14         ; overlay text size in pixels (10 to 48); the box and its bar scale with it
 ToggleKey=F10       ; shows or hides the overlay at any time (e.g. F10, Ctrl+X, Ctrl+Shift+M); none = no key
+Position=TopLeft    ; TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter or BottomRight
+Margin=12           ; pixels from the game window's edges
 ```
 
 The toggle key (0.4) shows the overlay at any time, also in the game after a load, or hides it, until it is pressed again. The monitor only reads the key's state while the game is in front: it never catches the key, so the game gets it too. That's why the default is F10, which Fallout 4 doesn't use. Ctrl is sneak by default, so Ctrl+X also crouches. With `Overlay=0` there is no overlay, and the key does nothing.

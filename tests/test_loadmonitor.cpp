@@ -131,3 +131,23 @@ TEST(load_monitor_reads_the_overlay_toggle_key)
     CHECK_EQ(parseHotKey("F25").vk, 0);
     CHECK_EQ(parseHotKey("Banana").vk, 0);
 }
+
+TEST(load_monitor_places_the_overlay_where_asked)
+{
+    CHECK(parseCorner("TopLeft") == Corner::TopLeft);
+    CHECK(parseCorner("top middle") == Corner::TopCenter);
+    CHECK(parseCorner("Top-Centre") == Corner::TopCenter);
+    CHECK(parseCorner("TOP_RIGHT") == Corner::TopRight);
+    CHECK(parseCorner("bottom left") == Corner::BottomLeft);
+    CHECK(parseCorner("BottomMiddle") == Corner::BottomCenter);
+    CHECK(parseCorner("bottom right") == Corner::BottomRight);
+    CHECK(parseCorner("somewhere") == Corner::TopLeft);
+    // A 400x100 box in a 1920x1080 window, 12 pixels from the edges.
+    CHECK(placeBox(Corner::TopLeft, 1920, 1080, 400, 100, 12) == std::make_pair(12, 12));
+    CHECK(placeBox(Corner::TopCenter, 1920, 1080, 400, 100, 12) == std::make_pair(760, 12));
+    CHECK(placeBox(Corner::TopRight, 1920, 1080, 400, 100, 12) == std::make_pair(1508, 12));
+    CHECK(placeBox(Corner::BottomLeft, 1920, 1080, 400, 100, 12) == std::make_pair(12, 968));
+    CHECK(placeBox(Corner::BottomCenter, 1920, 1080, 400, 100, 12) == std::make_pair(760, 968));
+    CHECK(placeBox(Corner::BottomRight, 1920, 1080, 400, 100, 12) == std::make_pair(1508, 968));
+    CHECK(placeBox(Corner::BottomRight, 300, 80, 400, 100, 12) == std::make_pair(0, 0)); // never off screen
+}
