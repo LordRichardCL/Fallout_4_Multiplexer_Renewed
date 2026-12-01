@@ -1,4 +1,4 @@
-NEXUS MODS PAGE TEXT FOR 0.2.0-alpha
+NEXUS MODS PAGE TEXT FOR 0.3.0-alpha
 ====================================
 
 Paste each part into the matching field on the Nexus "Add mod" page.
@@ -25,13 +25,14 @@ Utilities
 - F4SE (Fallout 4 Script Extender): needed for the optional archive loader and Diagnostic Recorder
 - An archive limit raiser such as BSA Limit Expander: needed when the build registers more than 255 archives
 - Recommended: Buffout 4, so crash logs can be read back to the original mods
+- Recommended for very large load orders: Pointer Handle Limit Fix (Fallout 4 mod 108851), which doubles the game's 2,097,152 reference handles (the app says how many your build uses at start-up)
 
 
 --- Description (BBCode) ---------------------------------------------------
 
 [center][size=6][b]Fallout 4 Multiplexer Renewed[/b][/size]
 [size=3]Compile a huge load order into a few plugins. Keep every asset where it is. Know why every record wins.[/size]
-[size=2]Version 0.2.0 alpha · Fallout 4 1.10.163 (Old Gen) · Windows 10/11 x64[/size][/center]
+[size=2]Version 0.3.0 alpha · Fallout 4 1.10.163 (Old Gen) · Windows 10/11 x64[/size][/center]
 
 [line]
 

@@ -1,13 +1,13 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fallout4MultiplexerRenewed
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "Fallout 4 mod compilation, conflict resolution and load order intelligence platform"
     LANGUAGES CXX)
 
 # The hotfix of this version the build is (0: the release itself). A hotfix replaces only the programs of the
 # release it fixes; CI packages it on a "v<version>-hotfix<N>" tag.
-set(FO4MX_HOTFIX 3)
+set(FO4MX_HOTFIX 0)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
