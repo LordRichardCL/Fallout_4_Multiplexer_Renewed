@@ -1,6 +1,13 @@
 include(${PROJECT_SOURCE_DIR}/cmake/EmbedText.cmake)
 fo4mx_embed_text(${PROJECT_SOURCE_DIR}/resources/record_catalogue.csv
                  ${CMAKE_CURRENT_BINARY_DIR}/generated/RecordCatalogueData.cpp kRecordCatalogue)
+# The FormID reference built into the programs, so the package needs no data file beside them (a copy
+# beside the program still wins, for a newer reference).
+option(FO4MX_EMBED_REFERENCE "Build the FormID reference into the programs" ON)
+if(FO4MX_EMBED_REFERENCE)
+    fo4mx_embed_binary(${PROJECT_SOURCE_DIR}/resources/Fallout4_reference_editorids.bin
+                       ${CMAKE_CURRENT_BINARY_DIR}/generated/FormIdReferenceData.cpp kFormIdReference)
+endif()
 
 # Code fingerprints of the build cache's components (cmake/CacheComponents.cmake): run at every build that
 # changes a core file, and written only when a fingerprint changes.
@@ -114,4 +121,8 @@ if(WIN32)
     target_link_libraries(fo4mx_core PUBLIC version shell32 ole32 advapi32)
 endif()
 target_compile_definitions(fo4mx_core PUBLIC FO4MX_VERSION="${PROJECT_VERSION}" FO4MX_HOTFIX=${FO4MX_HOTFIX})
+if(FO4MX_EMBED_REFERENCE)
+    target_sources(fo4mx_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated/FormIdReferenceData.cpp)
+    set_source_files_properties(reference/FormIdReference.cpp PROPERTIES COMPILE_DEFINITIONS FO4MX_EMBED_REFERENCE)
+endif()
 fo4mx_set_warnings(fo4mx_core)

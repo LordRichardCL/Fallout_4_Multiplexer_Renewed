@@ -436,7 +436,9 @@ target's object id.
 ## FormID reference
 
 `reference/FormIdReference` reads `Fallout4_reference_editorids.bin` (Editor IDs of the base-game
-masters from an independent export, see `docs/FORMID_REFERENCE.md`): loaded whole (1.4 MB compressed,
+masters from an independent export, see `docs/FORMID_REFERENCE.md`). The file is built into the programs
+(`FO4MX_EMBED_REFERENCE`, `cmake/EmbedText.cmake`); a copy beside the program, if any, is read instead. It is
+loaded whole (1.4 MB compressed,
 about 5 MB in memory) only when asked, looked up by binary search on a sorted 32-bit key (plugin << 24 |
 object id). `compareWithReference` walks one plugin's rows against the records the scan found defined by
 that plugin; `Pipeline::checkDefinitions` adds the result as Reference Check findings. Nothing in the

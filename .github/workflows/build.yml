@@ -35,7 +35,8 @@ jobs:
   windows:
     name: Windows (MSVC, Qt 6)
     runs-on: windows-2022
-    timeout-minutes: 75
+    # Qt is built from source by vcpkg (static) when its cache entry is missing: about an hour, once.
+    timeout-minutes: 180
     permissions:
       contents: write # the release step on version tags
     env:
@@ -47,19 +48,6 @@ jobs:
       - uses: actions/checkout@v4
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: mozilla-actions/sccache-action@v0.0.9
-      # aqtinstall wants Python 3.14 or newer; left to choose, install-qt-action takes the newest (3.15), for
-      # which py7zr's compression modules have no Windows wheels, so they were built from source on every run
-      # (about 40 s) before the cached Qt was even restored. 3.14 has the wheels.
-      - uses: actions/setup-python@v5
-        with:
-          python-version: '3.14'
-      - name: Install Qt
-        uses: jurplel/install-qt-action@v4
-        with:
-          version: '6.7.3'
-          arch: win64_msvc2019_64
-          cache: true
-          setup-python: false
       - name: Locate vcpkg
         shell: pwsh
         run: |
@@ -78,7 +66,7 @@ jobs:
         uses: actions/cache/restore@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}
           restore-keys: |
             vcpkg-windows-${{ env.VCPKG_COMMIT }}-
             vcpkg-windows-
@@ -104,7 +92,7 @@ jobs:
         uses: actions/cache/save@v4
         with:
           path: vcpkg-cache
-          key: vcpkg-windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json') }}
+          key: vcpkg-windows-${{ env.VCPKG_COMMIT }}-${{ hashFiles('vcpkg.json', 'cmake/triplets/*') }}
       - name: Build
         shell: pwsh
         run: |
@@ -142,17 +130,9 @@ jobs:
           # The optional Load Monitor (F4SE plugin, observation only): the user copies it to Data\F4SE\Plugins.
           Copy-Item build/windows-msvc/src/loadmonitor/MultiplexerLoadMonitor.dll $out
           Copy-Item src/loadmonitor/MultiplexerLoadMonitor.ini $out
-          # Editor IDs of the base-game masters, for the Definition Check's cross-check (optional).
-          Copy-Item resources/Fallout4_reference_editorids.bin $out
-          Copy-Item build/windows-msvc/vcpkg_installed/x64-windows/bin/*.dll $out
-          # Only what the app uses: Qt Widgets drawn in software (no OpenGL, Direct3D or shader compilers) and
-          # SQLite. The Visual C++ runtime ships as its three DLLs beside the exe instead of the 25 MB installer.
-          windeployqt --release --no-translations --sql --no-compiler-runtime --no-opengl-sw --no-system-d3d-compiler $out/Fallout4MultiplexerRenewed.exe
-          Remove-Item -ErrorAction SilentlyContinue -Path $out/dxcompiler.dll, $out/dxil.dll, $out/d3dcompiler_47.dll, $out/opengl32sw.dll, $out/vc_redist*.exe
-          Remove-Item -ErrorAction SilentlyContinue -Path $out/sqldrivers/qsqlmimer.dll, $out/sqldrivers/qsqlodbc.dll, $out/sqldrivers/qsqlpsql.dll
-          $crt = Get-ChildItem "$env:VCToolsRedistDir/x64" -Directory -Filter "Microsoft.VC*.CRT" | Select-Object -First 1
-          if (-not $crt) { Write-Output "::error::Visual C++ runtime folder not found under $env:VCToolsRedistDir"; exit 1 }
-          Copy-Item "$($crt.FullName)/msvcp140.dll", "$($crt.FullName)/vcruntime140.dll", "$($crt.FullName)/vcruntime140_1.dll" $out
+          # Everything else is inside the programs: Qt, its plug-ins, SQLite, the C++ runtime (all static) and
+          # the FormID reference (embedded). The three game plug-ins stay files: F4SE loads them from
+          # Data\F4SE\Plugins.
           Copy-Item README.md, CHANGELOG.md, LICENSE, LICENSE.txt, docs -Destination $out -Recurse
           $files = Get-ChildItem $out -Recurse -File
           "Package: {0} files, {1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB)
@@ -162,6 +142,17 @@ jobs:
           # The package must start on its own: every DLL it needs is in it (a missing one stops the process
           # at once with 0xC0000135). The tests above ran from the build tree, which has more DLLs.
           $out = (Resolve-Path "package/Fallout4MultiplexerRenewed").Path
+          # Only the three game plug-ins are DLLs: anything else means a library was not linked in.
+          $expected = 'MultiplexerArchiveLoader.dll', 'MultiplexerDiagnosticRecorder.dll', 'MultiplexerLoadMonitor.dll'
+          $extra = Get-ChildItem $out -Recurse -File -Filter *.dll | Where-Object { $expected -notcontains $_.Name }
+          if ($extra) { $extra | ForEach-Object { Write-Output "::error::Unexpected DLL in the package: $($_.FullName)" }; exit 1 }
+          # And the programs need none beside them (only Windows' own): dumpbin lists what each one imports.
+          foreach ($exe in 'Fallout4MultiplexerRenewed.exe', 'fo4mx.exe') {
+            $deps = dumpbin /dependents "$out/$exe" | Where-Object { $_ -match '^\s+\S+\.dll\s*$' } | ForEach-Object { $_.Trim() }
+            "$exe imports: $($deps -join ', ')"
+            $foreign = $deps | Where-Object { $_ -match '^(Qt6|msvcp|vcruntime|sqlite|spdlog|fmt|zlib|z\.dll)' }
+            if ($foreign) { Write-Output "::error::$exe still needs $($foreign -join ', ')"; exit 1 }
+          }
           & "$out/fo4mx.exe" help > $null
           if ($LASTEXITCODE -ne 0) { Write-Output "::error::fo4mx.exe from the package exited with $LASTEXITCODE"; exit 1 }
           $p = Start-Process -FilePath "$out/Fallout4MultiplexerRenewed.exe" -WorkingDirectory $out -PassThru
