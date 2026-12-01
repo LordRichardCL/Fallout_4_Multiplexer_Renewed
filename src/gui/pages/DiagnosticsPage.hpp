@@ -37,6 +37,9 @@ private:
     void checkStartup(QString file);
     QString startupReading(const QString& papyrusFile) const;
     QString saveCheckReading(const QString& file) const;
+    // The Pointer Handle Limit Fix: installed or not, and its log (applied, handles in use).
+    void readHandles(QString file);
+    QString handlesReading(const QString& file) const;
     // "A mod doesn't seem to work": the later plugins that overwrite a plugin's changes (conflict analysis).
     void checkOverwritten(QString plugin);
     QString overwrittenReading(const QString& plugin) const;

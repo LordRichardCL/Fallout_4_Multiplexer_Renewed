@@ -2744,14 +2744,27 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             addIssue(Severity::Warning, "Load Tiers",
                      "Load tiers were not used (one output plugin, or no record that needs no plain ESP): every "
                      "output is a plain ESP");
-        constexpr uint64_t kStartupWarning = 1900000;
-        if (out.startupReferences >= kStartupWarning)
+        // Every placed reference created at start-up takes one of the game's reference handles; references
+        // loading with their cells, spawned actors and projectiles need the rest while playing.
+        const uint64_t pool = options.referenceHandles ? options.referenceHandles : 2097152;
+        const bool raised = pool > 2097152;
+        if (out.startupReferences >= pool * 9 / 10)
             addIssue(Severity::Warning, "Startup References",
                      "The game creates about " + std::to_string(out.startupReferences) +
-                         " placed references at start-up with this build. In a large load order it stopped creating "
-                         "them at about 2.1 million: the references after that point were missing in game (scripts "
-                         "found no markers, a new game never finished loading). Plain ESP plugins that stay count "
-                         "every reference they add; ESM-flagged ones only their persistent references");
+                         " placed references at start-up with this build, close to its pool of " + std::to_string(pool) +
+                         " reference handles" + (raised ? " (raised by the Pointer Handle Limit Fix)" : "") +
+                         ". With the pool full, references stop loading: in a large load order the references after "
+                         "that point were missing in game (scripts found no markers, a new game never finished "
+                         "loading). Plain ESP plugins that stay count every reference they add; ESM-flagged ones only "
+                         "their persistent references" +
+                         (raised ? std::string() : ". The Pointer Handle Limit Fix (Nexus Mods, Fallout 4 mod 108851) "
+                                                   "doubles the pool"));
+        else if (!raised && out.startupReferences >= 1500000)
+            addIssue(Severity::Info, "Startup References",
+                     "The game creates about " + std::to_string(out.startupReferences) +
+                         " placed references at start-up with this build, out of its pool of 2097152 reference "
+                         "handles; the rest is all there is for the references that load while you play. The Pointer "
+                         "Handle Limit Fix (Nexus Mods, Fallout 4 mod 108851) doubles the pool");
     }
 
     // ---- Materialise records -------------------------------------------------

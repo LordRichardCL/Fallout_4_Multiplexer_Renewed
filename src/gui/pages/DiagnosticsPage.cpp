@@ -1,4 +1,6 @@
 #include "pages/DiagnosticsPage.hpp"
+
+#include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/CrashLog.hpp"
 #include <functional>
 #include "diagnostics/PapyrusLog.hpp"
@@ -75,6 +77,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     overwritten->setToolTip("Pick a plugin: lists the later plugins whose versions of its records leave out its "
                             "changes (and its patches' changes), with what to do about it. Uses the conflict "
                             "analysis of the last scan.");
+    auto* handles = makeButton("Reference Handles", nullptr, "check");
+    handles->setToolTip("Reads FalloutHandleCapRaise.log (the Pointer Handle Limit Fix): whether the game's pool of "
+                        "reference handles was raised, and how many were in use while you played.");
     auto* crash = makeButton("Read Crash Log", nullptr, "warning");
     crash->setToolTip("Read the newest Buffout 4 crash log (Documents\\My Games\\Fallout4\\F4SE\\Crash-*.log) and "
                       "name the original mod behind every output plugin FormID it mentions");
@@ -123,6 +128,10 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          overwritten);
     tool(1, 2, "export", theme::kBlue, "Asking for help",
          "One zip with the reports, logs and readings to send. No mod files; your user name is taken out.", bundle);
+    tool(2, 0, "check", theme::kYellow, "Objects or NPCs don't appear",
+         "The game holds at most 2,097,152 loaded references. Shows how many were in use, with the Pointer Handle "
+         "Limit Fix that doubles it.",
+         handles);
     l->addLayout(tools);
 
     // The Diagnostic Recorder: its log, read into findings.
@@ -203,6 +212,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     connect(startup, &QPushButton::clicked, this, [this] { checkStartup({}); });
     connect(overwritten, &QPushButton::clicked, this, [this] { checkOverwritten({}); });
     connect(saveCheck, &QPushButton::clicked, this, [this] { checkSaveGame({}); });
+    connect(handles, &QPushButton::clicked, this, [this] { readHandles({}); });
     connect(check, &QPushButton::clicked, this, [this] {
         showInstallStatus();
         const auto st = dg::checkRecorderInstall(app_->config().install.gamePath);
@@ -517,6 +527,31 @@ void DiagnosticsPage::readPapyrusLog(QString file)
     showReading("Papyrus log", file, text, "Papyrus logs (*.log)", [this](const QString& f) { readPapyrusLog(f); });
 }
 
+QString DiagnosticsPage::handlesReading(const QString& file) const
+{
+    const auto fix = dg::detectHandleCapRaise(app_->config().install.gamePath);
+    QString text;
+    if (!app_->config().install.gamePath.empty())
+        text = fix.installed ? "FalloutHandleCapRaise.dll is installed in Data\\F4SE\\Plugins.\n\n"
+                             : "FalloutHandleCapRaise.dll is not in Data\\F4SE\\Plugins: the game keeps its own pool of "
+                               "2,097,152 reference handles. The Pointer Handle Limit Fix (Nexus Mods, Fallout 4 mod "
+                               "108851) doubles it.\n\n";
+    if (auto* p = app_->pipeline(); p && p->compiledOutput())
+        text += QString("The build you compiled creates about %1 placed references at start-up.\n\n")
+                    .arg(formatCount(qint64(p->compiledOutput()->startupReferences)));
+    if (file.isEmpty() || !QFileInfo::exists(file))
+        return text + "No FalloutHandleCapRaise.log yet: start the game with the plugin installed.";
+    return text + QFileInfo(file).fileName() + "\n" + qs(dg::formatHandleLog(dg::readHandleLog(toPath(file))));
+}
+
+void DiagnosticsPage::readHandles(QString file)
+{
+    if (file.isEmpty())
+        file = toQString(dg::defaultHandleLog());
+    showReading("Reference handles", file, handlesReading(file), "FalloutHandleCapRaise log (*.log)",
+                [this](const QString& f) { readHandles(f); });
+}
+
 void DiagnosticsPage::checkSaveGame(QString file)
 {
     auto* p = app_->pipeline();
@@ -566,6 +601,10 @@ void DiagnosticsPage::makeSupportBundle()
             in.crashReading = ss(text);
     }
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
+    if (const auto handles = dg::defaultHandleLog(); std::filesystem::exists(handles, ec)) {
+        in.extraFiles.push_back({handles, "f4se/" + fo4mx::pathToUtf8(handles.filename())});
+        in.readings.push_back({"reference handles.txt", ss(handlesReading(toQString(handles)))});
+    }
     // What a test session leaves to read: the Papyrus log and its reading, a check of the newest save, this
     // build against the previous one, and the Precombined Cell Check rows.
     if (const auto papyrus = dg::defaultPapyrusLog(); std::filesystem::exists(papyrus)) {

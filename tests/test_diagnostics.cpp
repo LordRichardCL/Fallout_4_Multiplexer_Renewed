@@ -4,6 +4,7 @@
 #include "Fixtures.hpp"
 #include "Test.hpp"
 
+#include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
 #include "diagnostics/StartupRefs.hpp"
@@ -670,4 +671,61 @@ TEST(startup_refs_counts_placed_references_from_headers_up_to_a_record)
     CHECK_EQ(upTo.beforeStop.newRefs, uint64_t(1)); // 0801 only: the stop record itself is not counted
     CHECK_EQ(upTo.beforeStop.records, uint64_t(2));
     CHECK(fo4mx::diagnostics::formatRefCounts(std::vector<fo4mx::diagnostics::PluginRefCounts>{all}).find("Refs.esp\t1\t0\t0") != std::string::npos);
+}
+
+// The Pointer Handle Limit Fix (FalloutHandleCapRaise): found in Data\F4SE\Plugins; its log says whether the
+// pool of reference handles was raised, and how many were in use.
+TEST(handle_cap_raise_is_found_and_its_log_read)
+{
+    const auto game = std::filesystem::temp_directory_path() / "fo4mx_handles" / "Fallout 4";
+    std::filesystem::remove_all(game.parent_path());
+    CHECK(!fo4mx::diagnostics::detectHandleCapRaise(game).installed);
+    std::filesystem::create_directories(game / "Data" / "F4SE" / "Plugins");
+    std::ofstream(game / "Data" / "F4SE" / "Plugins" / "FalloutHandleCapRaise.dll") << "MZ";
+    const auto found = fo4mx::diagnostics::detectHandleCapRaise(game);
+    CHECK(found.installed);
+    CHECK_EQ(found.dll.filename().string(), std::string("FalloutHandleCapRaise.dll"));
+
+    const std::string applied =
+        "[12:00:01] FalloutHandleCapRaise 1.0.2 loading\r\n"
+        "[12:00:01] configuration: VerboseLogging=0 SampleSize=16\r\n"
+        "[12:00:01] SUCCESS: reference-handle slots raised 2,097,152 -> 4,194,304 (22 index bits, five age bits / 32 "
+        "generations, stock refcount and valid-bit ABI preserved).\r\n"
+        "[12:04:10] handle usage: inUse=1830211/4194304 free=2364093 aboveVanilla=0 highest=none playerCompat=ok "
+        "(rolling locked snapshot)\r\n"
+        "[12:09:10] handle usage: inUse=2151000/4194304 free=2043304 aboveVanilla=53848 highest=20D658 "
+        "playerCompat=ok (rolling locked snapshot)\r\n";
+    const auto a = fo4mx::diagnostics::parseHandleLog(applied);
+    CHECK(a.raised);
+    CHECK_EQ(a.version, std::string("1.0.2"));
+    CHECK_EQ(a.pool, uint64_t(4194304));
+    CHECK_EQ(a.samples.size(), size_t(2));
+    CHECK_EQ(a.samples[0].inUse, uint64_t(1830211));
+    CHECK_EQ(a.samples[1].aboveVanilla, uint64_t(53848));
+    CHECK_EQ(a.samples[1].when, std::string("[12:09:10]"));
+    CHECK_EQ(a.peak, uint64_t(2151000));
+    const auto text = fo4mx::diagnostics::formatHandleLog(a);
+    CHECK(text.find("Applied") != std::string::npos);
+    CHECK(text.find("2,151,000 of 4,194,304") != std::string::npos);
+    CHECK(text.find("more than the game's own pool") != std::string::npos);
+
+    const auto blocked = fo4mx::diagnostics::parseHandleLog(
+        "FalloutHandleCapRaise 1.0.2 loading\n"
+        "Addictol's legacy CreateHandle hook prevents the handle-limit increase. Update Addictol to 1.5.0 or newer, "
+        "or set [Warnings] bReferenceHandleLimit = false in the active Addictol TOML configuration, then restart the "
+        "game.\n");
+    CHECK(!blocked.raised);
+    CHECK(blocked.addictolBlocks);
+    CHECK(fo4mx::diagnostics::formatHandleLog(blocked).find("NOT APPLIED") != std::string::npos);
+
+    const auto aborted = fo4mx::diagnostics::parseHandleLog(
+        "FalloutHandleCapRaise 1.0.2 loading\n"
+        "ABORT: 3 code or audited object-clear sites do not match stock bytes.\n"
+        "The executable differs from the verified build, or another mod patches the same handle-manager code. No "
+        "changes made.\n");
+    CHECK(!aborted.raised);
+    CHECK_EQ(aborted.aborts.size(), size_t(1));
+    CHECK(fo4mx::diagnostics::formatHandleLog(aborted).find("NOT APPLIED") != std::string::npos);
+    CHECK(fo4mx::diagnostics::formatHandleLog(fo4mx::diagnostics::parseHandleLog("")).find("No usage reports yet") != std::string::npos);
+    std::filesystem::remove_all(game.parent_path());
 }

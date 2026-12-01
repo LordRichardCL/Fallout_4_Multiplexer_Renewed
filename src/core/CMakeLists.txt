@@ -74,6 +74,7 @@ add_library(fo4mx_core STATIC
     diagnostics/SaveGame.cpp
     diagnostics/StartupCheck.cpp
     diagnostics/StartupRefs.cpp
+    diagnostics/HandleLimit.cpp
     assets/BcDecode.cpp
     engine/FieldModel.cpp
     engine/MergeEngine.cpp

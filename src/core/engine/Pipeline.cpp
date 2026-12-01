@@ -14,6 +14,7 @@
 #include "util/FileTransaction.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
+#include "diagnostics/HandleLimit.hpp"
 
 #include "db/DatabaseWriter.hpp"
 #include "engine/CleaningEngine.hpp"
@@ -907,6 +908,8 @@ bool Pipeline::compile(ProgressSink& progress)
     session_->newCellChecks.clear();
     session_->redirectFailed.clear();
     CompileOptions options = config_.compile;
+    if (diagnostics::detectHandleCapRaise(session_->install.gamePath).installed)
+        options.referenceHandles = diagnostics::kRaisedReferenceHandles;
     // The reviewed compatibility patch plan: the changes to carry, for the records that are Ready.
     options.plannedChanges.clear();
     if (options.applyPatchPlan && plan_)
@@ -1891,6 +1894,38 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
         } catch (const std::exception& e) {
             add(S::Warn, "Your newest save", "Could not read " + pathToUtf8(save.filename()) + ": " + e.what());
         }
+    }
+    // Reference handles: the game's pool of 2,097,152 holds every placed reference created at start-up and
+    // everything that loads while playing. The Pointer Handle Limit Fix doubles it.
+    if (compiled_) {
+        const auto fix = diagnostics::detectHandleCapRaise(session_->install.gamePath);
+        const uint64_t start = compiled_->startupReferences;
+        const std::string count = "about " + formatCount(start) + " placed references at start-up";
+        std::optional<diagnostics::HandleLog> hlog;
+        if (fix.installed) {
+            const auto file = diagnostics::defaultHandleLog();
+            std::error_code hec;
+            if (std::filesystem::is_regular_file(file, hec))
+                hlog = diagnostics::readHandleLog(file);
+        }
+        if (fix.installed && hlog && !hlog->raised && (hlog->addictolBlocks || !hlog->aborts.empty()))
+            add(start >= 1500000 ? S::Fail : S::Warn, "Reference handles",
+                std::string("The Pointer Handle Limit Fix is installed but did not raise the limit last session") +
+                    (hlog->addictolBlocks ? " (Addictol's older hook blocks it: update Addictol to 1.5.0 or newer)"
+                                          : " (Diagnostics > Reference Handles says why)") +
+                    "; this build has " + count + " of the game's 2,097,152.");
+        else if (fix.installed)
+            add(S::Pass, "Reference handles",
+                count + ", with the Pointer Handle Limit Fix installed (a pool of 4,194,304)" +
+                    (hlog && hlog->peak ? "; most in use last session: " + formatCount(hlog->peak) : std::string()) +
+                    ".");
+        else if (start >= 1500000)
+            add(start >= 1900000 ? S::Fail : S::Warn, "Reference handles",
+                count + " out of the game's pool of 2,097,152 reference handles, leaving little for what loads while "
+                        "you play (references stop loading when it is full). Install the Pointer Handle Limit Fix "
+                        "(Nexus Mods, Fallout 4 mod 108851): it doubles the pool.");
+        else
+            add(S::Pass, "Reference handles", count + " out of the game's pool of 2,097,152.");
     }
     // 5. What the game needs for the switches that are on, and a crash logger for the test.
     const auto& install = session_->install;

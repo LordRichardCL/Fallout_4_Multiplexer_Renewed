@@ -115,6 +115,9 @@ struct CompileOptions {
     // with every output a plain ESP (estimated over the whole load order); below it, all outputs are
     // plain ESPs as before (fewer outputs). 0: always.
     uint64_t esmOutputsAbove = 1000000;
+    // The game's pool of reference handles: 2,097,152, or 4,194,304 with the Pointer Handle Limit Fix
+    // (FalloutHandleCapRaise.dll, detected by the pipeline). Start-up references are warned about near it.
+    uint64_t referenceHandles = 2097152;
 
     std::string author = "Fallout 4 Multiplexer Renewed";
     std::filesystem::path previousFormMap; // reuse FormIDs from an earlier compilation

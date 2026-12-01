@@ -6,6 +6,7 @@
 #include "ba2/Ba2Archive.hpp"
 #include "engine/Pipeline.hpp"
 #include "engine/OverwrittenChanges.hpp"
+#include "diagnostics/HandleLimit.hpp"
 #include "engine/SwitchBack.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
@@ -862,6 +863,10 @@ int cmdSupportBundle(const Args& a)
     in.recorderSession = diagnostics::newestSession(diagnostics::defaultRecorderFolder());
     if (const auto papyrus = diagnostics::defaultPapyrusLog(); std::filesystem::exists(papyrus, ec))
         in.extraFiles.push_back({papyrus, "papyrus/" + pathToUtf8(papyrus.filename())});
+    if (const auto handles = diagnostics::defaultHandleLog(); std::filesystem::exists(handles, ec)) {
+        in.extraFiles.push_back({handles, "f4se/" + pathToUtf8(handles.filename())});
+        in.readings.push_back({"reference handles.txt", diagnostics::formatHandleLog(diagnostics::readHandleLog(handles))});
+    }
     const auto out = a.has("--out") ? utf8ToPath(a.get("--out"))
                                     : std::filesystem::current_path() /
                                           ("Multiplexer Support " + output::runStamp() + ".zip");
