@@ -353,20 +353,24 @@ bool DiagnosticsPage::papyrusReading(const QString& file, QString* text) const
     auto* p = app_->pipeline();
     if (!p || !p->scanned())
         return false;
-    QFile in(file);
-    if (!in.open(QIODevice::ReadOnly))
+    if (!QFileInfo(file).isReadable())
         return false;
-    const QByteArray bytes = in.readAll();
+    // A Papyrus log can grow to many gigabytes: its last 64 MB (the latest lines) are read.
+    bool clipped = false;
+    const std::string bytes = dg::readLogPart(toPath(file), true, dg::kLogReadLimit, &clipped);
     std::vector<fo4mx::FormMapping> map;
     std::set<std::string> redirected;
     std::string buildNote = "No build found to read it against: compiled records are not translated.";
+    if (clipped)
+        buildNote = "The log is large: its last 64 MB are read.\n" + buildNote;
     if (const auto root = packageRoot(); dg::readBuildMap(root, map, redirected)) {
-        buildNote = "Read against the build in " + fo4mx::pathToUtf8(root) + " (" + std::to_string(map.size()) +
+        buildNote = std::string(clipped ? "The log is large: its last 64 MB are read.\n" : "") +
+                    "Read against the build in " + fo4mx::pathToUtf8(root) + " (" + std::to_string(map.size()) +
                     " FormID mappings).";
         if (const auto warn = dg::logBuildWarning(toPath(file), root); !warn.empty())
             buildNote += "\n" + warn;
     }
-    const auto report = dg::translatePapyrusLog(std::string_view(bytes.constData(), size_t(bytes.size())),
+    const auto report = dg::translatePapyrusLog(std::string_view(bytes),
                                                 dg::runtimeLoadOrder(p->session()), map, redirected,
                                                 dg::scriptOwnerOf(p->session()));
     *text = QFileInfo(file).fileName() + "\n" + qs(buildNote) + "\n\n" + qs(dg::formatPapyrusReport(report));
@@ -381,7 +385,7 @@ QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
     };
     dg::StartupCheckInputs in;
     in.exportRoot = packageRoot();
-    in.papyrusLog = slurp(toPath(papyrusFile));
+    in.papyrusLog = dg::readLogPart(toPath(papyrusFile), false); // the start of the session: its start-up quests
     in.mcmLog = slurp(dg::defaultMcmLog());
     // The load order the game had in that session: F4SE writes it to f4se.log with every save.
     const auto f4seLog = dg::defaultRecorderFolder().parent_path() / "f4se.log";

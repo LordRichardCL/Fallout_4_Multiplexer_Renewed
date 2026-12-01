@@ -93,4 +93,11 @@ std::string logBuildWarning(const std::filesystem::path& log, const std::filesys
 // Documents\My Games\Fallout4\Logs\Script\Papyrus.0.log
 std::filesystem::path defaultPapyrusLog();
 
+// A log read in part when it is large (Papyrus logs can grow to many gigabytes): at most `maxBytes`, from the
+// end (the latest lines) or from the start (the start of the session). Starts and ends on whole lines; a note
+// says what was left out. The whole file when it is smaller.
+inline constexpr uint64_t kLogReadLimit = 64ull << 20;
+std::string readLogPart(const std::filesystem::path& file, bool fromEnd, uint64_t maxBytes = kLogReadLimit,
+                        bool* clipped = nullptr);
+
 } // namespace fo4mx::diagnostics

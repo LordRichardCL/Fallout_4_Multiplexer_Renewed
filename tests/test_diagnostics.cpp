@@ -5,6 +5,7 @@
 #include "Test.hpp"
 
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
 #include "diagnostics/StartupRefs.hpp"
@@ -728,4 +729,29 @@ TEST(handle_cap_raise_is_found_and_its_log_read)
     CHECK(fo4mx::diagnostics::formatHandleLog(aborted).find("NOT APPLIED") != std::string::npos);
     CHECK(fo4mx::diagnostics::formatHandleLog(fo4mx::diagnostics::parseHandleLog("")).find("No usage reports yet") != std::string::npos);
     std::filesystem::remove_all(game.parent_path());
+}
+
+// A Papyrus log of many gigabytes is read in part: the last (or first) bytes, on whole lines.
+TEST(large_logs_are_read_in_part_on_whole_lines)
+{
+    const auto f = std::filesystem::temp_directory_path() / "fo4mx_biglog.log";
+    {
+        std::ofstream o(f, std::ios::binary);
+        for (int i = 0; i < 1000; ++i)
+            o << "[time] error: line " << i << "\n";
+    }
+    bool clipped = true;
+    const auto whole = fo4mx::diagnostics::readLogPart(f, true, 1 << 20, &clipped);
+    CHECK(!clipped);
+    CHECK(whole.find("line 0\n") != std::string::npos && whole.find("line 999\n") != std::string::npos);
+    const auto tail = fo4mx::diagnostics::readLogPart(f, true, 100, &clipped);
+    CHECK(clipped);
+    CHECK(tail.size() <= 100);
+    CHECK(tail.rfind("line 999\n") != std::string::npos);
+    CHECK(tail.rfind("[time]", 0) == 0); // starts on a whole line
+    const auto head = fo4mx::diagnostics::readLogPart(f, false, 100, &clipped);
+    CHECK(clipped);
+    CHECK(head.rfind("[time] error: line 0\n", 0) == 0);
+    CHECK(head.back() == '\n'); // ends on a whole line
+    std::filesystem::remove(f);
 }

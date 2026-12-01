@@ -351,6 +351,35 @@ std::string logBuildWarning(const std::filesystem::path& log, const std::filesys
     return {};
 }
 
+std::string readLogPart(const std::filesystem::path& file, bool fromEnd, uint64_t maxBytes, bool* clipped)
+{
+    if (clipped)
+        *clipped = false;
+    std::ifstream in(file, std::ios::binary);
+    if (!in)
+        return {};
+    in.seekg(0, std::ios::end);
+    const auto size = static_cast<uint64_t>(in.tellg());
+    const uint64_t take = std::min(size, maxBytes);
+    const uint64_t start = fromEnd ? size - take : 0;
+    in.seekg(static_cast<std::streamoff>(start));
+    std::string text(static_cast<size_t>(take), '\0');
+    in.read(text.data(), static_cast<std::streamsize>(text.size()));
+    text.resize(static_cast<size_t>(in.gcount()));
+    if (take == size)
+        return text;
+    if (clipped)
+        *clipped = true;
+    // Whole lines only.
+    if (fromEnd) {
+        if (const auto nl = text.find('\n'); nl != std::string::npos)
+            text.erase(0, nl + 1);
+    } else if (const auto nl = text.rfind('\n'); nl != std::string::npos) {
+        text.resize(nl + 1);
+    }
+    return text;
+}
+
 std::filesystem::path defaultPapyrusLog()
 {
     return platform::fallout4DocumentsDir() / "Logs" / "Script" / "Papyrus.0.log";

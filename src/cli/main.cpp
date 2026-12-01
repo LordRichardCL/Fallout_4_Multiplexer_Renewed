@@ -703,10 +703,12 @@ int cmdPapyrusLog(const Args& a)
 {
     auto cfg = makeConfig(a);
     const auto file = a.positional.size() > 1 ? utf8ToPath(a.positional[1]) : diagnostics::defaultPapyrusLog();
-    std::ifstream in(file, std::ios::binary);
-    if (!in)
+    if (!std::ifstream(file, std::ios::binary))
         throw std::runtime_error("papyrus-log: cannot read " + pathToUtf8(file));
-    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    bool clipped = false; // a log of many gigabytes: its last 64 MB
+    const std::string text = diagnostics::readLogPart(file, true, diagnostics::kLogReadLimit, &clipped);
+    if (clipped)
+        std::printf("The log is large: its last 64 MB are read.\n");
     Pipeline p(cfg);
     p.scan();
     std::vector<FormMapping> map;
@@ -760,7 +762,7 @@ int cmdStartupCheck(const Args& a)
     };
     diagnostics::StartupCheckInputs in;
     const auto papyrus = a.positional.size() > 1 ? utf8ToPath(a.positional[1]) : diagnostics::defaultPapyrusLog();
-    in.papyrusLog = slurp(papyrus);
+    in.papyrusLog = diagnostics::readLogPart(papyrus, false); // the start of the session
     in.mcmLog = slurp(a.has("--mcm-log") ? utf8ToPath(a.get("--mcm-log")) : diagnostics::defaultMcmLog());
     if (a.has("--build"))
         in.exportRoot = utf8ToPath(a.get("--build"));
