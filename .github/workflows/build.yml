@@ -127,7 +127,7 @@ jobs:
             foreach ($t in 'fo4mx_gui_tests', 'fo4mx_gui_widget_tests') {
               $exe = "build/windows-msvc/tests/$t.exe"
               $p = Start-Process -FilePath $exe -NoNewWindow -PassThru -RedirectStandardOutput "$t.out" -RedirectStandardError "$t.err"
-              if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "$t: still running after 60 s" }
+              if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "${t}: still running after 60 s" }
               Get-Content "$t.out", "$t.err" -TotalCount 30 -ErrorAction SilentlyContinue | ForEach-Object { "${t}: $_" }
             }
             exit 1

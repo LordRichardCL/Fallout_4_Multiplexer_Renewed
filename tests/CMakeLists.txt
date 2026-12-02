@@ -16,7 +16,9 @@ add_test(NAME fo4mx_tests COMMAND fo4mx_tests)
 
 # GUI: settings state across pages (offscreen, no display needed).
 if(FO4MX_BUILD_GUI)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    # Gui, Widgets and Sql too: their plug-in targets (a static Qt links them in) are only visible in the
+    # folders that load them.
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Sql Test)
     set(CMAKE_AUTOMOC ON)
     add_executable(fo4mx_gui_tests test_gui_settings.cpp)
     target_link_libraries(fo4mx_gui_tests PRIVATE fo4mx_gui Qt6::Test)
