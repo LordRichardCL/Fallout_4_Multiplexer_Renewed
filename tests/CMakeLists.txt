@@ -16,16 +16,30 @@ add_test(NAME fo4mx_tests COMMAND fo4mx_tests)
 
 # GUI: settings state across pages (offscreen, no display needed).
 if(FO4MX_BUILD_GUI)
-    find_package(Qt6 6.4 REQUIRED COMPONENTS Test)
+    # Gui, Widgets and Sql too: their plug-in targets (a static Qt links them in) are only visible in the
+    # folders that load them.
+    find_package(Qt6 6.4 REQUIRED COMPONENTS Core Gui Widgets Sql Test)
     set(CMAKE_AUTOMOC ON)
     add_executable(fo4mx_gui_tests test_gui_settings.cpp)
     target_link_libraries(fo4mx_gui_tests PRIVATE fo4mx_gui Qt6::Test)
     fo4mx_set_warnings(fo4mx_gui_tests)
     add_test(NAME fo4mx_gui_tests COMMAND fo4mx_gui_tests)
-    set_tests_properties(fo4mx_gui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    # The GUI tests draw nothing on screen: the offscreen platform, where Qt has it. A static Qt without it
+    # (only the plug-ins linked in are there) uses the Windows platform, which also runs on CI machines.
+    set(FO4MX_TEST_QPA offscreen)
+    if(FO4MX_STATIC_QT AND NOT TARGET Qt6::QOffscreenIntegrationPlugin)
+        set(FO4MX_TEST_QPA windows)
+    endif()
+    message(STATUS "GUI tests run on the Qt platform: ${FO4MX_TEST_QPA}")
+    set_tests_properties(fo4mx_gui_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=${FO4MX_TEST_QPA}")
     add_executable(fo4mx_gui_widget_tests test_gui_widgets.cpp)
     target_link_libraries(fo4mx_gui_widget_tests PRIVATE fo4mx_gui Qt6::Test)
     fo4mx_set_warnings(fo4mx_gui_widget_tests)
     add_test(NAME fo4mx_gui_widget_tests COMMAND fo4mx_gui_widget_tests)
-    set_tests_properties(fo4mx_gui_widget_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+    set_tests_properties(fo4mx_gui_widget_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=${FO4MX_TEST_QPA}")
+    # A static Qt: the plug-ins linked in, with the offscreen platform the tests run on.
+    if(COMMAND fo4mx_import_qt_plugins)
+        fo4mx_import_qt_plugins(fo4mx_gui_tests Qt6::QOffscreenIntegrationPlugin)
+        fo4mx_import_qt_plugins(fo4mx_gui_widget_tests Qt6::QOffscreenIntegrationPlugin)
+    endif()
 endif()

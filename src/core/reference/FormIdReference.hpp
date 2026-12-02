@@ -32,8 +32,13 @@ public:
 
     // Reads the file; throws std::runtime_error when it is not a valid reference file.
     static FormIdReference load(const std::filesystem::path& file);
-    // The same, or nothing when the file does not exist.
+    // The same from bytes (`name` is used in messages).
+    static FormIdReference parse(const std::vector<uint8_t>& raw, const std::string& name);
+    // The file when it exists (a newer copy beside the program wins), else the copy built into the program,
+    // else nothing.
     static std::optional<FormIdReference> tryLoad(const std::filesystem::path& file);
+    // The copy built into the program (FO4MX_EMBED_REFERENCE), if any.
+    static std::optional<FormIdReference> builtIn();
 
     const std::vector<Plugin>& plugins() const { return plugins_; }
     size_t size() const { return keys_.size(); }

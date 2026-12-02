@@ -2,5 +2,25 @@
   "name": "fallout4-multiplexer-renewed",
   "version-string": "0.1.0",
   "description": "Fallout 4 mod compilation, conflict resolution and load order intelligence platform",
-  "dependencies": [ "zlib", "sqlite3", "spdlog" ]
+  "dependencies": [
+    "zlib",
+    "sqlite3",
+    "spdlog",
+    {
+      "name": "qtbase",
+      "default-features": false,
+      "features": [
+        "gui",
+        "widgets",
+        "sql-sqlite",
+        "testlib",
+        "thread",
+        "png",
+        "pcre2",
+        "doubleconversion",
+        "harfbuzz"
+      ],
+      "platform": "windows"
+    }
+  ]
 }

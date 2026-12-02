@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+Changed
+- **A smaller, self-contained Windows package.** Qt, its plug-ins, SQLite, the logging library and the Visual C++ runtime are now linked into the programs (static), and the FormID reference is built in. The package is `Fallout4MultiplexerRenewed.exe`, `fo4mx.exe`, the three F4SE plugins (Archive Loader, Diagnostic Recorder, Load Monitor with its ini) and the documents, with no other DLL or folder: nothing to install, and no Qt files to keep together. A `Fallout4_reference_editorids.bin` placed beside the program still overrides the built-in copy. CI checks that the package holds no other DLL and that the programs import none.
+
 ## 0.3.0-alpha (1 Dec 2026)
 
 **Tested:** built on the owner's load order (Vortex, Fallout 4 1.10.163 Old Gen, about 2,400 plugins, 700 active in game): 13 outputs (6 ESM-flagged, 5 light, 1 plain ESP, and the patch), 12.58 million checks, 0 validation errors. In game, on a new game started with this build: the new game finished loading, the intro, character creation, Vault 111 and the exit to Sanctuary and Red Rocket all worked, over sessions of more than an hour. The Pointer Handle Limit Fix's own log measured 2,039,086 reference handles in use at start-up (the build's estimate: 2,026,534) and at most 2,056,359 after an hour, so it is installed on that load order. The Diagnostic Recorder confirmed all 789 listed archives loaded. Script errors on a clean start match the ones the mods produce without a build. Past-build reports, Manage builds, the earlier-build save warning, workspace restore and the large-log reading are covered by automated tests and not yet confirmed by hand.

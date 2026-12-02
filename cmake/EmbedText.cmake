@@ -18,3 +18,20 @@ function(fo4mx_embed_text input output symbol)
     file(WRITE ${output}.tmp "${text}")
     configure_file(${output}.tmp ${output} COPYONLY)
 endfunction()
+
+# Writes a C++ source that holds a binary file as a byte array.
+#   fo4mx_embed_binary(<input> <output.cpp> <symbol>)
+# Defines `const unsigned char <symbol>[]` and `const std::size_t <symbol>Size` in namespace fo4mx::embedded.
+function(fo4mx_embed_binary input output symbol)
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${input})
+    file(READ ${input} hex HEX)
+    string(LENGTH "${hex}" digits)
+    math(EXPR size "${digits} / 2")
+    string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," bytes "${hex}")
+    # 32 bytes a line (CMake's regular expressions have no repeat counts: the pattern is spelled out).
+    string(REPEAT "0x[0-9a-f][0-9a-f]," 32 line)
+    string(REGEX REPLACE "(${line})" "\\1\n" bytes "${bytes}")
+    set(text "// Generated from ${input} by cmake/EmbedText.cmake. Do not edit.\n#include <cstddef>\n\nnamespace fo4mx::embedded {\nextern const unsigned char ${symbol}[];\nextern const std::size_t ${symbol}Size;\nconst unsigned char ${symbol}[] = {\n${bytes}};\nconst std::size_t ${symbol}Size = ${size};\n} // namespace fo4mx::embedded\n")
+    file(WRITE ${output}.tmp "${text}")
+    configure_file(${output}.tmp ${output} COPYONLY)
+endfunction()

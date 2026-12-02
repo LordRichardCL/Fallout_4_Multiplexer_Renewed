@@ -42,6 +42,31 @@ target_link_libraries(Fallout4MultiplexerRenewed PRIVATE fo4mx_gui)
 set_target_properties(Fallout4MultiplexerRenewed PROPERTIES OUTPUT_NAME "Fallout4MultiplexerRenewed")
 fo4mx_set_warnings(Fallout4MultiplexerRenewed)
 
+# A static Qt (the Windows package) has its plug-ins linked in: the Windows platform, the SQLite driver the
+# results database uses, and the Windows style. fo4mx_import_qt_plugins(<target> [extra plug-ins]) is used by
+# the tests too. With a shared Qt (Linux, development) the plug-ins load from Qt's own folders as before.
+get_target_property(FO4MX_QT_CORE_TYPE Qt6::Core TYPE)
+set(FO4MX_STATIC_QT OFF)
+if(FO4MX_QT_CORE_TYPE STREQUAL "STATIC_LIBRARY")
+    set(FO4MX_STATIC_QT ON)
+endif()
+set(FO4MX_STATIC_QT ${FO4MX_STATIC_QT} PARENT_SCOPE)
+function(fo4mx_import_qt_plugins target)
+    if(NOT FO4MX_STATIC_QT)
+        return()
+    endif()
+    set(plugins)
+    foreach(p Qt6::QWindowsIntegrationPlugin Qt6::QSQLiteDriverPlugin Qt6::QModernWindowsStylePlugin
+              Qt6::QWindowsVistaStylePlugin ${ARGN})
+        if(TARGET ${p})
+            list(APPEND plugins ${p})
+        endif()
+    endforeach()
+    qt_import_plugins(${target} INCLUDE ${plugins})
+    message(STATUS "${target}: static Qt plug-ins linked in: ${plugins}")
+endfunction()
+fo4mx_import_qt_plugins(Fallout4MultiplexerRenewed)
+
 install(TARGETS Fallout4MultiplexerRenewed RUNTIME DESTINATION bin)
 
 # The FormID reference (Editor IDs of the base-game masters) next to the executable, as packaged.

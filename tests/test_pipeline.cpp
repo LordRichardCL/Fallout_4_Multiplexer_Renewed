@@ -8629,10 +8629,26 @@ TEST(formid_reference_shipped_file_reads_and_looks_up)
     CHECK(!ref.entries("DLCworkshop01.esm").empty());
 }
 
+// The FormID reference built into the programs is the shipped file, byte for byte.
+TEST(formid_reference_built_in_matches_the_shipped_file)
+{
+    const auto built = FormIdReference::builtIn();
+    CHECK(built.has_value()); // FO4MX_EMBED_REFERENCE is on by default
+    if (!built)
+        return;
+    const auto file = FormIdReference::load(std::filesystem::path(FO4MX_SOURCE_DIR) / "resources" / FormIdReference::kFileName);
+    CHECK_EQ(built->size(), file.size());
+    CHECK_EQ(built->sourceSha256(), file.sourceSha256());
+    CHECK(built->find("Fallout4.esm", 0x0C38F9).size() == 1 &&
+          built->find("Fallout4.esm", 0x0C38F9)[0].editorId == "MinDefendCastleWallsBreached");
+}
+
 TEST(formid_reference_rejects_damaged_files)
 {
     auto dir = tempDir("formidref_bad");
-    CHECK(!FormIdReference::tryLoad(dir / "missing.bin").has_value());
+    // No file beside the program: the copy built into it (the same data), when it is built in.
+    const auto missing = FormIdReference::tryLoad(dir / "missing.bin");
+    CHECK(missing.has_value() == FormIdReference::builtIn().has_value());
     writeFile(dir / "bad.bin", "not a reference file at all, just text that is long enough to have a header");
     bool threw = false;
     try {

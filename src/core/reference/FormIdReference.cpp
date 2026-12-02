@@ -13,6 +13,13 @@
 #include <stdexcept>
 #include <unordered_map>
 
+#ifdef FO4MX_EMBED_REFERENCE
+namespace fo4mx::embedded {
+extern const unsigned char kFormIdReference[];
+extern const std::size_t kFormIdReferenceSize;
+} // namespace fo4mx::embedded
+#endif
+
 namespace fo4mx {
 
 namespace fs = std::filesystem;
@@ -63,8 +70,13 @@ FormIdReference FormIdReference::load(const fs::path& file)
     if (!in)
         throw std::runtime_error("cannot open " + pathToUtf8(file));
     std::vector<uint8_t> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return parse(raw, pathToUtf8(file.filename()));
+}
+
+FormIdReference FormIdReference::parse(const std::vector<uint8_t>& raw, const std::string& name)
+{
     if (raw.size() < kHeaderSize || std::memcmp(raw.data(), kMagic, 8) != 0)
-        throw std::runtime_error(pathToUtf8(file.filename()) + " is not a FormID reference file");
+        throw std::runtime_error(name + " is not a FormID reference file");
     Reader h{raw, 8};
     const uint32_t version = h.u32();
     const uint32_t payloadSize = h.u32();
@@ -113,8 +125,18 @@ std::optional<FormIdReference> FormIdReference::tryLoad(const fs::path& file)
 {
     std::error_code ec;
     if (file.empty() || !fs::is_regular_file(file, ec))
-        return std::nullopt;
+        return builtIn();
     return load(file);
+}
+
+std::optional<FormIdReference> FormIdReference::builtIn()
+{
+#ifdef FO4MX_EMBED_REFERENCE
+    const std::vector<uint8_t> raw(embedded::kFormIdReference, embedded::kFormIdReference + embedded::kFormIdReferenceSize);
+    return parse(raw, std::string(kFileName) + " (built in)");
+#else
+    return std::nullopt;
+#endif
 }
 
 int FormIdReference::pluginIndex(std::string_view name) const
