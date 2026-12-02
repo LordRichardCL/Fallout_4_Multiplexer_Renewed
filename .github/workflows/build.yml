@@ -115,7 +115,23 @@ jobs:
             exit 1
           }
       - name: Test
-        run: ctest --preset windows-msvc --timeout 600
+        shell: pwsh
+        run: |
+          # A crash (or a Qt fatal error) must fail at once: Windows Error Reporting's prompt would wait for a
+          # click nobody gives until the test times out.
+          New-Item -Path "HKCU:\Software\Microsoft\Windows\Windows Error Reporting" -Force | Out-Null
+          Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\Windows Error Reporting" -Name DontShowUI -Value 1 -Type DWord
+          ctest --preset windows-msvc --timeout 600
+          if ($LASTEXITCODE -ne 0) {
+            # What a GUI test says when run on its own (its first lines), for the log.
+            foreach ($t in 'fo4mx_gui_tests', 'fo4mx_gui_widget_tests') {
+              $exe = "build/windows-msvc/tests/$t.exe"
+              $p = Start-Process -FilePath $exe -NoNewWindow -PassThru -RedirectStandardOutput "$t.out" -RedirectStandardError "$t.err"
+              if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "$t: still running after 60 s" }
+              Get-Content "$t.out", "$t.err" -TotalCount 30 -ErrorAction SilentlyContinue | ForEach-Object { "${t}: $_" }
+            }
+            exit 1
+          }
       - name: Package
         shell: pwsh
         run: |

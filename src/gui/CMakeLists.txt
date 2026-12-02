@@ -63,6 +63,7 @@ function(fo4mx_import_qt_plugins target)
         endif()
     endforeach()
     qt_import_plugins(${target} INCLUDE ${plugins})
+    message(STATUS "${target}: static Qt plug-ins linked in: ${plugins}")
 endfunction()
 fo4mx_import_qt_plugins(Fallout4MultiplexerRenewed)
 
