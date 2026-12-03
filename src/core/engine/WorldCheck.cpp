@@ -239,6 +239,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         std::string path;
         FormKey cell;
         std::string winner;
+        bool ownLinks = true; // every cell needing it links there as the plugin that made the cell does
     };
     std::map<std::string, std::vector<std::string>> missingClusterFiles; // previs file -> cells needing it
     std::vector<ClusterFile> clusterOrder;
@@ -324,10 +325,28 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
             const std::string path = normalizeAssetPath("vis\\" + session.pluginName(l.visCell.origin) + "\\" +
                                                         hex8(l.visCell.objectId) + ".uvd");
             if (!assetExists(session, path)) {
-                auto& cells = missingClusterFiles[path];
-                if (cells.empty())
-                    clusterOrder.push_back({path, l.visCell, winner});
-                cells.push_back(cellLabel);
+                // The link as the plugin that made the cell has it: then no one changed it, and that plugin ships
+                // no file for the block (a block with nothing to precompute has none). Bethesda's own: not reported.
+                bool ownLink = true;
+                if (&inst.front() != &w) {
+                    try {
+                        const auto first = readCellLists(session, inst.front(), w.key);
+                        ownLink = first.hasRvis && first.visCell == l.visCell;
+                    } catch (const std::exception&) {
+                        ownLink = false;
+                    }
+                }
+                const bool bethesda = session.plugins[inst.front().plugin].baseGame ||
+                                      session.plugins[inst.front().plugin].creationClub;
+                if (!(ownLink && bethesda)) {
+                    auto& cells = missingClusterFiles[path];
+                    if (cells.empty())
+                        clusterOrder.push_back({path, l.visCell, winner, true});
+                    cells.push_back(cellLabel);
+                    for (auto& c : clusterOrder)
+                        if (c.path == path)
+                            c.ownLinks = c.ownLinks && ownLink;
+                }
             }
         }
         if (inst.size() < 2)
@@ -560,7 +579,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         const auto& cells = missingClusterFiles[c.path];
         WorldFinding f;
         f.kind = WorldFinding::Kind::MissingPrevisFile;
-        f.risk = WorldFinding::Risk::Visual;
+        f.risk = c.ownLinks ? WorldFinding::Risk::Note : WorldFinding::Risk::Visual;
         f.cell = f.record = c.cell;
         f.cellLabel = f.recordLabel = session.formLabel(c.cell);
         f.plugin = c.winner;
@@ -568,6 +587,9 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         f.problem = std::to_string(cells.size()) + " exterior cell(s) keep their previs in the 3x3 block file " + c.path +
                     " (" + join(some, ", ") + (cells.size() > 4 ? ", ..." : "") +
                     "), which is in no archive or loose file: objects can vanish or show through walls there";
+        if (c.ownLinks)
+            f.problem += " (the plugins that made these cells link them there and ship no file for it: the block "
+                         "may have nothing to precompute, so this is likely as intended)";
         f.fix = "Install the mod that provides the previs files for this block, or load the plugin whose previs files "
                 "you have last for these cells";
         r.findings.push_back(std::move(f));
@@ -664,12 +686,12 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         r.findings.push_back(std::move(f));
     }
 
-    // The base game's own cells as Bethesda shipped them (a DLC's edits of the game's precombines, test cells
+    // The base game's and Creation Club's own cells as Bethesda shipped them (a DLC's edits of the game's precombines, test cells
     // whose meshes were never shipped): nothing anyone can or needs to fix.
     r.findings.erase(std::remove_if(r.findings.begin(), r.findings.end(),
                                     [&](const WorldFinding& f) {
                                         const auto* p = session.findPlugin(f.plugin);
-                                        return p && p->baseGame;
+                                        return p && (p->baseGame || p->creationClub);
                                     }),
                      r.findings.end());
     // A mod's duplicated test cells ("...DUPLICATE000") are usually never visited: missing files there are notes.

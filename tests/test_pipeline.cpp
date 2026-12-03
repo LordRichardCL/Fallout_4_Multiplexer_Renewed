@@ -11177,7 +11177,8 @@ TEST(world_check_follows_exterior_previs_clusters)
                  record("REFR", 0x0000A0F0, {u32("NAME", 0x900)}),
                  record("CELL", 0x0000A001, {zs("EDID", "InBlockA"), raw("XCLC", gridBytes(1, 0)), u32("RVIS", 0x0000A000)}),
                  record("CELL", 0x0000A002, {zs("EDID", "InBlockB1"), raw("XCLC", gridBytes(5, 0)), u32("RVIS", 0x0000B000)}),
-                 record("CELL", 0x0000A003, {zs("EDID", "InBlockB2"), raw("XCLC", gridBytes(6, 0)), u32("RVIS", 0x0000B000)})},
+                 record("CELL", 0x0000A003, {zs("EDID", "InBlockB2"), raw("XCLC", gridBytes(6, 0)), u32("RVIS", 0x0000B000)}),
+                 record("CELL", 0x0000A004, {zs("EDID", "InBlockA2"), raw("XCLC", gridBytes(2, 0)), u32("RVIS", 0x0000A000)})},
                 ESM);
     std::vector<uint8_t> uvd(0x150, 0);
     storeLE<uint32_t>(uvd.data(), 0xD6000012);
@@ -11186,9 +11187,14 @@ TEST(world_check_follows_exterior_previs_clusters)
     writePlugin(data / "Linker.esp", {"Fallout4.esm"},
                 {record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
                  record("CELL", 0x0000A001, {zs("EDID", "InBlockA"), raw("XCLC", gridBytes(1, 0))}),
-                 // Its versions of block B's cells keep their link to block B's file, which is not installed.
+                 // Its versions of block B's cells keep the game's own link to block B's file, which is not
+                 // installed: as Bethesda shipped it, not reported.
                  record("CELL", 0x0000A002, {zs("EDID", "InBlockB1"), raw("XCLC", gridBytes(5, 0)), u32("RVIS", 0x0000B000)}),
-                 record("CELL", 0x0000A003, {zs("EDID", "InBlockB2"), raw("XCLC", gridBytes(6, 0)), u32("RVIS", 0x0000B000)})});
+                 record("CELL", 0x0000A003, {zs("EDID", "InBlockB2"), raw("XCLC", gridBytes(6, 0)), u32("RVIS", 0x0000B000)}),
+                 // It moves this cell to block B: the missing file is its doing.
+                 record("CELL", 0x0000A004, {zs("EDID", "InBlockA2"), raw("XCLC", gridBytes(2, 0)), u32("RVIS", 0x0000B000)}),
+                 // Its own cell, linked to its own block with no file: as its maker made it (a note).
+                 record("CELL", 0x0100A010, {zs("EDID", "LinkerOwn"), raw("XCLC", gridBytes(9, 0)), u32("RVIS", 0x0100A011)})});
     writeFile(root / "plugins.txt", "*Linker.esp\n");
     Pipeline p(configFor(root));
     p.scan();
@@ -11199,17 +11205,23 @@ TEST(world_check_follows_exterior_previs_clusters)
             ++changed;
             CHECK_EQ(f.plugin, std::string("Linker.esp"));
             CHECK(f.cellLabel.find("InBlockA") != std::string::npos);
-            CHECK(f.problem.find("removes its link") != std::string::npos);
         }
         if (f.kind == WorldFinding::Kind::MissingPrevisFile) {
             ++missing;
-            CHECK(f.problem.find("2 exterior cell(s)") != std::string::npos);
-            CHECK(f.problem.find("0000b000.uvd") != std::string::npos);
+            if (f.problem.find("0000b000.uvd") != std::string::npos) {
+                CHECK(f.problem.find("1 exterior cell(s)") != std::string::npos);
+                CHECK(f.problem.find("InBlockA2") != std::string::npos);
+                CHECK(f.risk == WorldFinding::Risk::Visual);
+            } else {
+                CHECK(f.problem.find("vis\\linker.esp\\0000a011.uvd") != std::string::npos);
+                CHECK(f.risk == WorldFinding::Risk::Note);
+                CHECK(f.problem.find("likely as intended") != std::string::npos);
+            }
         }
     }
-    CHECK_EQ(changed, size_t(1));
-    CHECK_EQ(missing, size_t(1));
-    CHECK_EQ(r.findings.size(), size_t(2));
+    CHECK_EQ(changed, size_t(2));
+    CHECK_EQ(missing, size_t(2));
+    CHECK_EQ(r.findings.size(), size_t(4));
 }
 
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is
