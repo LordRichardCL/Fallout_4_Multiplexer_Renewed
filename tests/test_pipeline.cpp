@@ -10884,8 +10884,12 @@ TEST(world_check_finds_deleted_records_and_missing_precombine_files)
                 {record("CELL", 0x0000E000, cellSubs()),
                  record("REFR", 0x0000E001, {zs("EDID", "InPrecombine")}, D),
                  record("REFR", 0x0000E004, {zs("EDID", "Plain")}, D),
+                 record("REFR", 0x0000E002, {zs("EDID", "AlsoInPrecombine")}, D), // grouped with InPrecombine
                  record("NAVM", 0x0000E005, {}, D),
-                 record("REFR", 0x01000800, {zs("EDID", "OwnNewDeleted")}, D)});
+                 record("REFR", 0x01000800, {zs("EDID", "OwnNewDeleted")}, D),
+                 // ModDel's own version of PrevisCell, with previs data but no previs file installed. (The base game's
+                 // own cells as shipped are not reported.)
+                 record("CELL", 0x0000E100, {zs("EDID", "PrevisCell"), formIds("XPRI", {0x0000E101})})});
     // An official DLC deleting a reference of the game (in the precombine list, too): by design, not reported.
     writePlugin(data / "DLCRobot.esm", {"Fallout4.esm"},
                 {record("CELL", 0x0000E000, cellSubs()), record("REFR", 0x0000E002, {zs("EDID", "AlsoInPrecombine")}, D)},
@@ -10914,10 +10918,14 @@ TEST(world_check_finds_deleted_records_and_missing_precombine_files)
     CHECK(mesh && mesh->risk == WorldFinding::Risk::Crash && mesh->problem.find("1 of the 2") != std::string::npos &&
           mesh->problem.find("0000e000_aaaa0002_oc.nif") != std::string::npos);
     const auto* vis = find(WorldFinding::Kind::MissingPrevisFile);
-    CHECK(vis && vis->risk == WorldFinding::Risk::Visual && vis->cellLabel.find("PrevisCell") != std::string::npos);
+    CHECK(vis && vis->risk == WorldFinding::Risk::Visual && vis->cellLabel.find("PrevisCell") != std::string::npos &&
+          vis->plugin == "ModDel.esp");
     const auto* inPre = find(WorldFinding::Kind::DeletedReferenceInPrecombine);
     CHECK(inPre && inPre->risk == WorldFinding::Risk::Crash && inPre->recordLabel.find("InPrecombine") != std::string::npos &&
           inPre->plugin == "ModDel.esp" && inPre->cellLabel.find("TestCell") != std::string::npos);
+    // One finding for both references ModDel deletes in that cell's precombine.
+    CHECK(inPre && inPre->recordLabel.rfind("2 references", 0) == 0 &&
+          inPre->problem.find("deletes 2 references") != std::string::npos);
     const auto* nav = find(WorldFinding::Kind::DeletedNavmesh);
     CHECK(nav && nav->risk == WorldFinding::Risk::Crash);
     CHECK(nav && nav->problem.find("Still named by 1: reference Door") != std::string::npos &&
@@ -11071,12 +11079,86 @@ TEST(world_check_finds_wrong_previs_numbering_stale_and_dropped_precombines)
     if (!all(WorldFinding::Kind::PrevisDropped).empty())
         CHECK_EQ(all(WorldFinding::Kind::PrevisDropped)[0]->plugin, std::string("Dropper.esp"));
     CHECK_EQ(r.findings.size(), size_t(4));
-    // By mod: each with the plugin to load after it.
+    // By mod: the plugin to load after it where the load order allows; never the base game, which loads first.
     for (const auto& m : r.byPlugin) {
         if (m.plugin == "Zps.esp")
             CHECK(m.action.find("load Prp.esp after it") != std::string::npos);
         if (m.plugin == "Mover.esp")
             CHECK(m.action.find("load PrecombineMod.esp after it") != std::string::npos);
+        if (m.plugin == "Dropper.esp") {
+            CHECK(m.action.find("load Fallout4.esm after") == std::string::npos);
+            CHECK(m.action.find("which load before it by design") != std::string::npos);
+            CHECK(m.fixedMakers == std::vector<std::string>{"Fallout4.esm"});
+        }
+    }
+    for (const auto* f : all(WorldFinding::Kind::PrevisDropped)) {
+        CHECK(!f->makerCanLoadAfter);
+        CHECK(f->fix.find("is the base game, which always loads first") != std::string::npos);
+        CHECK(f->fix.find("Load Fallout4.esm after") == std::string::npos);
+    }
+    for (const auto* f : all(WorldFinding::Kind::PrevisWrongMasters))
+        CHECK(f->makerCanLoadAfter && f->fix.rfind("Load Prp.esp after Zps.esp", 0) == 0);
+}
+
+// A previs pack (PRP: ppf.esm) fixes a vanilla reference baked into precombines and ships the rebuilt meshes under
+// the same names: the meshes come from its mod, so they are its own (not stale). Another mod moving a baked
+// reference after it is reported, with the pack as the precombine maker.
+TEST(world_check_takes_a_previs_packs_rebuilt_meshes_as_its_own)
+{
+    auto root = tempDir("worldcheck_prp");
+    auto game = root / "Game";
+    auto le = [](std::vector<uint8_t>& b, uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i))); };
+    auto xcri = [&](uint32_t mesh, std::vector<uint32_t> refs) {
+        std::vector<uint8_t> b;
+        le(b, 1);
+        le(b, uint32_t(refs.size()));
+        le(b, mesh);
+        for (auto r : refs) {
+            le(b, r);
+            le(b, mesh);
+        }
+        return raw("XCRI", b);
+    };
+    auto pos = [&](float x) {
+        std::vector<uint8_t> b(24, 0);
+        std::memcpy(b.data(), &x, 4);
+        return raw("DATA", b);
+    };
+    const auto cell = [&] { return record("CELL", 0x0000E52A, {zs("EDID", "Playground"), xcri(0xAB01, {0xF001, 0xF002})}); };
+    writePlugin(game / "Data" / "Fallout4.esm", {},
+                {record("STAT", 0x00000900, {zs("EDID", "Rock")}), cell(),
+                 record("REFR", 0x0000F001, {zs("EDID", "FixedByPack"), u32("NAME", 0x900), pos(1)}),
+                 record("REFR", 0x0000F002, {zs("EDID", "MovedLater"), u32("NAME", 0x900), pos(2)})},
+                ESM);
+    auto inst = root / "MO2";
+    writeFile(inst / "ModOrganizer.ini", "[General]\ngamePath=@ByteArray(" + pathToUtf8(game) +
+                                             ")\nselected_profile=@ByteArray(Default)\n[Settings]\n");
+    writeFile(inst / "profiles" / "Default" / "modlist.txt", "+Mover\n+PRP\n");
+    writeFile(inst / "profiles" / "Default" / "plugins.txt", "*Ppf.esm\n*Mover.esp\n");
+    writePlugin(inst / "mods" / "PRP" / "Ppf.esm", {"Fallout4.esm"},
+                {cell(), record("REFR", 0x0000F001, {zs("EDID", "FixedByPack"), u32("NAME", 0x900), pos(5)})}, ESM);
+    writeFile(inst / "mods" / "PRP" / "Meshes" / "Precombined" / "0000E52A_0000AB01_OC.nif", "rebuilt");
+    writePlugin(inst / "mods" / "Mover" / "Mover.esp", {"Fallout4.esm"},
+                {cell(), record("REFR", 0x0000F002, {zs("EDID", "MovedLater"), u32("NAME", 0x900), pos(9)})});
+    PipelineConfig cfg;
+    cfg.install.kind = InstallKind::ModOrganizer2;
+    cfg.install.mo2Path = inst;
+    cfg.install.iniDirectory = root / "ini";
+    cfg.databasePath = root / "db.sqlite";
+    Pipeline p(cfg);
+    p.scan();
+    const auto r = checkWorld(p.session());
+    std::vector<const WorldFinding*> stale;
+    for (const auto& f : r.findings)
+        if (f.kind == WorldFinding::Kind::StalePrecombine)
+            stale.push_back(&f);
+    CHECK_EQ(stale.size(), size_t(1));
+    if (!stale.empty()) {
+        CHECK_EQ(stale[0]->plugin, std::string("Mover.esp"));
+        CHECK_EQ(stale[0]->maker, std::string("Ppf.esm"));
+        CHECK(stale[0]->problem.find("MovedLater") != std::string::npos);
+        CHECK(stale[0]->problem.find("FixedByPack") == std::string::npos);
+        CHECK(!stale[0]->makerCanLoadAfter); // an ESM loads before a plain plugin: a patch, not a reorder
     }
 }
 
@@ -11103,7 +11185,10 @@ TEST(world_check_follows_exterior_previs_clusters)
     writeBytes(data / "Vis" / "Fallout4.esm" / "0000A000.uvd", uvd); // block A's file; block B's is missing
     writePlugin(data / "Linker.esp", {"Fallout4.esm"},
                 {record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
-                 record("CELL", 0x0000A001, {zs("EDID", "InBlockA"), raw("XCLC", gridBytes(1, 0))})});
+                 record("CELL", 0x0000A001, {zs("EDID", "InBlockA"), raw("XCLC", gridBytes(1, 0))}),
+                 // Its versions of block B's cells keep their link to block B's file, which is not installed.
+                 record("CELL", 0x0000A002, {zs("EDID", "InBlockB1"), raw("XCLC", gridBytes(5, 0)), u32("RVIS", 0x0000B000)}),
+                 record("CELL", 0x0000A003, {zs("EDID", "InBlockB2"), raw("XCLC", gridBytes(6, 0)), u32("RVIS", 0x0000B000)})});
     writeFile(root / "plugins.txt", "*Linker.esp\n");
     Pipeline p(configFor(root));
     p.scan();

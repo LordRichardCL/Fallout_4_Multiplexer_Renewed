@@ -12,6 +12,7 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <tuple>
 #include <unordered_set>
 
 namespace fo4mx {
@@ -168,6 +169,36 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
 {
     WorldCheckResult r;
     r.assetsChecked = session.assetsScanned;
+    // Why `maker` cannot load after `responsible` (empty when it can): the game loads the base game and Creation
+    // Club content first, every ESM-flagged plugin before plain ones, and a plugin's masters before it.
+    auto cannotLoadAfter = [&](const std::string& maker, PluginIndex responsible) -> std::string {
+        const auto* m = session.findPlugin(maker);
+        const auto& p = session.plugins[responsible];
+        if (!m)
+            return " is not in the load order";
+        if (m->baseGame)
+            return " is the base game, which always loads first";
+        if (m->creationClub)
+            return " is Creation Club content, which loads before your mods";
+        if (m->isMaster() && !p.isMaster())
+            return " is a master file (ESM), which always loads before plain plugins like " + p.name;
+        if (session.dependsOn(responsible, m->index))
+            return " is a master of " + p.name + ", so it loads before it";
+        return {};
+    };
+    // The fix for a plugin whose cell record breaks what `maker` made: load the maker after it where the load
+    // order allows, else a patch or regenerated data.
+    auto fixFor = [&](WorldFinding& f, PluginIndex responsible, const std::string& what) {
+        const std::string why = cannotLoadAfter(f.maker, responsible);
+        f.makerCanLoadAfter = why.empty();
+        if (why.empty())
+            f.fix = "Load " + f.maker + " after " + f.plugin + " (if " + f.plugin + "'s record for this cell is not "
+                    "needed), use a patch made for both, or regenerate the " + what + " with both loaded";
+        else
+            f.fix = f.maker + why + ", so reordering cannot fix it: use a patch made for " + f.plugin + " and " + f.maker +
+                    " (for example a previs pack such as PRP that covers " + f.plugin + "), or regenerate the " + what +
+                    " with " + f.plugin + " loaded";
+    };
     const Signature cellSig("CELL"), navmSig("NAVM");
 
     // 1. Deleted references and navmeshes: the winning version deletes another plugin's record.
@@ -337,8 +368,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                             (pre ? std::string("draws each object on its own here (slower)")
                                  : std::string("works out what is visible as it goes (slower)"));
                 f.maker = had;
-                f.fix = "If " + winner + " does not need to change this cell's record, load " + had +
-                        " after it; or use a patch made for both, or regenerate the cell's precombines and previs";
+                fixFor(f, w.plugin, pre ? "cell's precombines" : "cell's previs");
                 r.findings.push_back(std::move(f));
             }
         }
@@ -362,13 +392,33 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                                        : std::string("removes its link to a previs file")) +
                             ", where " + f.maker + " links it to " + before +
                             "'s: the game looks for its visibility in the wrong place (objects vanish or pop in)";
-                f.fix = "Load " + f.maker + " after " + winner + " (if this cell's record from " + winner +
-                        " is not needed), use a patch made for both, or regenerate the previs of this block";
+                fixFor(f, w.plugin, "previs of this block");
                 r.findings.push_back(std::move(f));
             }
         }
-        // Who made the precombined meshes: the first version with the winner's mesh list (later ones copy it).
+        // Who made the precombined meshes the game loads: the plugin of the mod providing the mesh files (the last
+        // version from that mod with the winner's mesh list: a previs pack ships rebuilt meshes under the same names,
+        // made with its own changes), else the first version with the winner's mesh list (later ones copy it). The
+        // providing mod only tells plugins apart when not every version of the cell comes from it (a plain Data
+        // folder names every plugin's mod "Data").
         auto meshGenerator = [&]() -> int {
+            if (r.assetsChecked) {
+                const std::string origin = session.pluginName(w.key.origin);
+                const std::string folder = iequals(origin, "Fallout4.esm") ? std::string() : origin + "\\";
+                const std::string provider = providerOf(
+                    session, normalizeAssetPath("meshes\\precombined\\" + folder + hex8(w.key.objectId) + "_" +
+                                                hex8(l.meshes.front()) + "_oc.nif"));
+                bool allFromProvider = true;
+                int last = -1;
+                for (int i = 0; i < int(inst.size()); ++i) {
+                    const bool from = !provider.empty() && session.plugins[inst[size_t(i)].plugin].sourceMod == provider;
+                    allFromProvider = allFromProvider && from;
+                    if (from && chain[size_t(i)].meshes == l.meshes)
+                        last = i;
+                }
+                if (last >= 0 && !allFromProvider)
+                    return last;
+            }
             for (int i = 0; i < int(inst.size()); ++i)
                 if (!chain[size_t(i)].meshes.empty() && chain[size_t(i)].meshes == l.meshes)
                     return i;
@@ -448,9 +498,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                                 " FormIDs name other records or none (e.g. " + example +
                                 "). Objects can vanish or pop in depending on where you stand (the console command "
                                 "tpc makes them reappear)";
-                    f.fix = "Load " + gen.name + " after " + winner +
-                            " (if this cell's record from " + winner + " is not needed), use a patch made for both, or "
-                            "regenerate the previs with " + winner + " loaded";
+                    fixFor(f, w.plugin, "cell's previs");
                     r.findings.push_back(std::move(f));
                 }
             }
@@ -501,9 +549,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                                 join(std::vector<std::string>(e.second.begin(), e.second.end()), ", ") +
                                 ", e.g. " + example + "): the meshes still show them as they were, so objects can "
                                 "float, double up or not go away";
-                    f.fix = "Load " + gen + " after " + f.plugin + " for this cell if its changes are not needed, use a "
-                            "patch made for both (or a precombine patch for " + f.plugin + "), or regenerate the cell's "
-                            "precombines with both loaded";
+                    fixFor(f, plugin, "cell's precombines");
                     r.findings.push_back(std::move(f));
                 }
             }
@@ -618,6 +664,61 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         r.findings.push_back(std::move(f));
     }
 
+    // The base game's own cells as Bethesda shipped them (a DLC's edits of the game's precombines, test cells
+    // whose meshes were never shipped): nothing anyone can or needs to fix.
+    r.findings.erase(std::remove_if(r.findings.begin(), r.findings.end(),
+                                    [&](const WorldFinding& f) {
+                                        const auto* p = session.findPlugin(f.plugin);
+                                        return p && p->baseGame;
+                                    }),
+                     r.findings.end());
+    // A mod's duplicated test cells ("...DUPLICATE000") are usually never visited: missing files there are notes.
+    for (auto& f : r.findings)
+        if ((f.kind == WorldFinding::Kind::MissingPrecombinedMesh || f.kind == WorldFinding::Kind::MissingPrevisFile) &&
+            f.cellLabel.find("DUPLICATE") != std::string::npos) {
+            f.risk = WorldFinding::Risk::Note;
+            f.problem += " (a duplicated test cell, usually never visited in game)";
+        }
+    // Deleted references: one finding per plugin and cell, with the count and examples.
+    {
+        std::vector<WorldFinding> kept;
+        std::map<std::tuple<int, std::string, FormKey>, std::vector<WorldFinding>> groups;
+        std::vector<std::tuple<int, std::string, FormKey>> order;
+        for (auto& f : r.findings) {
+            if (f.kind != WorldFinding::Kind::DeletedReference && f.kind != WorldFinding::Kind::DeletedReferenceInPrecombine) {
+                kept.push_back(std::move(f));
+                continue;
+            }
+            const auto key = std::make_tuple(int(f.kind), f.plugin, f.cell);
+            auto& g = groups[key];
+            if (g.empty())
+                order.push_back(key);
+            g.push_back(std::move(f));
+        }
+        for (const auto& key : order) {
+            auto& g = groups[key];
+            if (g.size() == 1) {
+                kept.push_back(std::move(g.front()));
+                continue;
+            }
+            WorldFinding f = g.front();
+            std::vector<std::string> some;
+            for (size_t i = 0; i < g.size() && i < 8; ++i)
+                some.push_back(g[i].recordLabel);
+            f.recordLabel = std::to_string(g.size()) + " references (" + join(some, ", ") + (g.size() > 8 ? ", ..." : "") + ")";
+            const bool inPre = f.kind == WorldFinding::Kind::DeletedReferenceInPrecombine;
+            f.problem = f.plugin + " deletes " + std::to_string(g.size()) + " references of other plugins in this cell" +
+                        (inPre ? ", and the cell's precombine or previs list still names them: the game can crash when "
+                                 "the cell loads"
+                               : " instead of disabling them: anything still pointing at one (a script, a linked "
+                                 "reference, an enable parent) can crash the game");
+            if (const auto at = g.front().problem.find(" ("); at != std::string::npos &&
+                                                             g.front().problem.find("is an output of the build") != std::string::npos)
+                f.problem += g.front().problem.substr(at);
+            kept.push_back(std::move(f));
+        }
+        r.findings = std::move(kept);
+    }
     std::stable_sort(r.findings.begin(), r.findings.end(), [](const WorldFinding& a, const WorldFinding& b) {
         if (riskOrder(a.risk) != riskOrder(b.risk))
             return riskOrder(a.risk) < riskOrder(b.risk);
@@ -627,7 +728,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
     // Per plugin responsible, with the action to take.
     std::map<std::string, WorldPluginSummary> sums;
     std::map<std::string, std::set<FormKey>> cellsOf;
-    std::map<std::string, std::set<std::string>> makersOf;
+    std::map<std::string, std::set<std::string>> makersOf, fixedMakersOf;
     for (const auto& f : r.findings) {
         auto& p = sums[f.plugin];
         p.plugin = f.plugin;
@@ -636,12 +737,14 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         if (f.cell.valid())
             cellsOf[f.plugin].insert(f.cell);
         if (!f.maker.empty() && f.maker != f.plugin)
-            makersOf[f.plugin].insert(f.maker);
+            (f.makerCanLoadAfter ? makersOf : fixedMakersOf)[f.plugin].insert(f.maker);
     }
     for (auto& [name, p] : sums) {
         p.cells = cellsOf[name].size();
         p.makers.assign(makersOf[name].begin(), makersOf[name].end());
+        p.fixedMakers.assign(fixedMakersOf[name].begin(), fixedMakersOf[name].end());
         const std::string makers = join(p.makers, ", ");
+        const std::string fixedMakers = join(p.fixedMakers, ", ");
         std::vector<std::string> act;
         auto has = [&](WorldFinding::Kind k) { return p.kinds.count(k) != 0; };
         if (has(WorldFinding::Kind::DeletedNavmesh))
@@ -654,8 +757,16 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         if (has(WorldFinding::Kind::PrevisWrongMasters) || has(WorldFinding::Kind::StalePrecombine) ||
             has(WorldFinding::Kind::PrevisClusterChanged) || has(WorldFinding::Kind::PrecombinesDropped) ||
             has(WorldFinding::Kind::PrevisDropped))
-            act.push_back(makers.empty() ? std::string("use a patch made for it and the previs/precombine mods")
-                                         : "load " + makers + " after it (or use a patch made for both)");
+        {
+            if (!makers.empty())
+                act.push_back("load " + makers + " after it (or use a patch made for both)");
+            if (!fixedMakers.empty())
+                act.push_back("it breaks precombines or previs of " + fixedMakers +
+                              ", which load before it by design: use a previs/precombine patch for it (for example "
+                              "PRP, if it covers it) or regenerate them with it loaded");
+            if (makers.empty() && fixedMakers.empty())
+                act.push_back("use a previs/precombine patch made for it, or regenerate them with it loaded");
+        }
         p.action = join(act, "; ");
         r.byPlugin.push_back(p);
     }

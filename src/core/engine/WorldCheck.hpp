@@ -59,6 +59,9 @@ struct WorldFinding {
     std::string recordLabel;
     std::string plugin;  // the plugin responsible: the one deleting it, or the cell's winner
     std::string maker;   // the plugin whose data it breaks (the previs or precombine maker), when there is one
+    // Whether `maker` can load after `plugin` at all: not when it is the base game or Creation Club content, an
+    // ESM-flagged plugin while `plugin` is a plain one, or one of `plugin`'s masters.
+    bool makerCanLoadAfter = false;
     std::string problem; // what is wrong, in words
     std::string fix;     // what to do about it
 };
@@ -72,6 +75,7 @@ struct WorldPluginSummary {
     size_t cells = 0;                      // distinct cells
     std::map<WorldFinding::Kind, size_t> kinds;
     std::vector<std::string> makers;       // plugins whose data it breaks
+    std::vector<std::string> fixedMakers;  // ... of them, those that cannot load after it (a patch is needed)
     std::string action;                    // what to do, in words
 };
 

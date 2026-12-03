@@ -39,6 +39,14 @@ On the owner's load order this is the case behind Sanctuary's vanishing roads: `
 - **Exterior previs clusters.** An exterior cell keeps its visibility in its 3x3 block's file (`RVIS` names the block's cell). **Previs cluster link changed** (visual): the winning record (not a partial one) removes or changes the link an earlier plugin set. A block file that is not installed is reported once, with the cells that need it.
 - **What still names a deleted navmesh.** The winning navmesh index (`NAVI`), navmeshes (their edge links) and references in the same cell (door links, `XNDP`) are read for the deleted navmeshes; the finding lists them ("Still named by ...").
 
+## Tuned on the owner's load order (first real run)
+
+- **Reordering advice only where the load order allows it.** "Load X after Y" is given only when X can load after Y: never when X is the base game or Creation Club content (they load first), an ESM-flagged plugin while Y is a plain one (ESMs load before plain plugins), or one of Y's masters. Otherwise the fix is a patch made for both, a previs/precombine pack that covers Y (such as PRP), or regenerating the data with Y loaded. The summary lists such plugins separately ("which load before it by design").
+- **The base game as shipped is left out**: findings whose responsible plugin is `Fallout4.esm` or an official DLC (a DLC's edits of the game's precombines, test cells whose meshes were never shipped) are not reported.
+- **Duplicated test cells** (`...DUPLICATE000`) with missing files are notes, not crash risks: they are usually never visited.
+- **Deleted references are grouped**: one finding per plugin and cell, with the count and examples (one mod's 5,592 rows became 15).
+- **Precombined meshes rebuilt by a previs pack** under the same names (PRP's) count as made by the pack's plugin: the maker is the last version from the mod providing the mesh files with the winner's mesh list, when the mods can be told apart (Mod Organizer 2, Vortex), else the first version with the winner's mesh list. Without this, PRP's own fixes to vanilla references were reported as stale.
+
 ## Not yet
 
 - References a later plugin adds to a precombined cell (not baked in, so no stale mesh; they are drawn on their own).
