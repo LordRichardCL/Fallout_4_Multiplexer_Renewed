@@ -964,8 +964,24 @@ std::filesystem::path Exporter::writePackageZip(ExportResult& r, const std::vect
             return iendsWith(name, ".zip") || iendsWith(name, ".multiplexer-tmp");
         });
     }
-    r.zipPath = zip;
     spdlog::info("Wrote {} ({} files, {} bytes before compression)", pathToUtf8(zip), stats.files, stats.bytes);
+    // Read back the way an extractor (7-Zip, which Vortex uses) reads it: every entry's header, data and
+    // CRC. A zip that fails is renamed ".damaged" and not offered for installing.
+    const auto check = verifyZip(zip);
+    if (!check.ok() || check.entries != stats.files) {
+        std::error_code ec;
+        fs::path damaged = zip;
+        damaged += ".damaged";
+        fs::remove(damaged, ec);
+        fs::rename(zip, damaged, ec);
+        std::string why = join(check.problems, "; ");
+        if (check.ok())
+            why = std::to_string(check.entries) + " entries read back, " + std::to_string(stats.files) + " written";
+        throw std::runtime_error("Multiplexer Output.zip failed its check after writing (" + why +
+                                 "); kept as " + pathToUtf8(damaged.filename()) + " and not offered for installing");
+    }
+    spdlog::info("Checked {}: {} entries read back, every CRC matches", pathToUtf8(zip.filename()), check.entries);
+    r.zipPath = zip;
     return zip;
 }
 

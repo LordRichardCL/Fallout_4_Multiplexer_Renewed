@@ -745,6 +745,56 @@ TEST(zip_package_with_zip64)
     CHECK(zip.find("Data/Plugin.esp") != std::string::npos);
     CHECK(zip.find("Data/many/65999.txt") != std::string::npos);
     CHECK(zip.size() < 66001u * 200u);
+    // Read back as an extractor does: every entry's header, data and CRC.
+    const auto check = verifyZip(dir / "Package.zip");
+    CHECK(check.ok());
+    CHECK_EQ(check.entries, size_t(66001));
+}
+
+// The package's files read back whole: stored textures, deflated previs and text, an empty file; a changed
+// byte or a cut-short archive is caught (Vortex reported a package as damaged: it is checked after writing).
+TEST(zip_package_reads_back_entry_by_entry)
+{
+    auto slurp = [](const std::filesystem::path& f) {
+        std::ifstream in(f, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    auto dir = tempDir("zip_roundtrip");
+    auto data = dir / "Data";
+    std::filesystem::create_directories(data / "textures" / "a");
+    std::filesystem::create_directories(data / "vis" / "fallout4.esm");
+    std::string dds = "DDS ";
+    uint32_t x = 12345;
+    for (int i = 0; i < 300000; ++i) {
+        x = x * 1103515245u + 12345u;
+        dds.push_back(static_cast<char>(x >> 24));
+    }
+    writeFile(data / "textures" / "a" / "wall_d.dds", dds); // stored
+    std::string uvd;
+    for (int i = 0; i < 20000; ++i)
+        uvd += std::string(1, char(i % 7)) + "\x01\x02";
+    writeFile(data / "vis" / "fallout4.esm" / "0000e40f.uvd", uvd); // deflated
+    writeFile(data / "Dummy_Plugin_01.esp", std::string(70000, 'r'));
+    writeFile(data / "empty.txt", "");
+    const auto stats = writeZip(dir / "Package.zip", data, "Data/");
+    CHECK_EQ(stats.files, size_t(4));
+    auto ok = verifyZip(dir / "Package.zip");
+    CHECK(ok.ok());
+    CHECK_EQ(ok.entries, size_t(4));
+    CHECK_EQ(ok.bytes, uint64_t(dds.size() + uvd.size() + 70000));
+
+    // One byte of the stored texture changed: its CRC no longer matches, and the entry is named.
+    auto bytes = slurp(dir / "Package.zip");
+    const auto at = bytes.find("DDS ");
+    CHECK(at != std::string::npos);
+    bytes[at + 1000] = static_cast<char>(bytes[at + 1000] ^ 0x5A);
+    writeFile(dir / "Damaged.zip", bytes);
+    auto bad = verifyZip(dir / "Damaged.zip");
+    CHECK(!bad.ok());
+    CHECK(!bad.problems.empty() && bad.problems[0].find("Data/textures/a/wall_d.dds") != std::string::npos);
+    // Cut short (as a copy that did not finish): no end record.
+    writeFile(dir / "Cut.zip", slurp(dir / "Package.zip").substr(0, 200000));
+    CHECK(!verifyZip(dir / "Cut.zip").ok());
 }
 
 // A previs file's object ID table, found through its header (0x40 count, 0x50 offset); anything that

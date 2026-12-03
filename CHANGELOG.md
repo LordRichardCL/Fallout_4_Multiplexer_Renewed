@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+Fixed
+- **Multiplexer Output.zip is checked after it is written.** Vortex reported the package as damaged, with many `.dds` and `.uvd` files it could not process. The zip writer passed every structural test (also 70,000 files and 5 GB with zip64 records, read back by Python's zipfile and `unzip -t`), but nothing read the written data back. The export now reads every entry back as an extractor does (local header against the central directory, the data inflated, size and CRC-32) and renames a zip that fails to `.damaged`, naming the files, instead of offering it for installing. `fo4mx verify-zip <zip>` checks any zip, such as one already in Vortex's downloads. A single file of 4 GB or more was also cut at 4 GB when checksummed and compressed (zlib takes 32-bit lengths): it is now fed in pieces.
+
 Changed
 - **A smaller, self-contained Windows package.** Qt, its plug-ins, SQLite, the logging library and the Visual C++ runtime are now linked into the programs (static), and the FormID reference is built in. The package is `Fallout4MultiplexerRenewed.exe`, `fo4mx.exe`, the three F4SE plugins (Archive Loader, Diagnostic Recorder, Load Monitor with its ini) and the documents, with no other DLL or folder: nothing to install, and no Qt files to keep together. A `Fallout4_reference_editorids.bin` placed beside the program still overrides the built-in copy. CI checks that the package holds no other DLL and that the programs import none.
 

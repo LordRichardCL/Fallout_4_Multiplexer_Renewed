@@ -8,6 +8,7 @@
 #include "engine/OverwrittenChanges.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "engine/SwitchBack.hpp"
+#include "util/Zip.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
 #include <set>
@@ -79,6 +80,8 @@ Usage:
                                             what the later build changes: records new, moved,
                                             renumbered or gone (FormIDs saves lose), plugins
                                             compiled for the first time or back in the load order
+  fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
+                                            entry (header, data, CRC); exit code 2 when damaged
   fo4mx support-bundle <install> [--out FILE.zip]
                                             one zip to send with a problem report: the latest
                                             export's reports and records, logs, load order, the
@@ -836,6 +839,20 @@ int cmdCompareBuilds(const Args& a)
 }
 
 // One zip to send with a problem report (Diagnostics → Support Bundle… in the app).
+// A zip read back entry by entry (the installable package, or any zip).
+int cmdVerifyZip(const Args& a)
+{
+    if (a.positional.empty())
+        throw std::runtime_error("verify-zip: a zip file is required");
+    const auto file = utf8ToPath(a.positional[0]);
+    const auto r = verifyZip(file);
+    std::printf("%s: %zu entries, %s bytes unpacked: %s\n", pathToUtf8(file).c_str(), r.entries,
+                formatCount(r.bytes).c_str(), r.ok() ? "every entry reads back and its CRC matches" : "DAMAGED");
+    for (const auto& p : r.problems)
+        std::printf("  %s\n", p.c_str());
+    return r.ok() ? 0 : 2;
+}
+
 int cmdSupportBundle(const Args& a)
 {
     SupportBundleInputs in;
@@ -1220,6 +1237,8 @@ int main(int argc, char** argv)
             return cmdCompareBuilds(a);
         if (a.command == "support-bundle")
             return cmdSupportBundle(a);
+        if (a.command == "verify-zip")
+            return cmdVerifyZip(a);
         if (a.command == "ready")
             return cmdReady(a);
         if (a.command == "check-save")

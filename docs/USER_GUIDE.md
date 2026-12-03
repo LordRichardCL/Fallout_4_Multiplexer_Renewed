@@ -288,6 +288,8 @@ The options come in cards, top to bottom, each answering one question:
 - **The game's own `Data` folder** as the output folder writes the plugins there directly, as before (no export folders, no zip).
 - Multiplexer's own results database and build cache, wherever they are, are never put in a zip.
 
+After writing `Multiplexer Output.zip`, the export reads it back the way an extractor does (7-Zip, which Vortex uses): every file's header, data and CRC. A zip that fails is renamed `Multiplexer Output.zip.damaged`, the log says which files failed, and Apply to Game does not offer it. To check a zip yourself, for example one Vortex calls damaged: `fo4mx verify-zip "<path>\Multiplexer Output.zip"` (exit code 2 when damaged).
+
 Install `Multiplexer Output.zip` like any other mod, and make it win over every other mod (install it last):
 - **Vortex:** let **Apply to Game** copy it to Vortex's downloads folder (see below), or drag the zip onto the Mods page; install and enable it, and let it win every file conflict (load after all other mods).
 - **Mod Organizer 2:** *Install a new mod from an archive*, enable it, and keep it at the bottom of the left pane.

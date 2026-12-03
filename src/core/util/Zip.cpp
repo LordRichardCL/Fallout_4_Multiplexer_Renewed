@@ -25,21 +25,44 @@ bool storedFormat(const std::string& lowerPath)
     return false;
 }
 
+// zlib takes 32-bit lengths: data is fed to it in pieces of at most this many bytes, so a file of 4 GB or
+// more is compressed and checksummed whole instead of cut at 4 GB.
+constexpr size_t kZlibPiece = size_t(1) << 30;
+
+uint32_t crcOf(const std::vector<uint8_t>& data)
+{
+    uLong crc = crc32(0L, Z_NULL, 0);
+    for (size_t at = 0; at < data.size(); at += kZlibPiece)
+        crc = crc32(crc, data.data() + at, static_cast<uInt>(std::min(kZlibPiece, data.size() - at)));
+    return static_cast<uint32_t>(crc);
+}
+
 std::vector<uint8_t> rawDeflate(const std::vector<uint8_t>& in)
 {
     z_stream zs{};
     if (deflateInit2(&zs, 6, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY) != Z_OK)
         throw std::runtime_error("zip: cannot initialise deflate");
-    std::vector<uint8_t> out(deflateBound(&zs, static_cast<uLong>(in.size())));
-    zs.next_in = const_cast<Bytef*>(in.data());
-    zs.avail_in = static_cast<uInt>(in.size());
-    zs.next_out = out.data();
-    zs.avail_out = static_cast<uInt>(out.size());
-    const int rc = deflate(&zs, Z_FINISH);
-    out.resize(zs.total_out);
+    std::vector<uint8_t> out;
+    std::vector<uint8_t> buf(size_t(1) << 20);
+    size_t at = 0;
+    int rc = Z_OK;
+    do {
+        if (zs.avail_in == 0 && at < in.size()) {
+            const size_t n = std::min(kZlibPiece, in.size() - at);
+            zs.next_in = const_cast<Bytef*>(in.data() + at);
+            zs.avail_in = static_cast<uInt>(n);
+            at += n;
+        }
+        zs.next_out = buf.data();
+        zs.avail_out = static_cast<uInt>(buf.size());
+        rc = deflate(&zs, at == in.size() ? Z_FINISH : Z_NO_FLUSH);
+        if (rc == Z_STREAM_ERROR) {
+            deflateEnd(&zs);
+            throw std::runtime_error("zip: deflate failed");
+        }
+        out.insert(out.end(), buf.data(), buf.data() + (buf.size() - zs.avail_out));
+    } while (rc != Z_STREAM_END);
     deflateEnd(&zs);
-    if (rc != Z_STREAM_END)
-        throw std::runtime_error("zip: deflate failed");
     return out;
 }
 
@@ -101,7 +124,7 @@ ZipStats writeZip(const std::filesystem::path& zip, const std::filesystem::path&
         Entry e;
         e.name = prefix + pathToUtf8(f.lexically_relative(folder).generic_u8string());
         e.size = data.size();
-        e.crc = static_cast<uint32_t>(crc32(0L, data.data(), static_cast<uInt>(data.size())));
+        e.crc = crcOf(data);
         std::vector<uint8_t> payload;
         if (!storedFormat(toLower(e.name)) && !data.empty()) {
             payload = rawDeflate(data);
@@ -219,6 +242,205 @@ ZipStats writeZip(const std::filesystem::path& zip, const std::filesystem::path&
     fs::remove(zip, ec);
     fs::rename(tmp, zip);
     return stats;
+}
+
+namespace {
+
+uint16_t get16(const uint8_t* p) { return uint16_t(p[0] | (p[1] << 8)); }
+uint32_t get32(const uint8_t* p) { return uint32_t(get16(p)) | (uint32_t(get16(p + 2)) << 16); }
+uint64_t get64(const uint8_t* p) { return uint64_t(get32(p)) | (uint64_t(get32(p + 4)) << 32); }
+
+bool readAt(std::ifstream& in, uint64_t at, size_t n, std::vector<uint8_t>& out)
+{
+    out.resize(n);
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(at));
+    in.read(reinterpret_cast<char*>(out.data()), static_cast<std::streamsize>(n));
+    return static_cast<size_t>(in.gcount()) == n;
+}
+
+// Raw deflate (no zlib header), as zip entries hold it; empty and false when the data does not inflate to
+// exactly `size` bytes.
+bool rawInflate(const std::vector<uint8_t>& in, uint64_t size, std::vector<uint8_t>& out)
+{
+    out.assign(static_cast<size_t>(size), 0);
+    z_stream zs{};
+    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK)
+        return false;
+    size_t inAt = 0, outAt = 0;
+    int rc = Z_OK;
+    while (rc == Z_OK) {
+        if (zs.avail_in == 0 && inAt < in.size()) {
+            const size_t n = std::min(kZlibPiece, in.size() - inAt);
+            zs.next_in = const_cast<Bytef*>(in.data() + inAt);
+            zs.avail_in = static_cast<uInt>(n);
+            inAt += n;
+        }
+        if (zs.avail_out == 0) {
+            if (outAt >= out.size())
+                break; // more data than recorded
+            const size_t n = std::min(kZlibPiece, out.size() - outAt);
+            zs.next_out = out.data() + outAt;
+            zs.avail_out = static_cast<uInt>(n);
+            outAt += n;
+        }
+        rc = inflate(&zs, Z_NO_FLUSH);
+        if (rc == Z_BUF_ERROR && zs.avail_in == 0 && inAt >= in.size())
+            break; // the data ends before the stream does
+        if (rc == Z_BUF_ERROR)
+            rc = Z_OK; // needs the next piece of input or output
+    }
+    const uint64_t produced = zs.total_out;
+    inflateEnd(&zs);
+    return rc == Z_STREAM_END && produced == size;
+}
+
+} // namespace
+
+ZipCheck verifyZip(const std::filesystem::path& zip, size_t maxProblems)
+{
+    ZipCheck r;
+    auto problem = [&](const std::string& p) {
+        if (r.problems.size() < maxProblems)
+            r.problems.push_back(p);
+        else if (r.problems.size() == maxProblems)
+            r.problems.push_back("... more problems not listed");
+    };
+    std::ifstream in(zip, std::ios::binary);
+    if (!in) {
+        problem("cannot open " + pathToUtf8(zip));
+        return r;
+    }
+    in.seekg(0, std::ios::end);
+    const uint64_t fileSize = static_cast<uint64_t>(in.tellg());
+    // End of central directory: the last 22 bytes when there is no comment (this writer writes none), else
+    // searched for in the last 64 KB.
+    std::vector<uint8_t> tail;
+    const uint64_t tailSize = std::min<uint64_t>(fileSize, 65557);
+    if (tailSize < 22 || !readAt(in, fileSize - tailSize, static_cast<size_t>(tailSize), tail)) {
+        problem("too short to be a zip archive");
+        return r;
+    }
+    int64_t eocd = -1;
+    for (int64_t i = int64_t(tail.size()) - 22; i >= 0; --i)
+        if (get32(tail.data() + i) == 0x06054b50) {
+            eocd = i;
+            break;
+        }
+    if (eocd < 0) {
+        problem("no end of central directory record: the archive is cut short or not a zip");
+        return r;
+    }
+    const uint8_t* e = tail.data() + eocd;
+    uint64_t count = get16(e + 10), cdSize = get32(e + 12), cdStart = get32(e + 16);
+    if (count == 0xFFFF || cdSize == k32 || cdStart == k32) {
+        // Zip64: the locator just before the end record names the zip64 end record.
+        const uint64_t eocdAt = fileSize - tailSize + uint64_t(eocd);
+        std::vector<uint8_t> loc, z;
+        if (eocdAt < 20 || !readAt(in, eocdAt - 20, 20, loc) || get32(loc.data()) != 0x07064b50) {
+            problem("zip64 end of central directory locator missing");
+            return r;
+        }
+        const uint64_t z64 = get64(loc.data() + 8);
+        if (!readAt(in, z64, 56, z) || get32(z.data()) != 0x06064b50) {
+            problem("zip64 end of central directory record missing at its recorded offset");
+            return r;
+        }
+        count = get64(z.data() + 32);
+        cdSize = get64(z.data() + 40);
+        cdStart = get64(z.data() + 48);
+    }
+    if (cdStart + cdSize > fileSize) {
+        problem("the central directory lies past the end of the file (the archive is cut short)");
+        return r;
+    }
+    std::vector<uint8_t> cd;
+    if (!readAt(in, cdStart, static_cast<size_t>(cdSize), cd)) {
+        problem("cannot read the central directory");
+        return r;
+    }
+    size_t at = 0;
+    std::vector<uint8_t> local, packed, data;
+    for (uint64_t n = 0; n < count; ++n) {
+        if (at + 46 > cd.size() || get32(cd.data() + at) != 0x02014b50) {
+            problem("central directory entry " + std::to_string(n + 1) + " of " + std::to_string(count) +
+                    " is missing or damaged");
+            return r;
+        }
+        const uint8_t* c = cd.data() + at;
+        const uint16_t method = get16(c + 10);
+        const uint32_t crc = get32(c + 16);
+        uint64_t packedSize = get32(c + 20), size = get32(c + 24);
+        const uint16_t nameLen = get16(c + 28), extraLen = get16(c + 30), commentLen = get16(c + 32);
+        uint64_t offset = get32(c + 42);
+        if (at + 46 + nameLen + extraLen + commentLen > cd.size()) {
+            problem("central directory entry " + std::to_string(n + 1) + " runs past the directory");
+            return r;
+        }
+        const std::string name(reinterpret_cast<const char*>(c + 46), nameLen);
+        // Zip64 extra field: the 64-bit values, in order, for each field set to 0xFFFFFFFF.
+        for (size_t x = 0; x + 4 <= extraLen;) {
+            const uint8_t* f = c + 46 + nameLen + x;
+            const uint16_t id = get16(f), len = get16(f + 2);
+            if (id == 0x0001) {
+                size_t k = 4;
+                if (size == k32 && k + 8 <= 4u + len) { size = get64(f + k); k += 8; }
+                if (packedSize == k32 && k + 8 <= 4u + len) { packedSize = get64(f + k); k += 8; }
+                if (offset == k32 && k + 8 <= 4u + len) { offset = get64(f + k); k += 8; }
+            }
+            x += 4u + len;
+        }
+        at += 46u + nameLen + extraLen + commentLen;
+        ++r.entries;
+        if (!readAt(in, offset, 30, local) || get32(local.data()) != 0x04034b50) {
+            problem(name + ": no local header at its recorded offset " + std::to_string(offset));
+            continue;
+        }
+        const uint16_t lNameLen = get16(local.data() + 26), lExtraLen = get16(local.data() + 28);
+        std::vector<uint8_t> lname;
+        if (!readAt(in, offset + 30, lNameLen, lname) ||
+            std::string(reinterpret_cast<const char*>(lname.data()), lname.size()) != name) {
+            problem(name + ": its local header names another file");
+            continue;
+        }
+        if (get16(local.data() + 8) != method) {
+            problem(name + ": its local header gives another compression method");
+            continue;
+        }
+        if (method != 0 && method != 8) {
+            problem(name + ": compression method " + std::to_string(method) + " (only stored and deflate are written)");
+            continue;
+        }
+        if (method == 0 && packedSize != size) {
+            problem(name + ": stored, but its packed and unpacked sizes differ");
+            continue;
+        }
+        const uint64_t dataAt = offset + 30 + lNameLen + lExtraLen;
+        if (dataAt + packedSize > cdStart) {
+            problem(name + ": its data runs into the central directory");
+            continue;
+        }
+        if (!readAt(in, dataAt, static_cast<size_t>(packedSize), packed)) {
+            problem(name + ": its data is cut short");
+            continue;
+        }
+        if (method == 8) {
+            if (!rawInflate(packed, size, data)) {
+                problem(name + ": its compressed data does not inflate to " + std::to_string(size) + " bytes");
+                continue;
+            }
+        } else {
+            data.swap(packed);
+        }
+        if (crcOf(data) != crc) {
+            problem(name + ": CRC-32 does not match (the data is damaged)");
+            continue;
+        }
+        r.bytes += size;
+    }
+    if (at != cd.size())
+        problem("the central directory holds more than its " + std::to_string(count) + " entries");
+    return r;
 }
 
 } // namespace fo4mx

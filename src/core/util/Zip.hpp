@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <functional>
 #include <string>
+#include <vector>
 
 namespace fo4mx {
 
@@ -21,5 +22,16 @@ ZipStats writeZip(const std::filesystem::path& zip, const std::filesystem::path&
 // The same, leaving out files for which `skip(path relative to folder)` is true.
 ZipStats writeZip(const std::filesystem::path& zip, const std::filesystem::path& folder, const std::string& prefix,
                   const std::function<bool(const std::filesystem::path&)>& skip);
+
+// Reads a zip back the way an extractor does and checks every entry: the end records (zip64 too), each
+// central directory entry against its local header (name, method, sizes), and its data (inflated when
+// deflated) against the recorded size and CRC-32. `problems` lists what is wrong, with the entry's name.
+struct ZipCheck {
+    size_t entries = 0;
+    uint64_t bytes = 0; // uncompressed, of the entries checked
+    std::vector<std::string> problems;
+    bool ok() const { return problems.empty(); }
+};
+ZipCheck verifyZip(const std::filesystem::path& zip, size_t maxProblems = 50);
 
 } // namespace fo4mx
