@@ -2,6 +2,7 @@
 
 #include "util/FileTransaction.hpp"
 #include "util/Text.hpp"
+#include "util/Version.hpp"
 
 #include <cstdio>
 #include <fstream>
@@ -78,6 +79,7 @@ Record make(const Session& session, const CompiledOutput& c, const ExportResult&
     Record r;
     const fs::path base = e.packageRoot.empty() ? e.directory : e.packageRoot;
     r.run = e.runName;
+    r.app = versionString();
     r.settingsHash = settingsHash;
     r.snapshot = snapshot;
     r.f4seArchiveLoader = c.f4seArchiveLoader;
@@ -124,6 +126,7 @@ void write(const fs::path& exportFolder, const Record& r)
     json::Value v(json::Object{});
     v.set("format", r.format);
     v.set("run", r.run);
+    v.set("app", r.app);
     v.set("settingsHash", hex(r.settingsHash));
     v.set("f4seArchiveLoader", r.f4seArchiveLoader);
     v.set("compiled", strings(r.compiled));
@@ -170,6 +173,7 @@ Record read(const fs::path& exportFolder)
         throw std::runtime_error(std::string(kFile) + " has format " + std::to_string(r.format) + ", this app reads " +
                                  std::to_string(kFormat));
     r.run = v["run"].asString();
+    r.app = v["app"].asString(); // "" in records written before it
     r.settingsHash = unhex(v["settingsHash"].asString());
     r.f4seArchiveLoader = v["f4seArchiveLoader"].asBool();
     r.compiled = strings(v["compiled"]);

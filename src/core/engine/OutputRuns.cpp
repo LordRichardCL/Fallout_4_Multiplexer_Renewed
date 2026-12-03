@@ -3,6 +3,7 @@
 #include "engine/Session.hpp"
 #include "util/FileTransaction.hpp"
 #include "util/Text.hpp"
+#include "util/Version.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -153,7 +154,7 @@ Run beginRun(const Location& location, const std::string& stamp)
         run.folder = tmp;
         run.layout = location.layout;
         run.root = location.root;
-        atomicWriteText(tmp / kRunMarker, "Fallout 4 Multiplexer Renewed export\nname=" + name + "\n");
+        atomicWriteText(tmp / kRunMarker, "Fallout 4 Multiplexer Renewed export\nname=" + name + "\napp=" + versionString() + "\n");
         if (location.layout == Layout::Package)
             fs::create_directories(tmp / "Data");
         spdlog::info("Exporting into {}", pathToUtf8(tmp));

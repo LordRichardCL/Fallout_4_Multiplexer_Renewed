@@ -1,6 +1,7 @@
 #include "engine/SupportBundle.hpp"
 
 #include "util/Text.hpp"
+#include "util/Version.hpp"
 #include "util/Zip.hpp"
 
 #include <algorithm>
@@ -188,7 +189,8 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
         addText(s, "settings.txt");
     }
     {
-        std::string readme = "Fallout 4 Multiplexer Renewed support bundle\n\nContents:\n";
+        std::string readme = "Fallout 4 Multiplexer Renewed support bundle\nMade by version " + versionString() +
+                             "\n\nContents:\n";
         for (const auto& f : r.included)
             readme += "  " + f + "\n";
         if (!r.clipped.empty()) {

@@ -40,6 +40,7 @@ struct Output {
 struct Record {
     int format = kFormat;
     std::string run;           // the export folder's name when written
+    std::string app;           // the app version that wrote it (versionString(): version and source commit)
     uint64_t settingsHash = 0; // ChangeDetector::settingsHash at export
     InstallSnapshot snapshot;  // the install at export, with the build information
     bool f4seArchiveLoader = false;

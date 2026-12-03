@@ -10,6 +10,7 @@
 #include "engine/Pipeline.hpp"
 #include "engine/AutoMerger.hpp"
 #include "util/Json.hpp"
+#include "util/Version.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include "engine/SwitchBack.hpp"
 #include "db/DatabaseWriter.hpp"
@@ -9870,6 +9871,13 @@ TEST(archive_loader_lifts_the_list_limit)
     {
         const auto rec = buildrecord::read(result.packageRoot);
         CHECK(rec.f4seArchiveLoader);
+        CHECK_EQ(rec.app, versionString()); // which app build wrote it, with its source commit
+        CHECK(rec.app.find(FO4MX_VERSION) == 0 && rec.app.find("(commit ") != std::string::npos);
+        CHECK(std::string(buildCommit()).size() >= 7);
+        auto marker = result.packageRoot / output::kRunMarker;
+        if (!std::filesystem::exists(marker))
+            marker = result.packageRoot.parent_path() / output::kRunMarker;
+        CHECK(slurpFile(marker).find("app=" + versionString()) != std::string::npos);
         CHECK_EQ(rec.archiveLoaderFiles.size(), size_t(2));
         for (const auto& f : rec.archiveLoaderFiles)
             CHECK(!f.empty() && std::filesystem::is_regular_file(result.packageRoot / f));

@@ -38,6 +38,7 @@
 #include <QResizeEvent>
 #include "widgets/Glossary.hpp"
 #include "widgets/QuickSearch.hpp"
+#include "util/Version.hpp"
 #include <QSqlQuery>
 #include <QStyledItemDelegate>
 #include <QStackedWidget>
@@ -179,6 +180,7 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
     auto* version = new QLabel(FO4MX_HOTFIX ? QString("v" FO4MX_VERSION " alpha · Hotfix %1 · by Romewolf").arg(FO4MX_HOTFIX)
                                             : QString("v" FO4MX_VERSION " alpha · by Romewolf"));
     version->setObjectName("NavFooter");
+    version->setToolTip(QString::fromStdString("Version " + fo4mx::versionString()));
     nl->addWidget(version);
     h->addWidget(navPanel);
 

@@ -122,6 +122,17 @@ if(WIN32)
     target_link_libraries(fo4mx_core PUBLIC version shell32 ole32 advapi32)
 endif()
 target_compile_definitions(fo4mx_core PUBLIC FO4MX_VERSION="${PROJECT_VERSION}" FO4MX_HOTFIX=${FO4MX_HOTFIX})
+# The source commit (util/Version.hpp): written now, and checked again before every build.
+set(FO4MX_COMMIT_SOURCE ${CMAKE_CURRENT_BINARY_DIR}/generated/BuildCommit.cpp)
+execute_process(COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${FO4MX_COMMIT_SOURCE}
+                -P ${PROJECT_SOURCE_DIR}/cmake/BuildCommit.cmake)
+add_custom_target(fo4mx_build_commit
+    COMMAND ${CMAKE_COMMAND} -DSRC=${PROJECT_SOURCE_DIR} -DOUT=${FO4MX_COMMIT_SOURCE}
+            -P ${PROJECT_SOURCE_DIR}/cmake/BuildCommit.cmake
+    BYPRODUCTS ${FO4MX_COMMIT_SOURCE}
+    COMMENT "Recording the source commit")
+target_sources(fo4mx_core PRIVATE util/Version.cpp ${FO4MX_COMMIT_SOURCE})
+add_dependencies(fo4mx_core fo4mx_build_commit)
 if(FO4MX_EMBED_REFERENCE)
     target_sources(fo4mx_core PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/generated/FormIdReferenceData.cpp)
     set_source_files_properties(reference/FormIdReference.cpp PROPERTIES COMPILE_DEFINITIONS FO4MX_EMBED_REFERENCE)

@@ -8,6 +8,7 @@
 #include "engine/OverwrittenChanges.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "engine/SwitchBack.hpp"
+#include "util/Version.hpp"
 #include "util/Zip.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
@@ -62,6 +63,7 @@ Usage:
   fo4mx check-definitions <install> [--types ARMA,MGEF,...]
                  decode every record of the supported types in the load order
                  and report layouts that look wrong
+  fo4mx version                            the version and the source commit it was built from
   fo4mx record-types [--runtime oldgen|nextgen]
                  list every Fallout 4 record type with its category, placement
                  and how the compiler handles it (tab separated)
@@ -1237,11 +1239,12 @@ int main(int argc, char** argv)
             g_exeDir = std::filesystem::absolute(utf8ToPath(argv[0])).parent_path();
         Args a = parseArgs(argc, argv);
         log::init(platform::applicationDataDir() / "logs" / "fo4mx.log", a.has("--verbose") || a.has("-v"));
+        if (a.command == "version" || a.has("--version")) {
+            std::printf("Fallout 4 Multiplexer Renewed %s\n", versionString().c_str());
+            return 0;
+        }
         if (a.command.empty() || a.command == "help" || a.has("--help")) {
-            if (FO4MX_HOTFIX)
-                std::printf("Version %s alpha, Hotfix %d\n", FO4MX_VERSION, FO4MX_HOTFIX);
-            else
-                std::printf("Version %s alpha\n", FO4MX_VERSION);
+            std::printf("Version %s\n", versionString().c_str());
             std::fputs(kUsage, stdout);
             return a.command.empty() ? 1 : 0;
         }

@@ -1,4 +1,5 @@
 #include "util/Log.hpp"
+#include "util/Version.hpp"
 
 #include <algorithm>
 
@@ -27,6 +28,8 @@ void init(const std::filesystem::path& logFile, bool verbose)
     logger->set_pattern("[%H:%M:%S.%e] [%^%l%$] %v");
     logger->flush_on(spdlog::level::warn);
     spdlog::set_default_logger(logger);
+    // In the log file only (debug): which build of the app wrote it.
+    spdlog::debug("Fallout 4 Multiplexer Renewed {}", versionString());
 }
 
 void addSink(std::shared_ptr<spdlog::sinks::sink> sink)
