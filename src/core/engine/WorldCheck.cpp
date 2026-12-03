@@ -751,7 +751,11 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
     std::map<std::string, WorldPluginSummary> sums;
     std::map<std::string, std::set<FormKey>> cellsOf;
     std::map<std::string, std::set<std::string>> makersOf, fixedMakersOf;
+    std::set<std::string> missingToInstall; // plugins with missing files that are more than notes
     for (const auto& f : r.findings) {
+        if ((f.kind == WorldFinding::Kind::MissingPrecombinedMesh || f.kind == WorldFinding::Kind::MissingPrevisFile) &&
+            f.risk != WorldFinding::Risk::Note)
+            missingToInstall.insert(f.plugin);
         auto& p = sums[f.plugin];
         p.plugin = f.plugin;
         (f.risk == WorldFinding::Risk::Crash ? p.crash : f.risk == WorldFinding::Risk::Visual ? p.visual : p.note)++;
@@ -773,9 +777,12 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
             act.push_back("restore the navmesh(es) it deletes (or a patch that does)");
         if (has(WorldFinding::Kind::DeletedReferenceInPrecombine) || has(WorldFinding::Kind::DeletedReference))
             act.push_back("in xEdit, run Undelete and Disable References on it");
-        if (has(WorldFinding::Kind::MissingPrecombinedMesh) || has(WorldFinding::Kind::MissingPrevisFile))
+        if (missingToInstall.count(name))
             act.push_back("install the precombined meshes and previs files its cell records expect (usually the "
                           "previs or precombine mod's archives)");
+        else if (has(WorldFinding::Kind::MissingPrecombinedMesh) || has(WorldFinding::Kind::MissingPrevisFile))
+            act.push_back("likely nothing to do: the files it does not ship are for test cells or previs blocks it "
+                          "made that way");
         if (has(WorldFinding::Kind::PrevisWrongMasters) || has(WorldFinding::Kind::StalePrecombine) ||
             has(WorldFinding::Kind::PrevisClusterChanged) || has(WorldFinding::Kind::PrecombinesDropped) ||
             has(WorldFinding::Kind::PrevisDropped))
