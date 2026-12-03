@@ -1,0 +1,63 @@
+name: Bug in the app
+description: The app or fo4mx shows an error, stops, gives a wrong result, or a build fails validation.
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thank you for reporting. The **support bundle** answers most of our questions at once:
+        **Diagnostics → Support Bundle…** saves a zip with the app's logs, settings, reports and the build's
+        records. Your home folder and user name are replaced with `<user>`, and no plugins, archives or other mod
+        files are included. Look through it before attaching if you like.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Hover over the version at the bottom left of the app, or run `fo4mx version`. It includes the commit.
+      placeholder: 0.4.0 alpha (commit abc1234def)
+    validations:
+      required: true
+  - type: dropdown
+    id: where
+    attributes:
+      label: Where did it happen?
+      options:
+        - Setup or Settings
+        - Scan
+        - Analyse / conflicts
+        - Compile
+        - Validation
+        - Export or Apply to Game / Switch Back
+        - Diagnostics
+        - fo4mx (command line)
+        - Other
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and what did you expect?
+      description: The exact error text helps (a screenshot is fine).
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. ...
+        2. ...
+  - type: input
+    id: setup
+    attributes:
+      label: Game and mod manager
+      description: Game version (e.g. 1.10.163 Old Gen), Vortex / Mod Organizer 2 / none, and roughly how many plugins.
+    validations:
+      required: true
+  - type: textarea
+    id: bundle
+    attributes:
+      label: Support bundle
+      description: Drag the support bundle zip here. Without it, attach the log from `%LOCALAPPDATA%` → Fallout4MultiplexerRenewed → logs.
+    validations:
+      required: true

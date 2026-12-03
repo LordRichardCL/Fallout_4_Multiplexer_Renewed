@@ -1,0 +1,63 @@
+name: Crash or problem in game
+description: The game crashes, freezes, or something is missing or wrong in game with a build applied.
+labels: ["in-game"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Before reporting, please try:
+        - **Diagnostics → Read Crash Log** (Buffout 4 or Crash Logger): it names the plugins and records in the crash, and the cells' findings from Check Cells.
+        - **Diagnostics → Check Cells**: deleted references, missing precombines and broken previs crash or flicker **without** a build too.
+        - **A new game**: a save made with an earlier build loses or mixes up that build's records (the save check warns about it).
+        - **Switch Back** and the same steps without the build: if it still happens, it is the load order, not the build.
+  - type: input
+    id: version
+    attributes:
+      label: App version
+      description: Hover over the version at the bottom left of the app, or run `fo4mx version`.
+      placeholder: 0.4.0 alpha (commit abc1234def)
+    validations:
+      required: true
+  - type: dropdown
+    id: without
+    attributes:
+      label: Does it happen without the build (after Switch Back)?
+      options:
+        - "No: only with the build"
+        - "Yes: also without it"
+        - Not tried yet
+    validations:
+      required: true
+  - type: dropdown
+    id: save
+    attributes:
+      label: Which save?
+      options:
+        - A new game started with this build
+        - A save made with an earlier build
+        - A save made without any build
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened, and where?
+      description: The cell or location, what you were doing (e.g. fast travel, `coc`, entering a building) and how often.
+    validations:
+      required: true
+  - type: input
+    id: setup
+    attributes:
+      label: Game and mod manager
+      description: Game version (e.g. 1.10.163 Old Gen), Vortex / Mod Organizer 2, and roughly how many plugins.
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Support bundle and logs
+      description: |
+        Drag here: the support bundle (Diagnostics → Support Bundle…), the crash log (Documents\My Games\Fallout4\F4SE\Crash-*.log) and, if it is small, Papyrus.0.log.
+        The support bundle already holds the Load Monitor and Diagnostic Recorder logs and the last Check Cells results.
+    validations:
+      required: true

@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: User guide and troubleshooting
+    url: https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed/blob/main/docs/USER_GUIDE.md#troubleshooting
+    about: Common problems and what to try first.
