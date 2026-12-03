@@ -65,6 +65,7 @@ add_library(fo4mx_core STATIC
     engine/CleaningEngine.cpp
     engine/CompilationEngine.cpp
     engine/PrevisCheck.cpp
+    engine/WorldCheck.cpp
     engine/CompilationResult.cpp
     engine/ConflictEngine.cpp
     engine/DependencyEngine.cpp

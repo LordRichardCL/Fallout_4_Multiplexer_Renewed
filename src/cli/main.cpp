@@ -108,6 +108,12 @@ Usage:
                                             no message, and the MCM menus whose requirement was
                                             relinked. With --build and --f4se-log (the load order the
                                             game had) no scan is needed and <install> may be "none"
+  fo4mx previs-check <install> [--out FILE.tsv]
+                                            every cell of the load order (with or without a build):
+                                            deleted references and navmeshes, precombined meshes
+                                            and previs files that are not installed (read only);
+                                            writes Multiplexer_CellCheck.tsv; exit code 2 with a
+                                            crash risk
   fo4mx startup-refs <install> [--at Plugin.esp:FORMID] [--out FILE]
                                             count the placed references of every active plugin in
                                             load order (record headers only, nothing is changed),
@@ -929,6 +935,19 @@ int cmdSwitchBack(const Args& a)
 }
 
 // Placed references of every active plugin in load order, for finding where the game stops creating them.
+// Previs and precombine check of the load order as it stands.
+int cmdPrevisCheck(const Args& a)
+{
+    Pipeline p(makeConfig(a));
+    p.scan();
+    const auto& r = p.checkWorld();
+    std::fputs(formatWorldCheck(r, 200).c_str(), stdout);
+    const auto out = a.has("--out") ? utf8ToPath(a.get("--out")) : std::filesystem::current_path() / "Multiplexer_CellCheck.tsv";
+    atomicWriteText(out, worldCheckTsv(r));
+    std::printf("\nEvery finding: %s\n", pathToUtf8(out).c_str());
+    return r.crashRisks() ? 2 : 0;
+}
+
 int cmdStartupRefs(const Args& a)
 {
     auto cfg = makeConfig(a);
@@ -1251,6 +1270,8 @@ int main(int argc, char** argv)
             return cmdStartupCheck(a);
         if (a.command == "crash-log")
             return cmdCrashLog(a);
+        if (a.command == "previs-check")
+            return cmdPrevisCheck(a);
         if (a.command == "startup-refs")
             return cmdStartupRefs(a);
         if (a.command == "switch-back")

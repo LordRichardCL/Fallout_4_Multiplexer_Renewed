@@ -40,6 +40,10 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QTreeWidget>
+#include <QCheckBox>
+#include <QLineEdit>
+#include <QTableWidget>
+#include <QTextBrowser>
 #include <QUrl>
 #include <QVBoxLayout>
 
@@ -80,6 +84,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     auto* handles = makeButton("Reference Handles", nullptr, "check");
     handles->setToolTip("Reads FalloutHandleCapRaise.log (the Pointer Handle Limit Fix): whether the game's pool of "
                         "reference handles was raised, and how many were in use while you played.");
+    auto* cells = makeButton("Check Cells", nullptr, "check");
+    cells->setToolTip("Reads your whole load order (with or without a build) for what can crash a cell or break it: "
+                      "deleted references and navmeshes, precombined meshes and previs files that are not installed.");
     auto* crash = makeButton("Read Crash Log", nullptr, "warning");
     crash->setToolTip("Read the newest Buffout 4 crash log (Documents\\My Games\\Fallout4\\F4SE\\Crash-*.log) and "
                       "name the original mod behind every output plugin FormID it mentions");
@@ -132,6 +139,10 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "The game holds at most 2,097,152 loaded references. Shows how many were in use, with the Pointer Handle "
          "Limit Fix that doubles it.",
          handles);
+    tool(2, 1, "warning", theme::kRed, "A cell crashes or flickers",
+         "Checks every cell: deleted references and navmeshes (a classic crash), precombined meshes and previs files "
+         "that are not installed. No build needed.",
+         cells);
     l->addLayout(tools);
 
     // The Diagnostic Recorder: its log, read into findings.
@@ -213,6 +224,17 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     connect(overwritten, &QPushButton::clicked, this, [this] { checkOverwritten({}); });
     connect(saveCheck, &QPushButton::clicked, this, [this] { checkSaveGame({}); });
     connect(handles, &QPushButton::clicked, this, [this] { readHandles({}); });
+    connect(cells, &QPushButton::clicked, this, [this] {
+        if (app_->config().install.gamePath.empty()) {
+            QMessageBox::information(this, "Check Cells", "Choose your game folder in Settings first.");
+            return;
+        }
+        app_->runWorldCheck();
+    });
+    connect(app_, &AppController::taskFinished, this, [this](const QString& task, bool ok, const QString&) {
+        if (task == "Check Cells" && ok)
+            showWorldCheck();
+    });
     connect(check, &QPushButton::clicked, this, [this] {
         showInstallStatus();
         const auto st = dg::checkRecorderInstall(app_->config().install.gamePath);
@@ -531,6 +553,110 @@ void DiagnosticsPage::readPapyrusLog(QString file)
     showReading("Papyrus log", file, text, "Papyrus logs (*.log)", [this](const QString& f) { readPapyrusLog(f); });
 }
 
+void DiagnosticsPage::showWorldCheck()
+{
+    const auto* p = app_->pipeline();
+    const auto* r = p ? p->worldCheck() : nullptr;
+    if (!r)
+        return;
+    QDialog dlg(this);
+    dlg.setWindowTitle("Cells: previs, precombines and deleted records");
+    dlg.resize(1100, 680);
+    auto* l = new QVBoxLayout(&dlg);
+    auto* summary = new QLabel;
+    summary->setWordWrap(true);
+    QString text = QString("<b>%1 crash risk(s)</b>, %2 finding(s) in all. %3 cells checked, %4 with precombined meshes "
+                           "(%5 meshes looked for), %6 with their own previs data.")
+                       .arg(r->crashRisks())
+                       .arg(r->findings.size())
+                       .arg(formatCount(qint64(r->cellsChecked)))
+                       .arg(formatCount(qint64(r->precombinedCells)))
+                       .arg(formatCount(qint64(r->meshesChecked)))
+                       .arg(formatCount(qint64(r->previsCells)));
+    if (!r->assetsChecked)
+        text += " <span style='color:#f5c542'>The asset scan did not run, so missing meshes and previs files were not "
+                "looked for: scan with assets to include them.</span>";
+    summary->setText(text);
+    l->addWidget(summary);
+
+    auto* filters = new QHBoxLayout;
+    auto* search = new QLineEdit;
+    search->setPlaceholderText("Cell or record: name, FormID or plugin (e.g. SanctuaryExt, 0000E55E)");
+    search->setClearButtonEnabled(true);
+    auto* crashOnly = new QCheckBox("Crash risks only");
+    filters->addWidget(search, 1);
+    filters->addWidget(crashOnly);
+    l->addLayout(filters);
+
+    auto* table = new QTableWidget(int(r->findings.size()), 5);
+    table->setHorizontalHeaderLabels({"Risk", "Problem", "Cell", "Record", "Plugin"});
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->verticalHeader()->hide();
+    for (int i = 0; i < int(r->findings.size()); ++i) {
+        const auto& f = r->findings[size_t(i)];
+        auto* risk = new QTableWidgetItem(fo4mx::worldRiskName(f.risk));
+        risk->setData(Qt::UserRole, i);
+        risk->setForeground(f.risk == fo4mx::WorldFinding::Risk::Crash    ? theme::kRed
+                            : f.risk == fo4mx::WorldFinding::Risk::Visual ? theme::kYellow
+                                                                         : theme::kMuted);
+        table->setItem(i, 0, risk);
+        table->setItem(i, 1, new QTableWidgetItem(fo4mx::worldFindingKindName(f.kind)));
+        table->setItem(i, 2, new QTableWidgetItem(qs(f.cellLabel)));
+        table->setItem(i, 3, new QTableWidgetItem(qs(f.recordLabel)));
+        table->setItem(i, 4, new QTableWidgetItem(qs(f.plugin)));
+    }
+    table->resizeColumnsToContents();
+    table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
+    table->setSortingEnabled(true);
+    l->addWidget(table, 1);
+    auto* detail = new QTextBrowser;
+    detail->setMaximumHeight(130);
+    l->addWidget(detail);
+
+    auto apply = [=] {
+        const QString needle = search->text().trimmed();
+        for (int row = 0; row < table->rowCount(); ++row) {
+            const auto& f = r->findings[size_t(table->item(row, 0)->data(Qt::UserRole).toInt())];
+            bool show = !crashOnly->isChecked() || f.risk == fo4mx::WorldFinding::Risk::Crash;
+            if (show && !needle.isEmpty())
+                show = qs(f.cellLabel).contains(needle, Qt::CaseInsensitive) ||
+                       qs(f.recordLabel).contains(needle, Qt::CaseInsensitive) ||
+                       qs(f.plugin).contains(needle, Qt::CaseInsensitive);
+            table->setRowHidden(row, !show);
+        }
+    };
+    connect(search, &QLineEdit::textChanged, &dlg, apply);
+    connect(crashOnly, &QCheckBox::toggled, &dlg, apply);
+    connect(table, &QTableWidget::itemSelectionChanged, &dlg, [=] {
+        const auto rows = table->selectionModel()->selectedRows();
+        if (rows.isEmpty())
+            return;
+        const auto& f = r->findings[size_t(table->item(rows.first().row(), 0)->data(Qt::UserRole).toInt())];
+        detail->setHtml("<b>" + qs(f.recordLabel).toHtmlEscaped() + "</b>" +
+                        (f.cellLabel.empty() || f.cellLabel == f.recordLabel
+                             ? QString()
+                             : " in " + qs(f.cellLabel).toHtmlEscaped()) +
+                        "<p>" + qs(f.problem).toHtmlEscaped() + "</p><p><b>Fix:</b> " + qs(f.fix).toHtmlEscaped() + "</p>");
+    });
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* save = buttons->addButton("Save TSV…", QDialogButtonBox::ActionRole);
+    connect(save, &QPushButton::clicked, &dlg, [&] {
+        const QString f = QFileDialog::getSaveFileName(&dlg, "Save the cell check", "Multiplexer_CellCheck.tsv",
+                                                       "Tab-separated (*.tsv)");
+        if (f.isEmpty())
+            return;
+        QFile out(f);
+        if (out.open(QIODevice::WriteOnly))
+            out.write(QByteArray::fromStdString(fo4mx::worldCheckTsv(*r)));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    l->addWidget(buttons);
+    dlg.exec();
+}
+
 QString DiagnosticsPage::handlesReading(const QString& file) const
 {
     const auto fix = dg::detectHandleCapRaise(app_->config().install.gamePath);
@@ -605,6 +731,10 @@ void DiagnosticsPage::makeSupportBundle()
             in.crashReading = ss(text);
     }
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
+    if (const auto* wc = app_->pipeline() ? app_->pipeline()->worldCheck() : nullptr) {
+        in.readings.push_back({"cell check.txt", fo4mx::formatWorldCheck(*wc)});
+        in.readings.push_back({"cell check.tsv", fo4mx::worldCheckTsv(*wc)});
+    }
     if (const auto handles = dg::defaultHandleLog(); std::filesystem::exists(handles, ec)) {
         in.extraFiles.push_back({handles, "f4se/" + fo4mx::pathToUtf8(handles.filename())});
         in.readings.push_back({"reference handles.txt", ss(handlesReading(toQString(handles)))});

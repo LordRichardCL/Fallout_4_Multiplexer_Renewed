@@ -23,6 +23,7 @@
 #include "engine/ReferenceIndex.hpp"
 #include "esp/FieldValues.hpp"
 #include "reference/FormIdReference.hpp"
+#include "engine/WorldCheck.hpp"
 #include "util/Compression.hpp"
 #include "engine/PluginSummary.hpp"
 #include "engine/ReferenceScanner.hpp"
@@ -10835,6 +10836,97 @@ TEST(switch_over_through_a_mod_manager_is_not_a_change)
 // references only when their cell loads); a reference that needs a plain ESP stays in a plain ESP output.
 // The vanilla cell holding both is written in both outputs (the copy in the plain ESP, loading last, wins),
 // and an interior temporary reference another record names is made persistent in the ESM-flagged output.
+// Previs and precombine check, step 1: deleted references and navmeshes of another plugin (crash risk when a
+// precombine or previs list still names them, or for a navmesh), and precombined meshes and previs files
+// that are not installed. Records that are not deleted, a plugin's own deleted record, and files that are
+// there give nothing.
+TEST(world_check_finds_deleted_records_and_missing_precombine_files)
+{
+    auto root = tempDir("worldcheck");
+    auto data = root / "Game" / "Data";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    // XCRI: mesh count, reference count, mesh IDs, then (reference, mesh) pairs.
+    auto xcri = [](std::vector<uint32_t> meshes, std::vector<std::pair<uint32_t, uint32_t>> refs) {
+        std::vector<uint8_t> b;
+        auto put = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i))); };
+        put(uint32_t(meshes.size()));
+        put(uint32_t(refs.size()));
+        for (auto m : meshes)
+            put(m);
+        for (auto [r, m] : refs) {
+            put(r);
+            put(m);
+        }
+        return raw("XCRI", b);
+    };
+    const auto cellSubs = [&] {
+        return std::vector<Subrecord>{zs("EDID", "TestCell"),
+                                      xcri({0xAAAA0001, 0xAAAA0002}, {{0x0000E001, 0xAAAA0001}, {0x0000E002, 0xAAAA0002}}),
+                                      formIds("XPRI", {0x0000E003})};
+    };
+    writePlugin(data / "Fallout4.esm", {},
+                {record("STAT", 0x00000900, {zs("EDID", "Rock")}),
+                 record("CELL", 0x0000E000, cellSubs()),
+                 record("REFR", 0x0000E001, {zs("EDID", "InPrecombine"), u32("NAME", 0x900)}),
+                 record("REFR", 0x0000E002, {zs("EDID", "AlsoInPrecombine"), u32("NAME", 0x900)}),
+                 record("REFR", 0x0000E003, {zs("EDID", "InPrevis"), u32("NAME", 0x900)}),
+                 record("REFR", 0x0000E004, {zs("EDID", "Plain"), u32("NAME", 0x900)}),
+                 record("NAVM", 0x0000E005, {}),
+                 record("CELL", 0x0000E100, {zs("EDID", "PrevisCell"), formIds("XPRI", {0x0000E101})}),
+                 record("REFR", 0x0000E101, {zs("EDID", "Lamp"), u32("NAME", 0x900)})},
+                ESM);
+    const uint32_t D = RecordFlags::Deleted;
+    writePlugin(data / "ModDel.esp", {"Fallout4.esm"},
+                {record("CELL", 0x0000E000, cellSubs()),
+                 record("REFR", 0x0000E001, {zs("EDID", "InPrecombine")}, D),
+                 record("REFR", 0x0000E004, {zs("EDID", "Plain")}, D),
+                 record("NAVM", 0x0000E005, {}, D),
+                 record("REFR", 0x01000800, {zs("EDID", "OwnNewDeleted")}, D)});
+    // An official DLC deleting a reference of the game (in the precombine list, too): by design, not reported.
+    writePlugin(data / "DLCRobot.esm", {"Fallout4.esm"},
+                {record("CELL", 0x0000E000, cellSubs()), record("REFR", 0x0000E002, {zs("EDID", "AlsoInPrecombine")}, D)},
+                ESM);
+    // One of the two precombined meshes, and the first cell's previs file; the second cell's is missing.
+    writeFile(data / "Meshes" / "Precombined" / "0000E000_AAAA0001_OC.nif", "nif");
+    writeFile(data / "Vis" / "Fallout4.esm" / "0000E000.uvd", "uvd");
+    writeFile(root / "plugins.txt", "*ModDel.esp\n");
+    Pipeline p(configFor(root));
+    p.scan();
+    const auto r = checkWorld(p.session());
+    const auto* dlc = p.session().findPlugin("DLCRobot.esm");
+    CHECK(dlc && dlc->active && dlc->baseGame); // loaded, as the game loads it
+    CHECK(r.assetsChecked);
+    CHECK_EQ(r.cellsChecked, size_t(2));
+    CHECK_EQ(r.precombinedCells, size_t(1));
+    CHECK_EQ(r.meshesChecked, size_t(2));
+    auto find = [&](WorldFinding::Kind k) -> const WorldFinding* {
+        for (const auto& f : r.findings)
+            if (f.kind == k)
+                return &f;
+        return nullptr;
+    };
+    CHECK_EQ(r.findings.size(), size_t(5));
+    const auto* mesh = find(WorldFinding::Kind::MissingPrecombinedMesh);
+    CHECK(mesh && mesh->risk == WorldFinding::Risk::Crash && mesh->problem.find("1 of the 2") != std::string::npos &&
+          mesh->problem.find("0000e000_aaaa0002_oc.nif") != std::string::npos);
+    const auto* vis = find(WorldFinding::Kind::MissingPrevisFile);
+    CHECK(vis && vis->risk == WorldFinding::Risk::Visual && vis->cellLabel.find("PrevisCell") != std::string::npos);
+    const auto* inPre = find(WorldFinding::Kind::DeletedReferenceInPrecombine);
+    CHECK(inPre && inPre->risk == WorldFinding::Risk::Crash && inPre->recordLabel.find("InPrecombine") != std::string::npos &&
+          inPre->plugin == "ModDel.esp" && inPre->cellLabel.find("TestCell") != std::string::npos);
+    const auto* nav = find(WorldFinding::Kind::DeletedNavmesh);
+    CHECK(nav && nav->risk == WorldFinding::Risk::Crash);
+    const auto* plain = find(WorldFinding::Kind::DeletedReference);
+    CHECK(plain && plain->risk == WorldFinding::Risk::Note && plain->recordLabel.find("Plain") != std::string::npos);
+    CHECK_EQ(r.crashRisks(), size_t(3));
+    CHECK(r.findings.front().risk == WorldFinding::Risk::Crash); // crash risks first
+    const auto text = formatWorldCheck(r);
+    CHECK(text.find("3 crash risk(s), 5 finding(s)") != std::string::npos);
+    const auto tsv = worldCheckTsv(r);
+    CHECK_EQ(size_t(std::count(tsv.begin(), tsv.end(), '\n')), size_t(6)); // header and five rows
+}
+
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is
 // written in its quest's output, whatever tier needs it, and a record naming a scene finds it there.
 TEST(load_tiers_keep_scenes_and_topics_with_their_quest)

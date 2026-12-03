@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/BuildComparison.hpp"
+#include "engine/WorldCheck.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "engine/PatchPlan.hpp"
 #include "assets/AssetScanner.hpp"
@@ -172,6 +173,9 @@ public:
     const AutoMergeReport* autoMerge() const { return autoMerge_ ? &*autoMerge_ : nullptr; }
     // This compile compared with the previous build (when there is one).
     const BuildComparison* comparison() const { return comparison_ ? &*comparison_ : nullptr; }
+    // Previs and precombine check of the load order as it stands (scans first when nothing is scanned).
+    const WorldCheckResult& checkWorld(ProgressSink& progress = nullProgress());
+    const WorldCheckResult* worldCheck() const { return worldCheck_ ? &*worldCheck_ : nullptr; }
     // What a save is checked against: the load order after this compile when there is one, else now.
     diagnostics::SaveCheckInput saveCheckInput() const;
 
@@ -265,6 +269,7 @@ private:
     std::vector<std::string> restoreDetails_;
     std::optional<AutoMergeReport> autoMerge_;
     std::optional<BuildComparison> comparison_;
+    std::optional<WorldCheckResult> worldCheck_;
     std::unique_ptr<BuildCache> cache_;
     AssetTrace assetTrace_;
     ChangeReport changes_;

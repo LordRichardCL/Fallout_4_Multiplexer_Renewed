@@ -37,6 +37,8 @@ private:
     void checkStartup(QString file);
     QString startupReading(const QString& papyrusFile) const;
     QString saveCheckReading(const QString& file) const;
+    // Previs and precombine check of the load order: the findings in a filterable table.
+    void showWorldCheck();
     // The Pointer Handle Limit Fix: installed or not, and its log (applied, handles in use).
     void readHandles(QString file);
     QString handlesReading(const QString& file) const;

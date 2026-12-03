@@ -542,6 +542,16 @@ bool Pipeline::restoreLastBuild()
     return true;
 }
 
+const WorldCheckResult& Pipeline::checkWorld(ProgressSink& progress)
+{
+    if (!session_->scanned)
+        scan(progress);
+    worldCheck_ = fo4mx::checkWorld(*session_, progress);
+    spdlog::info("Previs and precombine check: {} cells, {} finding(s), {} crash risk(s)", worldCheck_->cellsChecked,
+                 worldCheck_->findings.size(), worldCheck_->crashRisks());
+    return *worldCheck_;
+}
+
 DefinitionCheck Pipeline::checkDefinitions(const std::vector<Signature>& types, ProgressSink& progress)
 {
     if (!session_->scanned)

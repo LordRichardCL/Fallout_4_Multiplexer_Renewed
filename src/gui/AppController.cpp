@@ -794,6 +794,18 @@ void AppController::runDefinitionCheck()
     });
 }
 
+void AppController::runWorldCheck()
+{
+    ensurePipeline(false);
+    runTask("Check Cells", [this](ProgressSink& p) {
+        const auto& r = pipeline_->checkWorld(p);
+        return QString("Checked %1 cells: %2 finding(s), %3 crash risk(s)")
+            .arg(formatCount(qint64(r.cellsChecked)))
+            .arg(formatCount(qint64(r.findings.size())))
+            .arg(formatCount(qint64(r.crashRisks())));
+    });
+}
+
 void AppController::runCompile()
 {
     ensurePipeline(false);

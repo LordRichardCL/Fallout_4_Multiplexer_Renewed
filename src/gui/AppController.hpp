@@ -184,6 +184,8 @@ public slots:
     void runRebuild();
     // Decodes every record of the supported types and reports layouts that look wrong.
     void runDefinitionCheck();
+    // Previs and precombine check (Diagnostics), as a task named "Check Cells".
+    void runWorldCheck();
     // On startup: check for changes when a previous build exists.
     void checkOnStartup();
     // Watches plugins.txt, the mod list and the mods and Data folders while the app is open: a few seconds
