@@ -46,6 +46,19 @@ jobs:
       CMAKE_CXX_COMPILER_LAUNCHER: sccache
     steps:
       - uses: actions/checkout@v4
+      - name: Check the tag matches the version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: pwsh
+        run: |
+          # v0.4.0-alpha (or v0.4.0-alpha-hotfix1) must be built from a commit whose CMakeLists.txt says
+          # VERSION 0.4.0, or the programs and the build reports name the wrong version.
+          $tag = "${{ github.ref_name }}"
+          $want = ($tag -replace '^v', '') -replace '-.*$', ''
+          $have = (Select-String -Path CMakeLists.txt -Pattern '^\s*VERSION\s+(\S+)' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if ($want -ne $have) {
+            Write-Error "Tag $tag is version $want, but CMakeLists.txt says ${have}: bump the project version, then tag that commit."
+            exit 1
+          }
       - uses: ilammy/msvc-dev-cmd@v1
       - uses: mozilla-actions/sccache-action@v0.0.9
       - name: Locate vcpkg
