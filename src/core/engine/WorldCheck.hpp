@@ -4,12 +4,16 @@
 #include "util/Progress.hpp"
 
 #include <cstddef>
+#include <map>
 #include <string>
 #include <vector>
 
 namespace fo4mx {
 
 class Session;
+namespace diagnostics {
+struct CrashReport;
+}
 
 // Previs and precombine check (docs/WORLD_CHECK.md): what in the load order as it stands, with or without a
 // build, can crash the game or break a cell, read from the winning version of every record.
@@ -27,6 +31,11 @@ class Session;
 //    replaces, rescales or disables a reference baked into them (floating, doubled or missing objects).
 //  - Precombines or previs dropped: the winning cell record (not a partial one) has none, though an earlier
 //    plugin added them (the cell loads slower).
+//  - Exterior previs clusters: an exterior cell's previs lives in its 3x3 block's file (RVIS); a winning record
+//    that changes or removes that link, or a cluster file that is not installed.
+//  - Deleted navmeshes are checked for what still names them (the navmesh index, other navmeshes' edges, door
+//    links in the same cell).
+// byPlugin sums it up per plugin responsible, with the action to take.
 // Nothing is changed: it only reads.
 struct WorldFinding {
     enum class Kind {
@@ -39,6 +48,7 @@ struct WorldFinding {
         StalePrecombine,    // a later plugin moves, replaces, rescales or disables references baked into precombines
         PrecombinesDropped, // the winning cell record drops precombines an earlier plugin added
         PrevisDropped,      // ... or previs data
+        PrevisClusterChanged, // an exterior cell's link to its 3x3 block's previs file (RVIS) changed or removed
     };
     enum class Risk { Crash, Visual, Note };
     Kind kind = Kind::DeletedReference;
@@ -48,14 +58,26 @@ struct WorldFinding {
     std::string cellLabel;
     std::string recordLabel;
     std::string plugin;  // the plugin responsible: the one deleting it, or the cell's winner
+    std::string maker;   // the plugin whose data it breaks (the previs or precombine maker), when there is one
     std::string problem; // what is wrong, in words
     std::string fix;     // what to do about it
 };
 const char* worldFindingKindName(WorldFinding::Kind k);
 const char* worldRiskName(WorldFinding::Risk r);
 
+// The findings of one plugin (the one responsible), with what to do about them.
+struct WorldPluginSummary {
+    std::string plugin;
+    size_t crash = 0, visual = 0, note = 0;
+    size_t cells = 0;                      // distinct cells
+    std::map<WorldFinding::Kind, size_t> kinds;
+    std::vector<std::string> makers;       // plugins whose data it breaks
+    std::string action;                    // what to do, in words
+};
+
 struct WorldCheckResult {
     std::vector<WorldFinding> findings; // crash risks first, then by cell
+    std::vector<WorldPluginSummary> byPlugin; // most crash risks first, then most findings
     size_t cellsChecked = 0;
     size_t precombinedCells = 0;
     size_t meshesChecked = 0;
@@ -68,8 +90,13 @@ struct WorldCheckResult {
 
 WorldCheckResult checkWorld(Session& session, ProgressSink& progress = nullProgress());
 
+// The findings for the cells a crash log names (TESObjectCELL in its registers or stack), as text: empty when it
+// names no cell. `session` gives the crash log's plugin names their place in the load order.
+std::string worldCheckForCrash(const WorldCheckResult& r, const Session& session, const diagnostics::CrashReport& crash);
+
 // The findings as text (a summary, then each finding), and as tab-separated rows for tools.
 std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings = 500);
 std::string worldCheckTsv(const WorldCheckResult& r);
+std::string worldCheckSummaryTsv(const WorldCheckResult& r);
 
 } // namespace fo4mx

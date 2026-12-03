@@ -24,6 +24,7 @@
 #include "esp/FieldValues.hpp"
 #include "reference/FormIdReference.hpp"
 #include "engine/WorldCheck.hpp"
+#include "diagnostics/CrashLog.hpp"
 #include "util/Compression.hpp"
 #include "engine/PluginSummary.hpp"
 #include "engine/ReferenceScanner.hpp"
@@ -10873,6 +10874,8 @@ TEST(world_check_finds_deleted_records_and_missing_precombine_files)
                  record("REFR", 0x0000E003, {zs("EDID", "InPrevis"), u32("NAME", 0x900)}),
                  record("REFR", 0x0000E004, {zs("EDID", "Plain"), u32("NAME", 0x900)}),
                  record("NAVM", 0x0000E005, {}),
+                 // A door whose navmesh link (XNDP: navmesh, triangle) still names the navmesh ModDel deletes.
+                 record("REFR", 0x0000E006, {zs("EDID", "Door"), u32("NAME", 0x900), formIds("XNDP", {0x0000E005, 0})}),
                  record("CELL", 0x0000E100, {zs("EDID", "PrevisCell"), formIds("XPRI", {0x0000E101})}),
                  record("REFR", 0x0000E101, {zs("EDID", "Lamp"), u32("NAME", 0x900)})},
                 ESM);
@@ -10917,6 +10920,8 @@ TEST(world_check_finds_deleted_records_and_missing_precombine_files)
           inPre->plugin == "ModDel.esp" && inPre->cellLabel.find("TestCell") != std::string::npos);
     const auto* nav = find(WorldFinding::Kind::DeletedNavmesh);
     CHECK(nav && nav->risk == WorldFinding::Risk::Crash);
+    CHECK(nav && nav->problem.find("Still named by 1: reference Door") != std::string::npos &&
+          nav->problem.find("XNDP") != std::string::npos);
     const auto* plain = find(WorldFinding::Kind::DeletedReference);
     CHECK(plain && plain->risk == WorldFinding::Risk::Note && plain->recordLabel.find("Plain") != std::string::npos);
     CHECK_EQ(r.crashRisks(), size_t(3));
@@ -10925,6 +10930,43 @@ TEST(world_check_finds_deleted_records_and_missing_precombine_files)
     CHECK(text.find("3 crash risk(s), 5 finding(s)") != std::string::npos);
     const auto tsv = worldCheckTsv(r);
     CHECK_EQ(size_t(std::count(tsv.begin(), tsv.end(), '\n')), size_t(6)); // header and five rows
+
+    // By mod: ModDel.esp first (three crash risks), with what to do.
+    CHECK(!r.byPlugin.empty());
+    if (!r.byPlugin.empty()) {
+        CHECK_EQ(r.byPlugin.front().plugin, std::string("ModDel.esp"));
+        CHECK_EQ(r.byPlugin.front().crash, size_t(3));
+        CHECK_EQ(r.byPlugin.front().note, size_t(1));
+        CHECK(r.byPlugin.front().action.find("Undelete and Disable References") != std::string::npos);
+        CHECK(r.byPlugin.front().action.find("restore the navmesh") != std::string::npos);
+    }
+    CHECK(text.find("By plugin") != std::string::npos);
+    CHECK(worldCheckSummaryTsv(r).find("ModDel.esp\t3\t") != std::string::npos);
+
+    // A crash log naming TestCell (as Buffout 4 lists a TESObjectCELL on the stack): its findings.
+    diagnostics::CrashReport crash;
+    diagnostics::CrashFormRef cellRef;
+    cellRef.plugin = "Fallout4.esm";
+    cellRef.objectId = 0xE000;
+    cellRef.where = "[RSP+4C0 ] 0x246642AF500      (TESObjectCELL*)";
+    crash.refs.push_back(cellRef);
+    const auto forCrash = worldCheckForCrash(r, p.session(), crash);
+    CHECK(forCrash.find("TestCell") != std::string::npos);
+    CHECK(forCrash.find("3 crash risk(s)") != std::string::npos);
+    CHECK(worldCheckForCrash(r, p.session(), diagnostics::CrashReport{}).empty()); // no cell named
+
+    // Ready to Test? shows the last check of the session.
+    bool cellsItem = false;
+    for (const auto& it : p.readiness({}).items)
+        if (it.title == "Cells")
+            cellsItem = it.detail.find("Not checked yet") != std::string::npos;
+    CHECK(cellsItem);
+    p.checkWorld();
+    for (const auto& it : p.readiness({}).items)
+        if (it.title == "Cells")
+            cellsItem = it.state == Pipeline::ReadinessItem::State::Warn && it.detail.find("crash risk(s) in cells") != std::string::npos &&
+                        it.detail.find("ModDel.esp") != std::string::npos;
+    CHECK(cellsItem);
 }
 
 // Previs and precombine check, step 2. A previs file made for one plugin's master list, read by the game with
@@ -11029,6 +11071,60 @@ TEST(world_check_finds_wrong_previs_numbering_stale_and_dropped_precombines)
     if (!all(WorldFinding::Kind::PrevisDropped).empty())
         CHECK_EQ(all(WorldFinding::Kind::PrevisDropped)[0]->plugin, std::string("Dropper.esp"));
     CHECK_EQ(r.findings.size(), size_t(4));
+    // By mod: each with the plugin to load after it.
+    for (const auto& m : r.byPlugin) {
+        if (m.plugin == "Zps.esp")
+            CHECK(m.action.find("load Prp.esp after it") != std::string::npos);
+        if (m.plugin == "Mover.esp")
+            CHECK(m.action.find("load PrecombineMod.esp after it") != std::string::npos);
+    }
+}
+
+// Exterior previs clusters: a cell keeps its visibility in its 3x3 block's file (RVIS to the block's cell). A
+// later plugin removing that link, and a block file that is not installed (once, naming the cells needing it).
+TEST(world_check_follows_exterior_previs_clusters)
+{
+    auto root = tempDir("worldcheck3");
+    auto data = root / "Game" / "Data";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    writePlugin(data / "Fallout4.esm", {},
+                {record("STAT", 0x00000900, {zs("EDID", "Rock")}),
+                 record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
+                 record("CELL", 0x0000A000, {zs("EDID", "BlockA"), raw("XCLC", gridBytes(0, 0)), formIds("XPRI", {0x0000A0F0})}),
+                 record("REFR", 0x0000A0F0, {u32("NAME", 0x900)}),
+                 record("CELL", 0x0000A001, {zs("EDID", "InBlockA"), raw("XCLC", gridBytes(1, 0)), u32("RVIS", 0x0000A000)}),
+                 record("CELL", 0x0000A002, {zs("EDID", "InBlockB1"), raw("XCLC", gridBytes(5, 0)), u32("RVIS", 0x0000B000)}),
+                 record("CELL", 0x0000A003, {zs("EDID", "InBlockB2"), raw("XCLC", gridBytes(6, 0)), u32("RVIS", 0x0000B000)})},
+                ESM);
+    std::vector<uint8_t> uvd(0x150, 0);
+    storeLE<uint32_t>(uvd.data(), 0xD6000012);
+    storeLE<uint32_t>(uvd.data() + 0x08, uint32_t(uvd.size()));
+    writeBytes(data / "Vis" / "Fallout4.esm" / "0000A000.uvd", uvd); // block A's file; block B's is missing
+    writePlugin(data / "Linker.esp", {"Fallout4.esm"},
+                {record("WRLD", 0x0000003C, {zs("EDID", "Commonwealth")}),
+                 record("CELL", 0x0000A001, {zs("EDID", "InBlockA"), raw("XCLC", gridBytes(1, 0))})});
+    writeFile(root / "plugins.txt", "*Linker.esp\n");
+    Pipeline p(configFor(root));
+    p.scan();
+    const auto r = checkWorld(p.session());
+    size_t changed = 0, missing = 0;
+    for (const auto& f : r.findings) {
+        if (f.kind == WorldFinding::Kind::PrevisClusterChanged) {
+            ++changed;
+            CHECK_EQ(f.plugin, std::string("Linker.esp"));
+            CHECK(f.cellLabel.find("InBlockA") != std::string::npos);
+            CHECK(f.problem.find("removes its link") != std::string::npos);
+        }
+        if (f.kind == WorldFinding::Kind::MissingPrevisFile) {
+            ++missing;
+            CHECK(f.problem.find("2 exterior cell(s)") != std::string::npos);
+            CHECK(f.problem.find("0000b000.uvd") != std::string::npos);
+        }
+    }
+    CHECK_EQ(changed, size_t(1));
+    CHECK_EQ(missing, size_t(1));
+    CHECK_EQ(r.findings.size(), size_t(2));
 }
 
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is

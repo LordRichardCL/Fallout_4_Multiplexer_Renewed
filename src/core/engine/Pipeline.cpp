@@ -1937,6 +1937,27 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
         else
             add(S::Pass, "Reference handles", count + " out of the game's pool of 2,097,152.");
     }
+    // Cells: the last Check Cells of this session (it reads every cell, so it runs from Diagnostics).
+    if (worldCheck_) {
+        const size_t crash = worldCheck_->crashRisks();
+        std::string worst;
+        if (!worldCheck_->byPlugin.empty() && worldCheck_->byPlugin.front().crash)
+            worst = " (most from " + worldCheck_->byPlugin.front().plugin + ")";
+        if (crash)
+            add(S::Warn, "Cells",
+                std::to_string(crash) + " crash risk(s) in cells" + worst +
+                    ": deleted records or missing precombined meshes. Diagnostics → Check Cells → By mod says what to do.");
+        else
+            add(S::Pass, "Cells",
+                "No crash risk in " + formatCount(worldCheck_->cellsChecked) + " cells" +
+                    (worldCheck_->findings.empty() ? std::string(".")
+                                                   : " (" + std::to_string(worldCheck_->findings.size()) +
+                                                         " visual problem(s) or note(s): Diagnostics → Check Cells)."));
+    } else {
+        add(S::Warn, "Cells",
+            "Not checked yet: Diagnostics → Check Cells finds what can crash a cell (deleted records, missing "
+            "precombined meshes) before you play.");
+    }
     // 5. What the game needs for the switches that are on, and a crash logger for the test.
     const auto& install = session_->install;
     std::error_code ec;

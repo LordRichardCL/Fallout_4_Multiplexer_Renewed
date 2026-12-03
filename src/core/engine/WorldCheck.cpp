@@ -1,6 +1,8 @@
 #include "engine/WorldCheck.hpp"
 
 #include "engine/Session.hpp"
+#include "diagnostics/CrashLog.hpp"
+#include "engine/ReferenceIndex.hpp"
 #include "esp/PrevisFile.hpp"
 #include "esp/Record.hpp"
 #include "util/Binary.hpp"
@@ -41,6 +43,7 @@ struct CellLists {
     std::set<FormKey> precombined; // XCRI references
     std::set<FormKey> previs;      // XPRI references
     FormKey visCell;               // RVIS: the cell whose previs file holds this one (itself when absent)
+    bool hasRvis = false;          // RVIS names a cell (an exterior cell in a 3x3 block's previs file)
     bool hasPrevis = false;
 };
 
@@ -68,8 +71,10 @@ CellLists readCellLists(Session& session, const RecordInstance& inst, FormKey ce
     }
     if (const auto* x = rec.find(Signature("RVIS")); x && x->data.size() >= 4)
         if (const uint32_t raw = loadLE<uint32_t>(x->data.data()); raw)
-            if (const FormKey k = session.resolve(plugin, raw); k.valid())
+            if (const FormKey k = session.resolve(plugin, raw); k.valid()) {
                 l.visCell = k;
+                l.hasRvis = true;
+            }
     return l;
 }
 
@@ -138,6 +143,7 @@ const char* worldFindingKindName(WorldFinding::Kind k)
     case WorldFinding::Kind::StalePrecombine: return "Precombines made stale";
     case WorldFinding::Kind::PrecombinesDropped: return "Precombines dropped";
     case WorldFinding::Kind::PrevisDropped: return "Previs dropped";
+    case WorldFinding::Kind::PrevisClusterChanged: return "Previs cluster link changed";
     }
     return "";
 }
@@ -198,6 +204,13 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
     for (const auto& d : deleted)
         deletedKeys.insert(d.inst->key);
     std::map<FormKey, std::string> inPrecombineOf; // deleted reference -> "precombine"/"previs" of its cell
+    struct ClusterFile {
+        std::string path;
+        FormKey cell;
+        std::string winner;
+    };
+    std::map<std::string, std::vector<std::string>> missingClusterFiles; // previs file -> cells needing it
+    std::vector<ClusterFile> clusterOrder;
     progress.stage("Checking cells' precombined meshes and previs files");
     size_t done = 0;
     for (uint32_t gi : cellGroups) {
@@ -275,6 +288,17 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                 }
             }
         }
+        // An exterior cell in a 3x3 block's previs file: the file must be installed (reported once per file).
+        if (l.hasRvis && l.visCell != w.key && r.assetsChecked) {
+            const std::string path = normalizeAssetPath("vis\\" + session.pluginName(l.visCell.origin) + "\\" +
+                                                        hex8(l.visCell.objectId) + ".uvd");
+            if (!assetExists(session, path)) {
+                auto& cells = missingClusterFiles[path];
+                if (cells.empty())
+                    clusterOrder.push_back({path, l.visCell, winner});
+                cells.push_back(cellLabel);
+            }
+        }
         if (inst.size() < 2)
             continue; // one plugin: nothing later can break what it made
         // Every version of the cell, for who made its precombines and previs and who changed them since.
@@ -312,8 +336,34 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                             " gives it some: the game " +
                             (pre ? std::string("draws each object on its own here (slower)")
                                  : std::string("works out what is visible as it goes (slower)"));
+                f.maker = had;
                 f.fix = "If " + winner + " does not need to change this cell's record, load " + had +
                         " after it; or use a patch made for both, or regenerate the cell's precombines and previs";
+                r.findings.push_back(std::move(f));
+            }
+        }
+        // The cluster link: the winner (not partial) changes or removes the RVIS an earlier version set.
+        if (!partial) {
+            int last = -1;
+            for (int i = 0; i + 1 < int(inst.size()); ++i)
+                if (chain[size_t(i)].hasRvis)
+                    last = i;
+            if (last >= 0 && (!l.hasRvis || l.visCell != chain[size_t(last)].visCell)) {
+                WorldFinding f;
+                f.kind = WorldFinding::Kind::PrevisClusterChanged;
+                f.risk = WorldFinding::Risk::Visual;
+                f.cell = f.record = w.key;
+                f.cellLabel = f.recordLabel = cellLabel;
+                f.plugin = winner;
+                f.maker = session.pluginName(inst[size_t(last)].plugin);
+                const std::string before = session.formLabel(chain[size_t(last)].visCell);
+                f.problem = winner + " wins this exterior cell and " +
+                            (l.hasRvis ? "links it to the previs file of " + session.formLabel(l.visCell)
+                                       : std::string("removes its link to a previs file")) +
+                            ", where " + f.maker + " links it to " + before +
+                            "'s: the game looks for its visibility in the wrong place (objects vanish or pop in)";
+                f.fix = "Load " + f.maker + " after " + winner + " (if this cell's record from " + winner +
+                        " is not needed), use a patch made for both, or regenerate the previs of this block";
                 r.findings.push_back(std::move(f));
             }
         }
@@ -391,6 +441,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                     f.cellLabel = f.recordLabel = cellLabel;
                     f.plugin = winner;
                     const auto& gen = *genPlugin;
+                    f.maker = gen.name;
                     f.problem = winner + " wins this cell, but its previs file (" + path + ") was made for " + gen.name +
                                 ", whose master list differs: the game reads it with " + winner + "'s, so " +
                                 std::to_string(differ) + " of its " + std::to_string(ids) +
@@ -444,6 +495,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                     f.cell = f.record = w.key;
                     f.cellLabel = f.recordLabel = cellLabel;
                     f.plugin = session.pluginName(plugin);
+                    f.maker = gen;
                     f.problem = f.plugin + " loads after " + gen + ", which this cell's precombined meshes were made "
                                 "with, and changes " + std::to_string(e.first) + " reference(s) baked into them (" +
                                 join(std::vector<std::string>(e.second.begin(), e.second.end()), ", ") +
@@ -453,6 +505,67 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                             "patch made for both (or a precombine patch for " + f.plugin + "), or regenerate the cell's "
                             "precombines with both loaded";
                     r.findings.push_back(std::move(f));
+                }
+            }
+        }
+    }
+
+    for (const auto& c : clusterOrder) {
+        const auto& cells = missingClusterFiles[c.path];
+        WorldFinding f;
+        f.kind = WorldFinding::Kind::MissingPrevisFile;
+        f.risk = WorldFinding::Risk::Visual;
+        f.cell = f.record = c.cell;
+        f.cellLabel = f.recordLabel = session.formLabel(c.cell);
+        f.plugin = c.winner;
+        std::vector<std::string> some(cells.begin(), cells.begin() + std::min<size_t>(cells.size(), 4));
+        f.problem = std::to_string(cells.size()) + " exterior cell(s) keep their previs in the 3x3 block file " + c.path +
+                    " (" + join(some, ", ") + (cells.size() > 4 ? ", ..." : "") +
+                    "), which is in no archive or loose file: objects can vanish or show through walls there";
+        f.fix = "Install the mod that provides the previs files for this block, or load the plugin whose previs files "
+                "you have last for these cells";
+        r.findings.push_back(std::move(f));
+    }
+
+    // What still names each deleted navmesh: the navmesh index (NAVI), other navmeshes (their edge links) and
+    // references in the same cell (door links). Only the winning versions count (what the game loads).
+    std::map<FormKey, std::vector<std::string>> navReferrers;
+    {
+        std::set<FormKey> navTargets, navCells;
+        for (const auto& d : deleted)
+            if (d.inst->signature == navmSig) {
+                navTargets.insert(d.inst->key);
+                if (d.cell.valid())
+                    navCells.insert(d.cell);
+            }
+        if (!navTargets.empty()) {
+            progress.stage("Finding what still names the deleted navmeshes");
+            const Signature naviSig("NAVI");
+            for (uint32_t gi = 0; gi < session.groups.size(); ++gi) {
+                const auto inst = session.instances(session.groups[gi]);
+                if (inst.empty())
+                    continue;
+                const auto& w = inst.back();
+                if (w.flags & RecordFlags::Deleted)
+                    continue;
+                const bool candidate = w.signature == naviSig || w.signature == navmSig ||
+                                       (isPlaced(w.signature) && w.parentRaw &&
+                                        navCells.count(session.resolve(session.plugins[w.plugin], w.parentRaw)));
+                if (!candidate)
+                    continue;
+                try {
+                    for (const auto& [to, via] : refs::referencesOf(session, w))
+                        if (navTargets.count(to) && !(to == w.key)) {
+                            const std::string what = w.signature == naviSig  ? "the navmesh index (NAVI, " +
+                                                                                  session.pluginName(w.plugin) + ")"
+                                                     : w.signature == navmSig ? "navmesh " + session.formLabel(w.key)
+                                                                              : "reference " + session.formLabel(w.key) +
+                                                                                    " (" + via.str() + ")";
+                            auto& v = navReferrers[to];
+                            if (std::find(v.begin(), v.end(), what) == v.end())
+                                v.push_back(what);
+                        }
+                } catch (const std::exception&) {
                 }
             }
         }
@@ -476,8 +589,15 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         if (w.signature == navmSig) {
             f.kind = WorldFinding::Kind::DeletedNavmesh;
             f.risk = WorldFinding::Risk::Crash;
+            std::string named;
+            if (auto it = navReferrers.find(w.key); it != navReferrers.end() && !it->second.empty()) {
+                std::vector<std::string> some(it->second.begin(),
+                                              it->second.begin() + std::min<size_t>(it->second.size(), 5));
+                named = " Still named by " + std::to_string(it->second.size()) + ": " + join(some, "; ") +
+                        (it->second.size() > 5 ? "; ..." : "") + ".";
+            }
             f.problem = f.plugin + " deletes this navmesh of " + defined +
-                        ": the game can crash when the area loads or an actor paths through it" + viaBuild;
+                        ": the game can crash when the area loads or an actor paths through it." + named + viaBuild;
             f.fix = "In xEdit, undelete it (Undelete and Disable References does not cover navmeshes: restore it "
                     "from " + defined + "), or load a patch that restores it; tell the mod author";
         } else if (auto it = inPrecombineOf.find(w.key); it != inPrecombineOf.end()) {
@@ -503,7 +623,87 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
             return riskOrder(a.risk) < riskOrder(b.risk);
         return a.cellLabel < b.cellLabel;
     });
+
+    // Per plugin responsible, with the action to take.
+    std::map<std::string, WorldPluginSummary> sums;
+    std::map<std::string, std::set<FormKey>> cellsOf;
+    std::map<std::string, std::set<std::string>> makersOf;
+    for (const auto& f : r.findings) {
+        auto& p = sums[f.plugin];
+        p.plugin = f.plugin;
+        (f.risk == WorldFinding::Risk::Crash ? p.crash : f.risk == WorldFinding::Risk::Visual ? p.visual : p.note)++;
+        ++p.kinds[f.kind];
+        if (f.cell.valid())
+            cellsOf[f.plugin].insert(f.cell);
+        if (!f.maker.empty() && f.maker != f.plugin)
+            makersOf[f.plugin].insert(f.maker);
+    }
+    for (auto& [name, p] : sums) {
+        p.cells = cellsOf[name].size();
+        p.makers.assign(makersOf[name].begin(), makersOf[name].end());
+        const std::string makers = join(p.makers, ", ");
+        std::vector<std::string> act;
+        auto has = [&](WorldFinding::Kind k) { return p.kinds.count(k) != 0; };
+        if (has(WorldFinding::Kind::DeletedNavmesh))
+            act.push_back("restore the navmesh(es) it deletes (or a patch that does)");
+        if (has(WorldFinding::Kind::DeletedReferenceInPrecombine) || has(WorldFinding::Kind::DeletedReference))
+            act.push_back("in xEdit, run Undelete and Disable References on it");
+        if (has(WorldFinding::Kind::MissingPrecombinedMesh) || has(WorldFinding::Kind::MissingPrevisFile))
+            act.push_back("install the precombined meshes and previs files its cell records expect (usually the "
+                          "previs or precombine mod's archives)");
+        if (has(WorldFinding::Kind::PrevisWrongMasters) || has(WorldFinding::Kind::StalePrecombine) ||
+            has(WorldFinding::Kind::PrevisClusterChanged) || has(WorldFinding::Kind::PrecombinesDropped) ||
+            has(WorldFinding::Kind::PrevisDropped))
+            act.push_back(makers.empty() ? std::string("use a patch made for it and the previs/precombine mods")
+                                         : "load " + makers + " after it (or use a patch made for both)");
+        p.action = join(act, "; ");
+        r.byPlugin.push_back(p);
+    }
+    std::sort(r.byPlugin.begin(), r.byPlugin.end(), [](const WorldPluginSummary& a, const WorldPluginSummary& b) {
+        if (a.crash != b.crash)
+            return a.crash > b.crash;
+        const size_t ta = a.crash + a.visual + a.note, tb = b.crash + b.visual + b.note;
+        if (ta != tb)
+            return ta > tb;
+        return a.plugin < b.plugin;
+    });
     return r;
+}
+
+std::string worldCheckForCrash(const WorldCheckResult& r, const Session& session, const diagnostics::CrashReport& crash)
+{
+    std::vector<FormKey> cells;
+    for (const auto& ref : crash.refs) {
+        if (ref.where.find("TESObjectCELL") == std::string::npos && ref.type.find("CELL") == std::string::npos)
+            continue;
+        const auto* p = session.findPlugin(ref.plugin);
+        if (!p)
+            continue;
+        const FormKey k{p->index, ref.objectId};
+        if (std::find(cells.begin(), cells.end(), k) == cells.end())
+            cells.push_back(k);
+    }
+    if (cells.empty())
+        return {};
+    std::string o = "Cells in this crash, against Check Cells:\n";
+    for (const auto& c : cells) {
+        std::vector<const WorldFinding*> fs;
+        for (const auto& f : r.findings)
+            if (f.cell == c)
+                fs.push_back(&f);
+        const size_t crashes = static_cast<size_t>(
+            std::count_if(fs.begin(), fs.end(), [](const WorldFinding* f) { return f->risk == WorldFinding::Risk::Crash; }));
+        o += "  " + session.formLabel(c) + ": ";
+        if (fs.empty()) {
+            o += "no known problem\n";
+            continue;
+        }
+        o += std::to_string(fs.size()) + " finding(s), " + std::to_string(crashes) + " crash risk(s)\n";
+        for (const auto* f : fs)
+            o += "    [" + std::string(worldRiskName(f->risk)) + "] " + worldFindingKindName(f->kind) + ": " +
+                 f->recordLabel + " (" + f->plugin + ")\n";
+    }
+    return o;
 }
 
 std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings)
@@ -528,6 +728,15 @@ std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings)
         o += "\nNothing found.\n";
         return o;
     }
+    o += "\nBy plugin (the one responsible), most crash risks first:\n";
+    for (size_t i = 0; i < r.byPlugin.size() && i < 40; ++i) {
+        const auto& p = r.byPlugin[i];
+        o += "  " + p.plugin + ": " + std::to_string(p.crash) + " crash risk(s), " + std::to_string(p.visual) +
+             " visual, " + std::to_string(p.note) + " note(s) in " + std::to_string(p.cells) + " cell(s). What to do: " +
+             p.action + "\n";
+    }
+    if (r.byPlugin.size() > 40)
+        o += "  ... " + std::to_string(r.byPlugin.size() - 40) + " more plugins\n";
     o += "\n";
     size_t shown = 0;
     for (const auto& f : r.findings) {
@@ -542,6 +751,15 @@ std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings)
     return o;
 }
 
+std::string worldCheckSummaryTsv(const WorldCheckResult& r)
+{
+    std::string o = "#plugin\tcrash_risks\tvisual\tnotes\tcells\tbreaks_data_of\taction\n";
+    for (const auto& p : r.byPlugin)
+        o += p.plugin + "\t" + std::to_string(p.crash) + "\t" + std::to_string(p.visual) + "\t" + std::to_string(p.note) +
+             "\t" + std::to_string(p.cells) + "\t" + join(p.makers, ", ") + "\t" + p.action + "\n";
+    return o;
+}
+
 std::string worldCheckTsv(const WorldCheckResult& r)
 {
     auto clean = [](std::string s) {
@@ -549,10 +767,11 @@ std::string worldCheckTsv(const WorldCheckResult& r)
         std::replace(s.begin(), s.end(), '\n', ' ');
         return s;
     };
-    std::string o = "#risk\tkind\tcell\trecord\tplugin\tproblem\tfix\n";
+    std::string o = "#risk\tkind\tcell\trecord\tplugin\tbreaks_data_of\tproblem\tfix\n";
     for (const auto& f : r.findings)
         o += std::string(worldRiskName(f.risk)) + "\t" + worldFindingKindName(f.kind) + "\t" + clean(f.cellLabel) + "\t" +
-             clean(f.recordLabel) + "\t" + clean(f.plugin) + "\t" + clean(f.problem) + "\t" + clean(f.fix) + "\n";
+             clean(f.recordLabel) + "\t" + clean(f.plugin) + "\t" + clean(f.maker) + "\t" + clean(f.problem) + "\t" +
+             clean(f.fix) + "\n";
     return o;
 }
 

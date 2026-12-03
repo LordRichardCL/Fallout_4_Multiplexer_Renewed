@@ -31,7 +31,15 @@ The results: a table on the Diagnostics page (filter by cell, record or plugin; 
 
 On the owner's load order this is the case behind Sanctuary's vanishing roads: `ZPs Lootable Containers.esp` loads after `prp.esp` and wins the cell, and its master list puts DLCworkshop03 where PRP's puts DLCCoast.
 
+## Step 3: summary, crash logs, readiness, clusters, navmesh links
+
+- **By mod.** Every finding has the plugin responsible (the one deleting a record, or winning a cell it breaks) and, where it breaks another plugin's data, that plugin (the previs or precombine maker). The **By mod** tab (and the text summary, `cell check by mod.tsv` in support bundles, `Multiplexer_CellCheck_ByMod.tsv` from the command) lists each responsible plugin with its crash risks, visual problems and notes, how many cells, and what to do (for example *load prp.esp, StoryWealth-PreVis.esp after it*). Double-click a mod to see its findings.
+- **Crash logs.** Diagnostics → Read Crash Log lists the cells the crash names (a `TESObjectCELL` in its registers or stack) with their findings, when Check Cells ran in the session ("no known problem" otherwise), or says to run it.
+- **Ready to Test?** has a *Cells* item: the crash risks of the session's last Check Cells and the plugin behind most of them, or a reminder to run it. It does not run the check itself (it reads every cell).
+- **Exterior previs clusters.** An exterior cell keeps its visibility in its 3x3 block's file (`RVIS` names the block's cell). **Previs cluster link changed** (visual): the winning record (not a partial one) removes or changes the link an earlier plugin set. A block file that is not installed is reported once, with the cells that need it.
+- **What still names a deleted navmesh.** The winning navmesh index (`NAVI`), navmeshes (their edge links) and references in the same cell (door links, `XNDP`) are read for the deleted navmeshes; the finding lists them ("Still named by ...").
+
 ## Not yet
 
-- Exterior previs clusters: a cell whose previs lives in another cell's file (`RVIS`) is checked through that cell only.
 - References a later plugin adds to a precombined cell (not baked in, so no stale mesh; they are drawn on their own).
+- What still names a deleted reference (other than a precombine or previs list): finding every record that names one would read the whole load order.

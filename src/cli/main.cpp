@@ -946,7 +946,10 @@ int cmdPrevisCheck(const Args& a)
     std::fputs(formatWorldCheck(r, 200).c_str(), stdout);
     const auto out = a.has("--out") ? utf8ToPath(a.get("--out")) : std::filesystem::current_path() / "Multiplexer_CellCheck.tsv";
     atomicWriteText(out, worldCheckTsv(r));
-    std::printf("\nEvery finding: %s\n", pathToUtf8(out).c_str());
+    auto byMod = out;
+    byMod.replace_filename(pathToUtf8(out.stem()) + "_ByMod.tsv");
+    atomicWriteText(byMod, worldCheckSummaryTsv(r));
+    std::printf("\nEvery finding: %s\nBy mod: %s\n", pathToUtf8(out).c_str(), pathToUtf8(byMod).c_str());
     return r.crashRisks() ? 2 : 0;
 }
 

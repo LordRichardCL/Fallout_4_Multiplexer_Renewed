@@ -43,6 +43,8 @@
 #include <QCheckBox>
 #include <QLineEdit>
 #include <QTableWidget>
+#include <QTabWidget>
+#include <QRegularExpression>
 #include <QTextBrowser>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -323,6 +325,16 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
     const auto report = dg::translateCrashLog(std::string_view(bytes.constData(), size_t(bytes.size())), map, {}, redirected);
     *text = toQString(std::filesystem::path(ss(file)).filename()) + "\n" + qs(buildNote) + "\n\n" +
             qs(dg::formatCrashReport(report));
+    // The cells the crash names, against Check Cells (when it ran in this session).
+    if (auto* p = app_->pipeline(); p && p->scanned()) {
+        if (const auto* wc = p->worldCheck()) {
+            if (const auto cells = fo4mx::worldCheckForCrash(*wc, p->session(), report); !cells.empty())
+                *text += "\n" + qs(cells);
+        } else {
+            *text += "\nTo see whether the cells in this crash have known problems (deleted records, missing or broken "
+                     "precombines and previs), run Diagnostics → Check Cells and read the crash log again.\n";
+        }
+    }
     return true;
 }
 
@@ -591,6 +603,34 @@ void DiagnosticsPage::showWorldCheck()
     filters->addWidget(crashOnly);
     l->addLayout(filters);
 
+    // By mod: the plugins responsible, with what to do; double-click one to see its findings.
+    auto* tabs = new QTabWidget;
+    auto* modTable = new QTableWidget(int(r->byPlugin.size()), 6);
+    modTable->setHorizontalHeaderLabels({"Mod (responsible)", "Crash risks", "Visual", "Notes", "Cells", "What to do"});
+    modTable->setSelectionBehavior(QAbstractItemView::SelectRows);
+    modTable->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    modTable->verticalHeader()->hide();
+    modTable->setWordWrap(true);
+    for (int i = 0; i < int(r->byPlugin.size()); ++i) {
+        const auto& m = r->byPlugin[size_t(i)];
+        modTable->setItem(i, 0, new QTableWidgetItem(qs(m.plugin)));
+        auto num = [&](int col, size_t v) {
+            auto* it = new QTableWidgetItem;
+            it->setData(Qt::DisplayRole, qulonglong(v));
+            modTable->setItem(i, col, it);
+        };
+        num(1, m.crash);
+        num(2, m.visual);
+        num(3, m.note);
+        num(4, m.cells);
+        modTable->setItem(i, 5, new QTableWidgetItem(qs(m.action)));
+        if (m.crash)
+            modTable->item(i, 1)->setForeground(theme::kRed);
+    }
+    modTable->resizeColumnsToContents();
+    modTable->horizontalHeader()->setSectionResizeMode(5, QHeaderView::Stretch);
+    modTable->setSortingEnabled(true);
+    tabs->addTab(modTable, QString("By mod (%1)").arg(r->byPlugin.size()));
     auto* table = new QTableWidget(int(r->findings.size()), 5);
     table->setHorizontalHeaderLabels({"Risk", "Problem", "Cell", "Record", "Plugin"});
     table->setSelectionBehavior(QAbstractItemView::SelectRows);
@@ -613,7 +653,8 @@ void DiagnosticsPage::showWorldCheck()
     table->resizeColumnsToContents();
     table->horizontalHeader()->setSectionResizeMode(2, QHeaderView::Stretch);
     table->setSortingEnabled(true);
-    l->addWidget(table, 1);
+    tabs->addTab(table, QString("Findings (%1)").arg(r->findings.size()));
+    l->addWidget(tabs, 1);
     auto* detail = new QTextBrowser;
     detail->setMaximumHeight(130);
     l->addWidget(detail);
@@ -632,6 +673,10 @@ void DiagnosticsPage::showWorldCheck()
     };
     connect(search, &QLineEdit::textChanged, &dlg, apply);
     connect(crashOnly, &QCheckBox::toggled, &dlg, apply);
+    connect(modTable, &QTableWidget::cellDoubleClicked, &dlg, [=](int row, int) {
+        search->setText(modTable->item(row, 0)->text());
+        tabs->setCurrentIndex(1);
+    });
     connect(table, &QTableWidget::itemSelectionChanged, &dlg, [=] {
         const auto rows = table->selectionModel()->selectedRows();
         if (rows.isEmpty())
@@ -654,6 +699,12 @@ void DiagnosticsPage::showWorldCheck()
         QFile out(f);
         if (out.open(QIODevice::WriteOnly))
             out.write(QByteArray::fromStdString(fo4mx::worldCheckTsv(*r)));
+        // Beside it: the summary by mod.
+        QString byMod = f;
+        byMod.replace(QRegularExpression("\\.tsv$", QRegularExpression::CaseInsensitiveOption), "");
+        QFile sum(byMod + "_ByMod.tsv");
+        if (sum.open(QIODevice::WriteOnly))
+            sum.write(QByteArray::fromStdString(fo4mx::worldCheckSummaryTsv(*r)));
     });
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     l->addWidget(buttons);
@@ -737,6 +788,7 @@ void DiagnosticsPage::makeSupportBundle()
     if (const auto* wc = app_->pipeline() ? app_->pipeline()->worldCheck() : nullptr) {
         in.readings.push_back({"cell check.txt", fo4mx::formatWorldCheck(*wc)});
         in.readings.push_back({"cell check.tsv", fo4mx::worldCheckTsv(*wc)});
+        in.readings.push_back({"cell check by mod.tsv", fo4mx::worldCheckSummaryTsv(*wc)});
     }
     if (const auto handles = dg::defaultHandleLog(); std::filesystem::exists(handles, ec)) {
         in.extraFiles.push_back({handles, "f4se/" + fo4mx::pathToUtf8(handles.filename())});
