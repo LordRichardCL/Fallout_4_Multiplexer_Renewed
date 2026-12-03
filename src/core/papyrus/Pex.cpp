@@ -281,7 +281,9 @@ private:
         std::vector<Value> varargs;
         if (op == kCallMethod || op == kCallParent || op == kCallStatic) {
             Value n = value();
-            if (n.type != 3 || n.integer < 0)
+            // Each argument takes at least 2 bytes (its type and a value): a count larger than what is left of the
+            // file is damage, not a reason to allocate gigabytes.
+            if (n.type != 3 || n.integer < 0 || static_cast<uint64_t>(n.integer) > r_.remaining() / 2)
                 throw FormatError("invalid variable argument count");
             varargs.resize(static_cast<size_t>(n.integer));
             for (auto& a : varargs)

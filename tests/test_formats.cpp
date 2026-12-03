@@ -5,6 +5,7 @@
 #include "engine/EngineFiles.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/SaveGame.hpp"
+#include <algorithm>
 #include <fstream>
 #include "esp/RecordDefinitions.hpp"
 #include "diagnostics/RecorderLog.hpp"
@@ -490,6 +491,28 @@ TEST(ba2_general_archive)
     CHECK_EQ(h.dirHash, 0xc5fb816du);
     CHECK_EQ(h.nameHash, 0x89be55b8u);
     CHECK_EQ(h.extension, uint32_t('d') | uint32_t('d') << 8 | uint32_t('s') << 16);
+    // A version 3 header (Starfield's) has 12 more bytes before the file table (found by the parser fuzzer:
+    // they were read into an 8-byte buffer).
+    {
+        auto bytes = [&] {
+            std::ifstream in(dir / "u.ba2", std::ios::binary);
+            return std::vector<uint8_t>((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        }();
+        auto put32 = [&](size_t at, uint32_t v) { std::memcpy(bytes.data() + at, &v, 4); };
+        auto get64 = [&](size_t at) { uint64_t v; std::memcpy(&v, bytes.data() + at, 8); return v; };
+        auto put64 = [&](size_t at, uint64_t v) { std::memcpy(bytes.data() + at, &v, 8); };
+        put32(4, 3);
+        put64(16, get64(16) + 12); // the name table moves with the data
+        for (size_t e = 0; e < 2; ++e)
+            put64(24 + 36 * e + 16, get64(24 + 36 * e + 16) + 12);
+        bytes.insert(bytes.begin() + 24, 12, 0);
+        writeBytes(dir / "v3.ba2", bytes);
+        auto v3 = Ba2Archive::open(dir / "v3.ba2");
+        CHECK_EQ(v3->version(), 3u);
+        CHECK_EQ(v3->entries().size(), size_t(2));
+        CHECK_EQ(v3->entries()[0].path, std::string("meshes\\weapons\\gun.nif"));
+        CHECK(v3->extract(1) == files[1].second);
+    }
     // An archive without a name table (Archive2 -nostrings) is read; its files keep their hashes.
     auto bare = dir / "nostrings.ba2";
     writeGeneralBa2(bare, files, false, false);
@@ -713,6 +736,20 @@ TEST(pex_scan_and_rewrite)
     CHECK_EQ(again.strings[call.fileString], std::string("Dummy_Plugin_01.esp"));
 
     CHECK(!pex::scan(testScript(0x812, "ModS.esp", 1)).ok); // object size disagrees
+    {
+        // A damaged call's argument count (found by the parser fuzzer): rejected, not gigabytes allocated.
+        auto huge = script;
+        const uint8_t two[] = {3, 2, 0, 0, 0}; // GetFormFromFile's two arguments: an integer value
+        const auto at = std::search(huge.begin(), huge.end(), std::begin(two), std::end(two));
+        CHECK(at != huge.end());
+        if (at != huge.end()) {
+            const uint32_t count = 0x7FFFFFFF;
+            std::memcpy(&*(at + 1), &count, 4);
+            const auto bad = pex::scan(huge);
+            CHECK(!bad.ok);
+            CHECK(bad.error.find("variable argument count") != std::string::npos);
+        }
+    }
     auto truncated = script;
     truncated.pop_back();
     CHECK(!pex::scan(truncated).ok);

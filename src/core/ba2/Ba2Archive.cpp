@@ -81,7 +81,7 @@ std::unique_ptr<Ba2Archive> Ba2Archive::open(const std::filesystem::path& path)
 
     // Starfield-era versions 2/3 add header fields; Fallout 4 uses 1, 7 and 8.
     if (ar->version_ == 2 || ar->version_ == 3) {
-        uint8_t extra[8];
+        uint8_t extra[12]; // version 3 adds 12 bytes, version 2 eight
         readExact(in, extra, ar->version_ == 3 ? 12 : 8, "extended header");
     }
 

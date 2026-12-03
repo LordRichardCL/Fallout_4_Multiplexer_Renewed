@@ -11,6 +11,17 @@ Release policy (alpha):
 
 ## Unreleased
 
+Added
+- **The version names its source commit.** The app's version (hover over it, bottom left), `fo4mx version`, each build's `Multiplexer_Build.json` (`"app"`) and `Multiplexer_Run.txt`, support bundles and the logs say which commit the programs were built from (`0.4.0 alpha (commit abc1234def)`), so a report can be matched to the exact code.
+- **Release checksums.** A version's release carries `SHA256SUMS.txt`, and its text ends with the zip's SHA-256 and how to check a download in PowerShell.
+- **Issue forms** for app bugs, in-game crashes and ideas, asking for the version and the support bundle, with what to try first for a crash.
+- **Sanitizer and fuzzing CI.** Every push builds the tests with AddressSanitizer and UndefinedBehaviorSanitizer (the `linux-asan` preset) and runs them, then feeds every parser of mod files (plugins and every record's fields, BA2, zip, saves, previs, string tables, Papyrus scripts, DDS/NIF/BGSM headers, crash/Papyrus/F4SE/handle/recorder logs) damaged and random input with `fo4mx_fuzz`, a new seed each run.
+
+Fixed
+- **A version 3 BA2 header (Starfield's) overran a buffer** when read: its 12 extra bytes went into 8. Found by the fuzzer.
+- **A damaged Papyrus script could make the scan allocate gigabytes**: a call's argument count is now checked against the bytes left in the file. Found by the fuzzer.
+- **The 0.4.0-alpha programs report version 0.3.0** (the project version was not raised before tagging). CI now stops a version tag whose version differs from the project's.
+
 ## 0.4.0-alpha (3 Dec 2026)
 
 Added

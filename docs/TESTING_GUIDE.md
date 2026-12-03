@@ -69,3 +69,16 @@ If something is missing or broken, note the mod, the item or NPC, and where. Sen
 - Master Redirection on a quest mod that keeps a framework in the load order (the Holding Back view shows candidates).
 - A rebuild after one mod update (section 4).
 - Any **Kept Out Automatically** warnings in Validation, with the plugin names.
+
+## For developers: sanitizers and the parser fuzzer
+
+The `linux-asan` preset builds the unit tests and `fo4mx_fuzz` with AddressSanitizer and UndefinedBehaviorSanitizer:
+
+```
+cmake --preset linux-asan
+cmake --build --preset linux-asan --target fo4mx_tests fo4mx_fuzz
+./build/linux-asan/tests/fo4mx_tests
+./build/linux-asan/fuzz/fo4mx_fuzz all --seconds 30
+```
+
+`fo4mx_fuzz [target|all]` starts each parser from valid files made with the test fixtures and mutates them at random for the given time (targets: plugin, ba2, zip, save, previs, strings, pex, assets, logs). A parser rejecting damaged input with an exception is expected; a sanitizer report is a bug. The failing input is saved in `fuzz-crashes/crash-<target>.bin`; `fo4mx_fuzz <target> --input <file>` runs it again. `--seed N` makes a run repeatable. Run the two programs one after the other, not at once: the tests share temporary folders.

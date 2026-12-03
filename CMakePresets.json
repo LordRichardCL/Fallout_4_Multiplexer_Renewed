@@ -37,6 +37,23 @@
       "cacheVariables": {
         "CMAKE_BUILD_TYPE": "RelWithDebInfo"
       }
+    },
+    {
+      "name": "linux-asan",
+      "displayName": "Linux with AddressSanitizer and UndefinedBehaviorSanitizer (tests and the parser fuzzer)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/${presetName}",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "RelWithDebInfo",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "FO4MX_BUILD_GUI": "OFF",
+        "FO4MX_BUILD_CLI": "OFF",
+        "FO4MX_BUILD_RECORDER": "OFF",
+        "FO4MX_BUILD_FUZZ": "ON"
+      }
     }
   ],
   "buildPresets": [
@@ -47,6 +64,10 @@
     {
       "name": "linux-dev",
       "configurePreset": "linux-dev"
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan"
     }
   ],
   "testPresets": [
@@ -62,6 +83,17 @@
       "configurePreset": "windows-msvc",
       "output": {
         "outputOnFailure": true
+      }
+    },
+    {
+      "name": "linux-asan",
+      "configurePreset": "linux-asan",
+      "output": {
+        "outputOnFailure": true
+      },
+      "environment": {
+        "ASAN_OPTIONS": "detect_leaks=1:allocator_may_return_null=1:max_allocation_size_mb=4096",
+        "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
       }
     }
   ]

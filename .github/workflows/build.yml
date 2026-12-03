@@ -32,6 +32,44 @@ jobs:
       - name: Test
         run: ctest --preset linux-dev
 
+  sanitizers:
+    name: Linux (sanitizers + parser fuzzing)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    env:
+      SCCACHE_GHA_ENABLED: "true"
+      CMAKE_C_COMPILER_LAUNCHER: sccache
+      CMAKE_CXX_COMPILER_LAUNCHER: sccache
+      ASAN_OPTIONS: detect_leaks=1:allocator_may_return_null=1:max_allocation_size_mb=4096
+      UBSAN_OPTIONS: print_stacktrace=1:halt_on_error=1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: mozilla-actions/sccache-action@v0.0.9
+      - name: Install dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ninja-build libspdlog-dev libsqlite3-dev zlib1g-dev
+      - name: Configure
+        run: cmake --preset linux-asan
+      - name: Build
+        run: cmake --build --preset linux-asan --target fo4mx_tests fo4mx_fuzz
+      # The unit tests with AddressSanitizer (out-of-bounds reads and writes, use after free, leaks) and
+      # UndefinedBehaviorSanitizer (overflows, misaligned and invalid reads): any report fails the step.
+      - name: Tests with sanitizers
+        run: ./build/linux-asan/tests/fo4mx_tests
+      # Every parser of mod files (plugins, BA2, zip, saves, previs, string tables, Papyrus, DDS/NIF/BGSM, logs)
+      # fed damaged and random input for 30 seconds each. The seed changes with each run, so runs cover new
+      # inputs over time; a failing input is kept as an artifact and printed with its seed.
+      - name: Fuzz the parsers
+        run: ./build/linux-asan/fuzz/fo4mx_fuzz all --seconds 30 --seed ${{ github.run_number }} --out fuzz-crashes
+      - name: Keep the failing input
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-crashes
+          path: fuzz-crashes
+          if-no-files-found: ignore
+
   windows:
     name: Windows (MSVC, Qt 6)
     runs-on: windows-2022
