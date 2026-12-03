@@ -5,7 +5,7 @@ stands, with or without a build applied, and reports what can crash the game in 
 reads: nothing in the load order or the build changes. Every finding names the cell, the record, the plugin
 responsible, what is wrong and what to do about it.
 
-## Step 1 (this version)
+## Step 1
 
 | Finding | Risk | What it means |
 |---|---|---|
@@ -21,8 +21,17 @@ Missing meshes and previs files are looked for only when the scan read the asset
 
 The results: a table on the Diagnostics page (filter by cell, record or plugin; crash risks only), `fo4mx previs-check` (a summary on screen, every finding in `Multiplexer_CellCheck.tsv`, exit code 2 when there is a crash risk), and `cell check.txt` / `cell check.tsv` in a support bundle made after the check ran.
 
-## Next steps
+## Step 2
 
-- **Previs read with another plugin's master list.** The plugin that wins a cell is not the one its previs and precombines were generated with, and their master lists differ, so the game reads the previs file's FormIDs wrong (objects vanish or pop in). Read the file in both numberings and name the plugin to load after.
-- **Precombines made stale by a later plugin.** A plugin loading after the precombine generator moves, replaces or removes a reference baked into a precombined mesh (floating, doubled or missing objects).
-- **Precombines or previs switched off** by a later cell record (performance).
+| Finding | Risk | What it means |
+|---|---|---|
+| **Previs read with another master list** | Visual | The game reads a previs file's FormIDs in the numbering of the plugin whose cell record wins. When the file was made for another plugin with a different master list, its FormIDs name other records or none: objects vanish or pop in depending on where you stand (`tpc` in the console makes them reappear). The plugin it was made for is the one among the cell's versions with previs data whose master list resolves the most of the file's FormIDs to records that exist (ties: the plugin from the mod providing the file). The finding names both plugins, how many FormIDs read wrong, and an example. Fix: load the maker after the winner (when the winner's cell record is not needed), use a patch made for both, or regenerate the previs. |
+| **Precombines made stale** | Visual | A plugin loading after the one the cell's precombined meshes were made with (the first version with the winner's mesh list) changes a reference baked into them: moved or rotated (`DATA`), base object replaced (`NAME`), rescaled (`XSCL`) or disabled/enabled. The meshes still show it as it was: objects float, double up or do not go away. One finding per cell and plugin, with the count and an example; other changes (a script, ownership, a name) are not counted. |
+| **Precombines dropped** / **Previs dropped** | Note | The winning cell record (not a partial one) has no precombines or previs data, though an earlier plugin gave the cell some: the cell draws each object on its own, or works out visibility as it goes (slower). |
+
+On the owner's load order this is the case behind Sanctuary's vanishing roads: `ZPs Lootable Containers.esp` loads after `prp.esp` and wins the cell, and its master list puts DLCworkshop03 where PRP's puts DLCCoast.
+
+## Not yet
+
+- Exterior previs clusters: a cell whose previs lives in another cell's file (`RVIS`) is checked through that cell only.
+- References a later plugin adds to a precombined cell (not baked in, so no stale mesh; they are drawn on their own).

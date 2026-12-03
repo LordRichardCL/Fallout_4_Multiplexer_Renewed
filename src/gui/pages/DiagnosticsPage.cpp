@@ -86,7 +86,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                         "reference handles was raised, and how many were in use while you played.");
     auto* cells = makeButton("Check Cells", nullptr, "check");
     cells->setToolTip("Reads your whole load order (with or without a build) for what can crash a cell or break it: "
-                      "deleted references and navmeshes, precombined meshes and previs files that are not installed.");
+                      "deleted references and navmeshes, precombined meshes and previs files that are not installed, "
+                      "previs files read with another plugin's master list (objects vanish or pop in), and precombines "
+                      "made stale by a later plugin (objects float or double up).");
     auto* crash = makeButton("Read Crash Log", nullptr, "warning");
     crash->setToolTip("Read the newest Buffout 4 crash log (Documents\\My Games\\Fallout4\\F4SE\\Crash-*.log) and "
                       "name the original mod behind every output plugin FormID it mentions");
@@ -140,8 +142,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "Limit Fix that doubles it.",
          handles);
     tool(2, 1, "warning", theme::kRed, "A cell crashes or flickers",
-         "Checks every cell: deleted references and navmeshes (a classic crash), precombined meshes and previs files "
-         "that are not installed. No build needed.",
+         "Checks every cell: deleted references and navmeshes (a classic crash), missing precombined meshes and "
+         "previs files, previs read with the wrong plugin's master list, precombines broken by a later mod. No build "
+         "needed.",
          cells);
     l->addLayout(tools);
 

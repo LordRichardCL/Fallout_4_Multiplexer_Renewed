@@ -111,7 +111,9 @@ Usage:
   fo4mx previs-check <install> [--out FILE.tsv]
                                             every cell of the load order (with or without a build):
                                             deleted references and navmeshes, precombined meshes
-                                            and previs files that are not installed (read only);
+                                            and previs files that are not installed, previs read
+                                            with another plugin's master list, stale and dropped
+                                            precombines (read only);
                                             writes Multiplexer_CellCheck.tsv; exit code 2 with a
                                             crash risk
   fo4mx startup-refs <install> [--at Plugin.esp:FORMID] [--out FILE]

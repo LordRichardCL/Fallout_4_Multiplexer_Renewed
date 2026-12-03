@@ -10927,6 +10927,110 @@ TEST(world_check_finds_deleted_records_and_missing_precombine_files)
     CHECK_EQ(size_t(std::count(tsv.begin(), tsv.end(), '\n')), size_t(6)); // header and five rows
 }
 
+// Previs and precombine check, step 2. A previs file made for one plugin's master list, read by the game with
+// the winning plugin's (another master at the same index): named, with the plugin it was made for. A plugin
+// loading after the precombine maker moves a reference baked into the meshes (a renamed one is not a change
+// the meshes show). A full cell record without the precombines and previs an earlier plugin gave the cell.
+TEST(world_check_finds_wrong_previs_numbering_stale_and_dropped_precombines)
+{
+    auto root = tempDir("worldcheck2");
+    auto data = root / "Game" / "Data";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    auto le = [](std::vector<uint8_t>& b, uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i))); };
+    auto xcri = [&](uint32_t mesh, std::vector<uint32_t> refs) {
+        std::vector<uint8_t> b;
+        le(b, 1);
+        le(b, uint32_t(refs.size()));
+        le(b, mesh);
+        for (auto r : refs) {
+            le(b, r);
+            le(b, mesh);
+        }
+        return raw("XCRI", b);
+    };
+    auto pos = [&](float x) {
+        std::vector<uint8_t> b(24, 0);
+        std::memcpy(b.data(), &x, 4);
+        return raw("DATA", b);
+    };
+    writePlugin(data / "Fallout4.esm", {},
+                {record("STAT", 0x00000900, {zs("EDID", "Rock")}),
+                 record("CELL", 0x0000F000, {zs("EDID", "WrongCell"), formIds("XPRI", {0x0000F001})}),
+                 record("REFR", 0x0000F001, {u32("NAME", 0x900), pos(1)}),
+                 record("CELL", 0x0000F100, {zs("EDID", "StaleCell"), xcri(0xBB01, {0x0000F101, 0x0000F102})}),
+                 record("REFR", 0x0000F101, {zs("EDID", "Baked1"), u32("NAME", 0x900), pos(1)}),
+                 record("REFR", 0x0000F102, {zs("EDID", "Baked2"), u32("NAME", 0x900), pos(2)}),
+                 record("CELL", 0x0000F200,
+                        {zs("EDID", "DroppedCell"), xcri(0xDD01, {0x0000F201}), formIds("XPRI", {0x0000F201})}),
+                 record("REFR", 0x0000F201, {u32("NAME", 0x900), pos(3)})},
+                ESM);
+    writePlugin(data / "MasterA.esm", {"Fallout4.esm"},
+                {record("CELL", 0x01000801, {zs("EDID", "MasterACell")}), record("REFR", 0x01000800, {u32("NAME", 0x900)})},
+                ESM);
+    writePlugin(data / "MasterB.esm", {"Fallout4.esm"}, {record("STAT", 0x01000900, {zs("EDID", "Other")})}, ESM);
+    // The previs maker (masters Fallout4, MasterA) and the winner (Fallout4, MasterB): index 01 differs.
+    writePlugin(data / "Prp.esp", {"Fallout4.esm", "MasterA.esm"},
+                {record("CELL", 0x0000F000, {zs("EDID", "WrongCell"), formIds("XPRI", {0x0000F001})})});
+    writePlugin(data / "Zps.esp", {"Fallout4.esm", "MasterB.esm"},
+                {record("CELL", 0x0000F000, {zs("EDID", "WrongCell"), formIds("XPRI", {0x0000F001})})});
+    // The previs file, made for Prp.esp: the game's reference, and MasterA's (01000800 in Prp's numbering).
+    {
+        std::vector<uint8_t> uvd(0x150, 0);
+        le(uvd, 0x0000F001);
+        le(uvd, 0x01000800);
+        le(uvd, 0xFD000003); // a combined object: not a FormID
+        storeLE<uint32_t>(uvd.data(), 0xD6000012);
+        storeLE<uint32_t>(uvd.data() + 0x08, uint32_t(uvd.size()));
+        storeLE<uint32_t>(uvd.data() + 0x40, 3);
+        storeLE<uint32_t>(uvd.data() + 0x50, 0x150);
+        writeBytes(data / "Vis" / "Fallout4.esm" / "0000F000.uvd", uvd);
+    }
+    // Precombines remade by PrecombineMod; Mover moves one baked reference and only renames another.
+    writePlugin(data / "PrecombineMod.esp", {"Fallout4.esm"},
+                {record("CELL", 0x0000F100, {zs("EDID", "StaleCell"), xcri(0xCC01, {0x0000F101, 0x0000F102})})});
+    writeFile(data / "Meshes" / "Precombined" / "0000F100_0000CC01_OC.nif", "nif");
+    writePlugin(data / "Mover.esp", {"Fallout4.esm"},
+                {record("CELL", 0x0000F100, {zs("EDID", "StaleCell"), xcri(0xCC01, {0x0000F101, 0x0000F102})}),
+                 record("REFR", 0x0000F101, {zs("EDID", "Baked1"), u32("NAME", 0x900), pos(50)}),
+                 record("REFR", 0x0000F102, {zs("EDID", "Baked2Renamed"), u32("NAME", 0x900), pos(2)})});
+    // A full cell record with no precombines or previs.
+    writePlugin(data / "Dropper.esp", {"Fallout4.esm"}, {record("CELL", 0x0000F200, {zs("EDID", "DroppedCell")})});
+    writeFile(root / "plugins.txt",
+              "*MasterA.esm\n*MasterB.esm\n*Prp.esp\n*Zps.esp\n*PrecombineMod.esp\n*Mover.esp\n*Dropper.esp\n");
+    Pipeline p(configFor(root));
+    p.scan();
+    const auto r = checkWorld(p.session());
+    auto all = [&](WorldFinding::Kind k) {
+        std::vector<const WorldFinding*> v;
+        for (const auto& f : r.findings)
+            if (f.kind == k)
+                v.push_back(&f);
+        return v;
+    };
+    const auto wrong = all(WorldFinding::Kind::PrevisWrongMasters);
+    CHECK_EQ(wrong.size(), size_t(1));
+    if (!wrong.empty()) {
+        CHECK_EQ(wrong[0]->plugin, std::string("Zps.esp"));
+        CHECK(wrong[0]->problem.find("was made for Prp.esp") != std::string::npos);
+        CHECK(wrong[0]->problem.find("1 of its 2 FormIDs") != std::string::npos);
+        CHECK(wrong[0]->fix.find("Load Prp.esp after Zps.esp") != std::string::npos);
+    }
+    const auto stale = all(WorldFinding::Kind::StalePrecombine);
+    CHECK_EQ(stale.size(), size_t(1));
+    if (!stale.empty()) {
+        CHECK_EQ(stale[0]->plugin, std::string("Mover.esp"));
+        CHECK(stale[0]->problem.find("after PrecombineMod.esp") != std::string::npos);
+        CHECK(stale[0]->problem.find("changes 1 reference(s)") != std::string::npos); // the renamed one is not counted
+        CHECK(stale[0]->problem.find("moved") != std::string::npos);
+    }
+    CHECK_EQ(all(WorldFinding::Kind::PrecombinesDropped).size(), size_t(1));
+    CHECK_EQ(all(WorldFinding::Kind::PrevisDropped).size(), size_t(1));
+    if (!all(WorldFinding::Kind::PrevisDropped).empty())
+        CHECK_EQ(all(WorldFinding::Kind::PrevisDropped)[0]->plugin, std::string("Dropper.esp"));
+    CHECK_EQ(r.findings.size(), size_t(4));
+}
+
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is
 // written in its quest's output, whatever tier needs it, and a record naming a scene finds it there.
 TEST(load_tiers_keep_scenes_and_topics_with_their_quest)

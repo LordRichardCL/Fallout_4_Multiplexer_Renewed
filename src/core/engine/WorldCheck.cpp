@@ -1,6 +1,7 @@
 #include "engine/WorldCheck.hpp"
 
 #include "engine/Session.hpp"
+#include "esp/PrevisFile.hpp"
 #include "esp/Record.hpp"
 #include "util/Binary.hpp"
 #include "util/Text.hpp"
@@ -72,6 +73,52 @@ CellLists readCellLists(Session& session, const RecordInstance& inst, FormKey ce
     return l;
 }
 
+// The mod providing an asset (archive or loose file), or empty when it is not installed.
+std::string providerOf(const Session& s, const std::string& normalized)
+{
+    if (const auto* a = s.assets.find(normalized))
+        return s.assets.modName(a->winner());
+    if (const auto* f = s.vfs.find(normalized))
+        return s.vfs.winnerName(*f);
+    return {};
+}
+
+// The version of a record the game had when `atLoadPos` was the last plugin loaded: the last instance at or
+// before it (nullptr when the record came later).
+const RecordInstance* versionAt(std::span<const RecordInstance> chain, int32_t atLoadPos)
+{
+    const RecordInstance* v = nullptr;
+    for (const auto& i : chain)
+        if (i.loadPos <= atLoadPos)
+            v = &i;
+    return v;
+}
+
+// What a later version changes of what a precombined mesh bakes in: position and rotation, base object,
+// scale, the "initially disabled" flag. Empty when none of these changed.
+std::string bakedChange(Session& session, const RecordInstance& before, const RecordInstance& now)
+{
+    Record a = session.loadRecord(before), b = session.loadRecord(now);
+    auto bytes = [](const Record& r, const char* sig) {
+        const auto* x = r.find(Signature::fromString(sig));
+        return x ? x->data : std::vector<uint8_t>{};
+    };
+    std::vector<std::string> what;
+    if (bytes(a, "DATA") != bytes(b, "DATA"))
+        what.push_back("moved");
+    const auto na = bytes(a, "NAME"), nb = bytes(b, "NAME");
+    if (na.size() >= 4 && nb.size() >= 4 &&
+        session.resolve(session.plugins[before.plugin], loadLE<uint32_t>(na.data())) !=
+            session.resolve(session.plugins[now.plugin], loadLE<uint32_t>(nb.data())))
+        what.push_back("base object replaced");
+    if (bytes(a, "XSCL") != bytes(b, "XSCL"))
+        what.push_back("rescaled");
+    constexpr uint32_t kInitiallyDisabled = 0x00000800;
+    if ((before.flags & kInitiallyDisabled) != (now.flags & kInitiallyDisabled))
+        what.push_back((now.flags & kInitiallyDisabled) ? "disabled" : "enabled");
+    return join(what, ", ");
+}
+
 int riskOrder(WorldFinding::Risk r)
 {
     return r == WorldFinding::Risk::Crash ? 0 : r == WorldFinding::Risk::Visual ? 1 : 2;
@@ -87,6 +134,10 @@ const char* worldFindingKindName(WorldFinding::Kind k)
     case WorldFinding::Kind::DeletedReference: return "Deleted reference";
     case WorldFinding::Kind::MissingPrecombinedMesh: return "Missing precombined mesh";
     case WorldFinding::Kind::MissingPrevisFile: return "Missing previs file";
+    case WorldFinding::Kind::PrevisWrongMasters: return "Previs read with another master list";
+    case WorldFinding::Kind::StalePrecombine: return "Precombines made stale";
+    case WorldFinding::Kind::PrecombinesDropped: return "Precombines dropped";
+    case WorldFinding::Kind::PrevisDropped: return "Previs dropped";
     }
     return "";
 }
@@ -224,6 +275,187 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                 }
             }
         }
+        if (inst.size() < 2)
+            continue; // one plugin: nothing later can break what it made
+        // Every version of the cell, for who made its precombines and previs and who changed them since.
+        std::vector<CellLists> chain;
+        try {
+            for (const auto& i : inst)
+                chain.push_back(&i == &w ? l : readCellLists(session, i, w.key));
+        } catch (const std::exception&) {
+            continue;
+        }
+        constexpr uint32_t kPartial = 0x00004000; // a partial cell record keeps the fields it leaves out
+        const bool partial = (w.flags & kPartial) != 0;
+        // Dropped: the winner (not partial) has none, though an earlier version had them.
+        if (!partial) {
+            for (int kindNo = 0; kindNo < 2; ++kindNo) {
+                const bool pre = kindNo == 0;
+                const bool winnerHas = pre ? !l.meshes.empty() : l.hasPrevis;
+                if (winnerHas)
+                    continue;
+                int last = -1;
+                for (int i = 0; i + 1 < int(inst.size()); ++i)
+                    if (pre ? !chain[size_t(i)].meshes.empty() : chain[size_t(i)].hasPrevis)
+                        last = i;
+                if (last < 0)
+                    continue;
+                WorldFinding f;
+                f.kind = pre ? WorldFinding::Kind::PrecombinesDropped : WorldFinding::Kind::PrevisDropped;
+                f.risk = WorldFinding::Risk::Note;
+                f.cell = f.record = w.key;
+                f.cellLabel = f.recordLabel = cellLabel;
+                f.plugin = winner;
+                const std::string had = session.pluginName(inst[size_t(last)].plugin);
+                f.problem = winner + " wins this cell with a record that has no " +
+                            (pre ? std::string("precombines") : std::string("previs data")) + ", though " + had +
+                            " gives it some: the game " +
+                            (pre ? std::string("draws each object on its own here (slower)")
+                                 : std::string("works out what is visible as it goes (slower)"));
+                f.fix = "If " + winner + " does not need to change this cell's record, load " + had +
+                        " after it; or use a patch made for both, or regenerate the cell's precombines and previs";
+                r.findings.push_back(std::move(f));
+            }
+        }
+        // Who made the precombined meshes: the first version with the winner's mesh list (later ones copy it).
+        auto meshGenerator = [&]() -> int {
+            for (int i = 0; i < int(inst.size()); ++i)
+                if (!chain[size_t(i)].meshes.empty() && chain[size_t(i)].meshes == l.meshes)
+                    return i;
+            return -1;
+        };
+        // Previs read with another master list.
+        if (r.assetsChecked && l.hasPrevis && l.visCell == w.key) {
+            const std::string path =
+                normalizeAssetPath("vis\\" + session.pluginName(w.key.origin) + "\\" + hex8(w.key.objectId) + ".uvd");
+            if (assetExists(session, path)) {
+                const auto file = readPrevisFile(session.readAsset(path));
+                ++r.previsFilesRead;
+                // Which plugin's numbering the file was made in: of the versions with previs data, the one whose
+                // master list resolves the most of its FormIDs to records that exist (ties: the plugin from the mod
+                // providing the file, then the later one). The game reads it in the winner's.
+                const std::string provider = providerOf(session, path);
+                auto resolved = [&](const PluginInfo& p) {
+                    size_t n = 0;
+                    for (uint32_t raw : file.ids)
+                        if (!PrevisFile::isCombinedObject(raw))
+                            if (const FormKey k = session.resolve(p, raw); k.valid() && session.exists(k))
+                                ++n;
+                    return n;
+                };
+                int g = -1;
+                size_t best = 0;
+                bool bestFromProvider = false;
+                const size_t winnerScore = file.recognised ? resolved(session.plugins[w.plugin]) : 0;
+                if (file.recognised)
+                    for (int i = 0; i < int(inst.size()); ++i) {
+                        if (!chain[size_t(i)].hasPrevis)
+                            continue;
+                        const auto& pi = session.plugins[inst[size_t(i)].plugin];
+                        const size_t score = &inst[size_t(i)] == &w ? winnerScore : resolved(pi);
+                        const bool fromProvider = !provider.empty() && pi.sourceMod == provider;
+                        if (g < 0 || score > best || (score == best && (fromProvider || !bestFromProvider))) {
+                            g = i;
+                            best = score;
+                            bestFromProvider = fromProvider;
+                        }
+                    }
+                if (g < 0 || g + 1 >= int(inst.size()) || best <= winnerScore)
+                    g = -1; // made for the winner, or no numbering reads it better than the winner's
+                const auto& win = session.plugins[w.plugin];
+                size_t ids = 0, differ = 0;
+                std::string example;
+                if (g >= 0)
+                    for (uint32_t raw : file.ids) {
+                        if (PrevisFile::isCombinedObject(raw))
+                            continue;
+                        ++ids;
+                        const FormKey made = session.resolve(session.plugins[inst[size_t(g)].plugin], raw),
+                                      read = session.resolve(win, raw);
+                        if (made != read) {
+                            ++differ;
+                            if (example.empty())
+                                example = hex8(raw) + " was made as " +
+                                          (made.valid() ? session.formLabel(made) : std::string("nothing")) +
+                                          " and is read as " +
+                                          (read.valid() && session.exists(read) ? session.formLabel(read)
+                                                                               : std::string("nothing"));
+                        }
+                    }
+                const PluginInfo* genPlugin = g >= 0 ? &session.plugins[inst[size_t(g)].plugin] : nullptr;
+                if (differ) {
+                    WorldFinding f;
+                    f.kind = WorldFinding::Kind::PrevisWrongMasters;
+                    f.risk = WorldFinding::Risk::Visual;
+                    f.cell = f.record = w.key;
+                    f.cellLabel = f.recordLabel = cellLabel;
+                    f.plugin = winner;
+                    const auto& gen = *genPlugin;
+                    f.problem = winner + " wins this cell, but its previs file (" + path + ") was made for " + gen.name +
+                                ", whose master list differs: the game reads it with " + winner + "'s, so " +
+                                std::to_string(differ) + " of its " + std::to_string(ids) +
+                                " FormIDs name other records or none (e.g. " + example +
+                                "). Objects can vanish or pop in depending on where you stand (the console command "
+                                "tpc makes them reappear)";
+                    f.fix = "Load " + gen.name + " after " + winner +
+                            " (if this cell's record from " + winner + " is not needed), use a patch made for both, or "
+                            "regenerate the previs with " + winner + " loaded";
+                    r.findings.push_back(std::move(f));
+                }
+            }
+        }
+        // Precombines made stale by a later plugin.
+        if (!l.meshes.empty() && !l.precombined.empty()) {
+            const int g = meshGenerator();
+            if (g >= 0) {
+                const int32_t genPos = inst[size_t(g)].loadPos;
+                std::map<PluginIndex, std::pair<size_t, std::set<std::string>>> byPlugin; // changes per later plugin
+                std::string example;
+                for (const auto& ref : l.precombined) {
+                    const auto* grp = session.findGroup(ref);
+                    if (!grp)
+                        continue;
+                    const auto refs = session.instances(*grp);
+                    const auto& now = refs.back();
+                    const auto* then = versionAt(refs, genPos);
+                    if (!then || now.loadPos <= genPos || now.hash == then->hash || (now.flags & RecordFlags::Deleted))
+                        continue;
+                    ++r.bakedRefsCompared;
+                    std::string what;
+                    try {
+                        what = bakedChange(session, *then, now);
+                    } catch (const std::exception&) {
+                        continue;
+                    }
+                    if (what.empty())
+                        continue;
+                    auto& e = byPlugin[now.plugin];
+                    ++e.first;
+                    for (const auto& part : split(what, ','))
+                        e.second.insert(trim(part));
+                    if (example.empty())
+                        example = session.formLabel(ref) + " (" + what + ")";
+                }
+                const std::string gen = session.pluginName(inst[size_t(g)].plugin);
+                for (const auto& [plugin, e] : byPlugin) {
+                    WorldFinding f;
+                    f.kind = WorldFinding::Kind::StalePrecombine;
+                    f.risk = WorldFinding::Risk::Visual;
+                    f.cell = f.record = w.key;
+                    f.cellLabel = f.recordLabel = cellLabel;
+                    f.plugin = session.pluginName(plugin);
+                    f.problem = f.plugin + " loads after " + gen + ", which this cell's precombined meshes were made "
+                                "with, and changes " + std::to_string(e.first) + " reference(s) baked into them (" +
+                                join(std::vector<std::string>(e.second.begin(), e.second.end()), ", ") +
+                                ", e.g. " + example + "): the meshes still show them as they were, so objects can "
+                                "float, double up or not go away";
+                    f.fix = "Load " + gen + " after " + f.plugin + " for this cell if its changes are not needed, use a "
+                            "patch made for both (or a precombine patch for " + f.plugin + "), or regenerate the cell's "
+                            "precombines with both loaded";
+                    r.findings.push_back(std::move(f));
+                }
+            }
+        }
     }
 
     for (const auto& d : deleted) {
@@ -276,10 +508,12 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
 
 std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings)
 {
-    std::string o = "Previs and precombine check (step 1: deleted records, missing meshes and previs files)\n\n";
+    std::string o = "Previs and precombine check\n\n";
     o += std::to_string(r.cellsChecked) + " cells checked; " + std::to_string(r.precombinedCells) +
          " with precombined meshes (" + std::to_string(r.meshesChecked) + " meshes looked for), " +
-         std::to_string(r.previsCells) + " with their own previs data.\n";
+         std::to_string(r.previsCells) + " with their own previs data; " + std::to_string(r.previsFilesRead) +
+         " previs files read for their numbering, " + std::to_string(r.bakedRefsCompared) +
+         " baked references compared with the version their meshes were made from.\n";
     if (!r.assetsChecked)
         o += "The asset scan did not run, so missing meshes and previs files were not looked for: scan with assets "
              "to include them.\n";
