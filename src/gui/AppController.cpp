@@ -766,6 +766,21 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
         worker_->deleteLater();
         worker_ = nullptr;
         busy_ = false;
+        if (!*ok && fo4mx::isDatabaseDamage(message->toStdString())) {
+            // Damage a query only now reached: set the file aside and make it anew with the choices, so the
+            // next task works instead of failing the same way.
+            if (QSqlDatabase::contains(connectionName_))
+                QSqlDatabase::database(connectionName_, false).close();
+            try {
+                const std::string notice = pipeline_ ? pipeline_->recoverDatabase(message->toStdString())
+                                                     : fo4mx::recoverResultsDatabase(activeDatabase_,
+                                                                                     message->toStdString()).notice();
+                if (!notice.empty())
+                    *message += "\n\n" + QString::fromStdString(notice);
+            } catch (const std::exception& e) {
+                *message += "\n\n" + QString::fromUtf8(e.what());
+            }
+        }
         lastMessage_ = *message;
         if (*ok && (name == "Scan" || name == "Analyse" || name == "Rebuild"))
             QSettings().setValue("results/build", appBuild_); // the results now come from this build

@@ -1029,12 +1029,29 @@ int cmdFormId(const Args& a)
     return 0;
 }
 
+int runPipeline(const Args& a, const PipelineConfig& cfg, Pipeline& p);
+
 int cmdPipeline(const Args& a)
 {
     auto cfg = makeConfig(a);
     if (cfg.databasePath.empty())
         cfg.databasePath = platform::applicationDataDir() / "multiplexer.sqlite";
     Pipeline p(cfg);
+    try {
+        const int rc = runPipeline(a, cfg, p);
+        if (const auto& notice = p.databaseNotice(); !notice.empty()) // the file was damaged at open
+            std::fprintf(stderr, "note: %s\n", notice.c_str());
+        return rc;
+    } catch (const std::exception& e) {
+        // Damage a query only now reached: make the database anew (with the choices) so the next run works.
+        if (const std::string notice = p.recoverDatabase(e.what()); !notice.empty())
+            throw std::runtime_error(std::string(e.what()) + "\n" + notice);
+        throw;
+    }
+}
+
+int runPipeline(const Args& a, const PipelineConfig& cfg, Pipeline& p)
+{
     ConsoleProgress progress;
 
     if (a.command == "status") {

@@ -176,6 +176,9 @@ public:
     void backupDecisions();
     // What opening the results database found ("" normally; see checkResultsDatabase).
     const std::string& databaseNotice() const { return databaseNotice_; }
+    // After a task failed with `error`: when it says the results database is damaged, closes it, sets it aside
+    // and makes it anew with the user's choices (recoverResultsDatabase). Returns the notice, "" otherwise.
+    std::string recoverDatabase(const std::string& error);
     const DependencyReport* dependencies() const { return dependencies_ ? &*dependencies_ : nullptr; }
     const CompiledOutput* compiledOutput() const { return compiled_ ? &*compiled_ : nullptr; }
     const ValidationReport* validation() const { return validation_ ? &*validation_ : nullptr; }

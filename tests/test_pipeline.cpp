@@ -11344,6 +11344,39 @@ TEST(damaged_results_database_is_recreated_with_the_choices)
         CHECK(std::filesystem::is_regular_file(aside)); // kept, never deleted
         p.analyse(); // the new database works
     }
+
+    // Damage deep in the file, which opening and the check do not reach: only a task's query finds it. The
+    // choices are still readable, so they are salvaged from the damaged file itself (no backup needed).
+    std::filesystem::remove(decisionsBackupPath(dbFile));
+    {
+        db::Database d(dbFile);
+        d.exec("CREATE TABLE Filler (x TEXT)");
+        d.exec("WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 2000) "
+               "INSERT INTO Filler SELECT printf('%0200d', i) FROM n");
+    }
+    {
+        const auto size = std::filesystem::file_size(dbFile);
+        std::fstream f(dbFile, std::ios::in | std::ios::out | std::ios::binary);
+        f.seekp(std::streamoff(size - 16384));
+        const std::string junk(8192, '\xA5');
+        f.write(junk.data(), std::streamsize(junk.size()));
+    }
+    CHECK(!checkResultsDatabase(dbFile).recovered); // not seen at open
+    {
+        Pipeline p(configFor(root));
+        p.scan();
+        CHECK(p.recoverDatabase("step failed: database is locked").empty()); // not damage: left alone
+        const std::string notice = p.recoverDatabase("step failed: database disk image is malformed");
+        CHECK(notice.find("2 conflict winner choice(s)") != std::string::npos);
+        CHECK(notice.find("the damaged database") != std::string::npos);
+        CHECK_EQ(p.decisions().resolutions.size(), size_t(2));
+        p.analyse(); // reopened and working
+    }
+    {
+        db::Database d(dbFile);
+        CHECK(!d.scalar("SELECT COUNT(*) FROM sqlite_master WHERE name = 'Filler'").value_or(1)); // a new file
+    }
+
     CHECK(isDatabaseDamage("step failed: database disk image is malformed"));
     CHECK(isDatabaseDamage("cannot open database x: file is not a database"));
     CHECK(!isDatabaseDamage("step failed: database is locked"));

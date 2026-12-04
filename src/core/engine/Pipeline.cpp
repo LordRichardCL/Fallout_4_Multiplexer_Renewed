@@ -733,6 +733,17 @@ void Pipeline::exportDecisions(const std::filesystem::path& file)
     atomicWriteText(file, decisions().toJson());
 }
 
+std::string Pipeline::recoverDatabase(const std::string& error)
+{
+    if (config_.databasePath.empty() || !isDatabaseDamage(error))
+        return {};
+    db_.reset(); // closed before it is moved
+    const auto check = recoverResultsDatabase(config_.databasePath, error);
+    databaseNotice_ = check.notice();
+    openDatabase(); // the new file
+    return databaseNotice_;
+}
+
 void Pipeline::backupDecisions()
 {
     if (config_.databasePath.empty())

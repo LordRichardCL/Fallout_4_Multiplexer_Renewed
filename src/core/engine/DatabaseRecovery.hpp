@@ -25,6 +25,10 @@ struct DatabaseCheck {
 };
 
 DatabaseCheck checkResultsDatabase(const std::filesystem::path& database);
+// The same for damage found later, while a task read the file (SQLite reads a damaged page only when a query
+// reaches it): `problem` is what SQLite said. The file must be closed first. Does nothing when `problem` is not
+// damage (isDatabaseDamage).
+DatabaseCheck recoverResultsDatabase(const std::filesystem::path& database, const std::string& problem);
 
 // Beside the database: <stem>_decisions.backup.json, the user's choices written after each change
 // (engine/Decisions.hpp), read back when the database had to be recreated.

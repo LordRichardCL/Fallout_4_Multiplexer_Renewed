@@ -90,8 +90,17 @@ DatabaseCheck checkResultsDatabase(const fs::path& database)
     } catch (const std::exception& e) {
         if (!isDatabaseDamage(e.what()))
             return r; // locked, no permission...: not ours to change
-        r.problem = e.what();
+        return recoverResultsDatabase(database, e.what());
     }
+}
+
+DatabaseCheck recoverResultsDatabase(const fs::path& database, const std::string& problem)
+{
+    DatabaseCheck r;
+    std::error_code ec;
+    if (database.empty() || !fs::exists(database, ec) || !isDatabaseDamage(problem))
+        return r;
+    r.problem = problem;
     spdlog::warn("The results database {} is damaged: {}", pathToUtf8(database), r.problem);
     std::vector<Choice> choices = salvage(database);
     if (!choices.empty())

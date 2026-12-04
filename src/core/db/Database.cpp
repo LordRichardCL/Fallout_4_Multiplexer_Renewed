@@ -147,10 +147,17 @@ void Database::open(const std::filesystem::path& path)
         throw std::runtime_error("cannot open database " + pathToUtf8(path) + ": " + msg);
     }
     sqlite3_busy_timeout(db_, 10000);
-    exec("PRAGMA journal_mode=WAL");
-    exec("PRAGMA synchronous=NORMAL");
-    exec("PRAGMA foreign_keys=ON");
-    exec("PRAGMA temp_store=MEMORY");
+    try {
+        exec("PRAGMA journal_mode=WAL");
+        exec("PRAGMA synchronous=NORMAL");
+        exec("PRAGMA foreign_keys=ON");
+        exec("PRAGMA temp_store=MEMORY");
+    } catch (...) {
+        // A damaged file fails here. Close it: a constructor that throws runs no destructor, and an open handle
+        // leaks and keeps the file locked on Windows (it could then not be set aside).
+        close();
+        throw;
+    }
 }
 
 void Database::close()
