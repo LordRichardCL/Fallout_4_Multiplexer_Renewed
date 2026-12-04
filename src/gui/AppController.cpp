@@ -21,6 +21,7 @@
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
 #include "engine/DatabaseRecovery.hpp"
+#include "engine/SaveBackup.hpp"
 
 #include <QMetaObject>
 #include <QCoreApplication>
@@ -1190,6 +1191,13 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         if (preview->ready) {
             std::vector<std::string> lines = tx.summary();
             text << "" << "These files will change (each is backed up first; all or nothing):" << bullet(lines);
+            if (plan.writesLoadOrder) {
+                const auto saves = fo4mx::save_backup::plan(fo4mx::save_backup::savesFolder(s.install),
+                                                            fo4mx::save_backup::backupRoot(s.install));
+                preview->saveBackup = qs(saves.summary());
+                preview->offerSaveBackup = saves.saves > 0 && saves.alreadyIn.empty();
+                text << "" << preview->saveBackup;
+            }
             if (isVortex)
                 text << "" << "After this, start Vortex and check its Plugins page: the compiled plugins are disabled "
                               "and the outputs enabled.";
@@ -1245,6 +1253,19 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
             *message = "Nothing was changed:\n" + why.join("\n");
             return false;
         }
+        // The newest saves first, while nothing is changed yet: a failed copy stops Apply.
+        fo4mx::save_backup::Result savesBackup;
+        if (choice.backupSaves && plan.writesLoadOrder) {
+            try {
+                const auto root = fo4mx::save_backup::backupRoot(s.install);
+                savesBackup = fo4mx::save_backup::run(
+                    fo4mx::save_backup::plan(fo4mx::save_backup::savesFolder(s.install), root), root);
+            } catch (const std::exception& e) {
+                *message = "Nothing was changed: " + QString::fromUtf8(e.what()) +
+                           "\n\nFree some space, or untick \"Back up my newest saves first\" to apply without it.";
+                return false;
+            }
+        }
         s.releaseFiles(); // Windows cannot rename a plugin this app has open
         tx.apply();
         // What changed, so Switch back can undo it (recording never undoes the Apply).
@@ -1274,6 +1295,10 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
         }
         if (ghosted)
             done << QString("  \u2022 %1 compiled plugin(s) ghosted (renamed to .ghost)").arg(ghosted);
+        if (!savesBackup.folder.empty())
+            done << QString("  \u2022 backed up your %1 newest save(s) to %2")
+                        .arg(savesBackup.saves)
+                        .arg(toQString(savesBackup.folder));
         *message = done.isEmpty() ? QString("Nothing needed to change.")
                                   : "Done (backups kept next to each changed file):\n" + done.join("\n");
         if (!plan.check.blockers.empty() && isMo2) {

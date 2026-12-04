@@ -719,6 +719,15 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         auto* text = new QPlainTextEdit(preview.summary);
         text->setReadOnly(true);
         v->addWidget(text, 1);
+        QCheckBox* backupSaves = nullptr;
+        if (preview.offerSaveBackup) {
+            backupSaves = new QCheckBox("Back up my newest saves first");
+            backupSaves->setChecked(true);
+            backupSaves->setToolTip(preview.saveBackup +
+                                    " Only the newest five backups are kept. Copy a save back into your saves "
+                                    "folder to use it again (with the load order it was made with).");
+            v->addWidget(backupSaves);
+        }
         QCheckBox* ghost = nullptr;
         if (preview.offerGhosting) {
             ghost = new QCheckBox(QString("Also ghost the %1 compiled plugin(s) that can be (rename Example.esp to "
@@ -765,6 +774,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         choice.copyZip = copyZip && copyZip->isChecked();
         choice.enableOutputMod = enableMod && enableMod->isChecked();
         choice.copyRecorder = copyRecorder && copyRecorder->isChecked();
+        choice.backupSaves = !backupSaves || backupSaves->isChecked();
         if (choice.copyZip && preview.zipInDownloads) {
             QMessageBox ask(QMessageBox::Question, "Multiplexer Output.zip is already there",
                             "An archive named Multiplexer Output.zip is already in the downloads folder.\n\n"

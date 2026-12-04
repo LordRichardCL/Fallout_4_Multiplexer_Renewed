@@ -161,6 +161,9 @@ public:
         bool recorderAvailable = false; // this export prepared the Diagnostic Recorder's zip
         QString recorderZipPath;
         bool recorderInDownloads = false; // an older copy is there (it is replaced, backed up)
+        // The newest saves, copied before the load order is switched (engine/SaveBackup.hpp).
+        bool offerSaveBackup = false; // the load order is switched and there are saves not yet backed up
+        QString saveBackup;           // what would be copied where, or why nothing is
     };
     struct ApplyChoice {
         bool ghost = false;
@@ -168,6 +171,7 @@ public:
         bool replaceZip = false; // the archive is already in the downloads folder: replace it (else keep both)
         bool enableOutputMod = false; // MO2: enable the output mod in the profile
         bool copyRecorder = false;    // also copy the Diagnostic Recorder's zip to the downloads folder
+        bool backupSaves = true;      // copy the newest saves first when the load order is switched
     };
     bool previewApply(ApplyPreview* preview, QString* message);
     bool applyToProfile(const ApplyChoice& choice, QString* message);

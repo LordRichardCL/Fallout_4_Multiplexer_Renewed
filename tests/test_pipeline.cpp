@@ -12,6 +12,7 @@
 #include "util/Json.hpp"
 #include "util/Version.hpp"
 #include "engine/DatabaseRecovery.hpp"
+#include "engine/SaveBackup.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include "engine/SwitchBack.hpp"
 #include "db/DatabaseWriter.hpp"
@@ -11380,6 +11381,80 @@ TEST(damaged_results_database_is_recreated_with_the_choices)
     CHECK(isDatabaseDamage("step failed: database disk image is malformed"));
     CHECK(isDatabaseDamage("cannot open database x: file is not a database"));
     CHECK(!isDatabaseDamage("step failed: database is locked"));
+}
+
+// Apply to Game backs up the newest saves (with their co-saves) before switching the load order, once per
+// change, keeping the newest backups only.
+TEST(apply_backs_up_the_newest_saves)
+{
+    namespace sb = save_backup;
+    auto root = tempDir("savebackup");
+    const auto saves = root / "My Games" / "Saves";
+    const auto backups = root / "My Games" / sb::kRootName;
+    std::filesystem::create_directories(saves);
+    const auto base = std::filesystem::file_time_type::clock::now() - std::chrono::hours(24);
+    for (int i = 1; i <= 7; ++i) {
+        const auto save = saves / ("Save" + std::to_string(i) + "_Player.fos");
+        writeFile(save, std::string(100 + i, 's'));
+        std::filesystem::last_write_time(save, base + std::chrono::minutes(i));
+        if (i % 2) {
+            auto co = save;
+            co.replace_extension(".f4se");
+            writeFile(co, "co");
+        }
+    }
+    writeFile(saves / "notes.txt", "not a save");
+
+    auto plan = sb::plan(saves, backups);
+    CHECK_EQ(plan.saves, size_t(5)); // the newest five: 7..3
+    CHECK_EQ(plan.files.size(), size_t(8)); // and the co-saves of 7, 5, 3
+    CHECK(plan.files.front().filename() == "Save7_Player.fos");
+    CHECK(plan.summary().find("5 newest save(s)") != std::string::npos);
+    auto r = sb::run(plan, backups, sb::kKept, 1700000000);
+    CHECK(std::filesystem::is_directory(r.folder));
+    CHECK(pathToUtf8(r.folder.filename()).rfind(sb::kPrefix, 0) == 0);
+    CHECK(std::filesystem::is_regular_file(r.folder / "Save7_Player.f4se"));
+    CHECK(!std::filesystem::exists(r.folder / "Save2_Player.fos"));
+    CHECK(std::filesystem::last_write_time(r.folder / "Save7_Player.fos") ==
+          std::filesystem::last_write_time(saves / "Save7_Player.fos"));
+
+    // Apply pressed again with nothing saved since: nothing copied.
+    plan = sb::plan(saves, backups);
+    CHECK(plan.alreadyIn == r.folder);
+    CHECK(sb::run(plan, backups, sb::kKept, 1700000100).folder.empty());
+
+    // A new save each time: a new backup each time, the oldest removed beyond the kept number.
+    for (int i = 8; i <= 13; ++i) {
+        const auto save = saves / ("Save" + std::to_string(i) + "_Player.fos");
+        writeFile(save, "new");
+        std::filesystem::last_write_time(save, base + std::chrono::minutes(i));
+        r = sb::run(sb::plan(saves, backups), backups, 3, 1700000000 + 100 * i);
+        CHECK(!r.folder.empty());
+    }
+    size_t kept = 0;
+    for (const auto& e : std::filesystem::directory_iterator(backups))
+        kept += e.is_directory() ? 1 : 0;
+    CHECK_EQ(kept, size_t(3));
+    CHECK(std::filesystem::is_regular_file(r.folder / "Save13_Player.fos"));
+
+    // No saves: nothing to do.
+    CHECK_EQ(sb::plan(root / "none", backups).saves, size_t(0));
+    CHECK(sb::run(sb::plan(root / "none", backups), backups).folder.empty());
+
+    // Where the saves are: the INI's SLocalSavePath under My Games, or an MO2 profile's own saves.
+    ResolvedInstall in;
+    in.config.iniDirectory = root / "My Games";
+    in.ini.loadFromString("[General]\nSLocalSavePath=Saves\\Test\\\n");
+    CHECK(sb::savesFolder(in) == root / "My Games" / "Saves" / "Test");
+    CHECK(sb::backupRoot(in) == backups);
+    in.ini = IniFile{};
+    CHECK(sb::savesFolder(in) == root / "My Games" / "Saves");
+    in.config.kind = InstallKind::ModOrganizer2;
+    in.profilePath = root / "profile";
+    writeFile(in.profilePath / "settings.ini", "[General]\nLocalSaves=false\n");
+    CHECK(sb::savesFolder(in) == root / "My Games" / "Saves");
+    writeFile(in.profilePath / "settings.ini", "[General]\nLocalSaves=true\n");
+    CHECK(sb::savesFolder(in) == in.profilePath / "saves");
 }
 
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is
