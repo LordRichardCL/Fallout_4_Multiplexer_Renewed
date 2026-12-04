@@ -2,6 +2,14 @@
 
 Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has the details of each.
 
+## 0.5.0-alpha
+
+- **Your saves are backed up before switching over:** Apply to Game copies your 5 newest saves (and their F4SE co-saves) to `My Games\Fallout4\Multiplexer Save Backups` before it changes your load order. The newest 5 backups are kept; a checkbox turns it off.
+- **Save and share your choices:** Conflicts → **Choices…** exports your conflict winners and patch plan choices to a file and imports them again, on this PC or another with the same mods. Every build also keeps a copy of the choices it was made with.
+- **A damaged results database fixes itself:** after a crash or power cut, the app sets the damaged file aside, makes a new one and puts your conflict winner choices back, and tells you. Before, every task failed until you deleted the file.
+- **The version shows its commit** (hover over it, bottom left), so a bug report names the exact code; releases list SHA-256 checksums.
+- **Safer reading of damaged mod files:** every file reader is now tested with damaged and random input on each change, which found and fixed two problems (a Starfield-style BA2 header and a damaged Papyrus script).
+
 ## 23 November 2026
 
 - **Updates keep the build cache:** after updating the app, a rescan and recompile reuse every part of the cache the update did not change (each part is checked against the code that produced it) instead of starting from nothing. The log says what was kept, what was recomputed and why.

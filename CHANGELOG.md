@@ -9,10 +9,10 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
-## Unreleased
+## 0.5.0-alpha (not yet tagged)
 
 Added
-- **The version names its source commit.** The app's version (hover over it, bottom left), `fo4mx version`, each build's `Multiplexer_Build.json` (`"app"`) and `Multiplexer_Run.txt`, support bundles and the logs say which commit the programs were built from (`0.4.0 alpha (commit abc1234def)`), so a report can be matched to the exact code.
+- **The version names its source commit.** The app's version (hover over it, bottom left), `fo4mx version`, each build's `Multiplexer_Build.json` (`"app"`) and `Multiplexer_Run.txt`, support bundles and the logs say which commit the programs were built from (`0.5.0 alpha (commit abc1234def)`), so a report can be matched to the exact code.
 - **Release checksums.** A version's release carries `SHA256SUMS.txt`, and its text ends with the zip's SHA-256 and how to check a download in PowerShell.
 - **Your choices in a file: export, import and a record with every build.** Conflicts → **Choices…** (or `fo4mx decisions <install> export|import <file>`) saves the winners when compiling and the patch plan's carry/keep choices as `Multiplexer_Decisions.json`, and applies such a file to this or another install, added to yours or replacing them. Choices are matched by plugin name and object ID, so they carry over to another load order with the same plugins; those naming plugins it does not have are kept and listed. Every export writes the choices it was made with beside `Multiplexer_Build.json`, with the plugins it excluded, so a build can be made again from them.
 - **Apply to Game backs up your newest saves first.** Before it switches the load order, it copies the 5 newest saves and their F4SE co-saves to `My Games\Fallout4\Multiplexer Save Backups\Before Apply <date time>` (the MO2 profile's own saves when it keeps them; the INI's `SLocalSavePath` is followed). The newest 5 backups are kept, an unchanged set is not copied twice, and a failed copy stops Apply before anything changes. A checkbox in the Apply dialog turns it off.
@@ -25,6 +25,8 @@ Fixed
 - **A version 3 BA2 header (Starfield's) overran a buffer** when read: its 12 extra bytes went into 8. Found by the fuzzer.
 - **A damaged Papyrus script could make the scan allocate gigabytes**: a call's argument count is now checked against the bytes left in the file. Found by the fuzzer.
 - **The 0.4.0-alpha programs report version 0.3.0** (the project version was not raised before tagging). CI now stops a version tag whose version differs from the project's.
+
+**Tested:** automated only so far. Every test passes on Linux and Windows CI and under AddressSanitizer/UndefinedBehaviorSanitizer; the fuzzer runs every parser on each push. The database recovery is tested with a database damaged at its header and deep in the file; the save backup with saves, co-saves, an MO2 profile's own saves and `SLocalSavePath`; choices files exported, imported (added and replacing) and rejected when damaged. Not yet run on the owner's PC: the **Choices…** button, the Apply to Game save backup and checkbox, and the start-up notice. No change to what a build writes, so the 0.4.0-alpha build results stand.
 
 ## 0.4.0-alpha (3 Dec 2026)
 
