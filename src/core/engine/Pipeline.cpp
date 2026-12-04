@@ -21,9 +21,13 @@
 #include "report/ReportGenerator.hpp"
 #include "util/IniFile.hpp"
 #include "util/Text.hpp"
+#include "util/Version.hpp"
 
 #include <algorithm>
 #include <fstream>
+#include <iterator>
+#include <map>
+#include <set>
 #include <unordered_set>
 
 #include <spdlog/spdlog.h>
@@ -702,6 +706,86 @@ size_t Pipeline::acceptAutomatic(std::optional<FormKey> record)
     }
     writeReviewState();
     return decided;
+}
+
+DecisionsFile Pipeline::decisions()
+{
+    DecisionsFile d;
+    d.app = versionString();
+    if (db_)
+        for (auto& [origin, id, winner] : db::DatabaseWriter(*db_).resolutionRows())
+            d.resolutions.push_back({origin, id, winner});
+    // The saved choices, also before an analysis has loaded them.
+    d.plan = (conflicts_ || planDecisionsPath().empty()) ? planDecisions_ : PlanDecisions::load(planDecisionsPath());
+    d.excludedPlugins = config_.analysis.excludedPlugins;
+    return d;
+}
+
+void Pipeline::exportDecisions(const std::filesystem::path& file)
+{
+    atomicWriteText(file, decisions().toJson());
+}
+
+DecisionsImport Pipeline::importDecisions(const std::filesystem::path& file, bool replace)
+{
+    std::ifstream in(file, std::ios::binary);
+    if (!in)
+        throw std::runtime_error("cannot read " + pathToUtf8(file));
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    const DecisionsFile incoming = DecisionsFile::fromJson(text);
+    DecisionsImport r;
+    std::set<std::string> unknown;
+    auto known = [&](const std::string& plugin) {
+        if (session_->scanned && !session_->findPlugin(plugin))
+            unknown.insert(plugin);
+    };
+    if (!db_ && !incoming.resolutions.empty())
+        throw std::runtime_error("conflict winner choices need the results database, which is not open");
+    if (db_) {
+        db::DatabaseWriter w(*db_);
+        db::Transaction tx(*db_);
+        if (replace)
+            w.clearResolutions();
+        std::map<std::pair<std::string, uint32_t>, std::string> saved;
+        for (auto& [origin, id, winner] : w.resolutionRows())
+            saved[{toLower(origin), id}] = toLower(winner);
+        for (const auto& c : incoming.resolutions) {
+            known(c.origin);
+            known(c.winner);
+            const auto it = saved.find({toLower(c.origin), c.objectId});
+            if (it == saved.end())
+                ++r.resolutionsAdded;
+            else if (it->second != toLower(c.winner))
+                ++r.resolutionsChanged;
+            else {
+                ++r.resolutionsSame;
+                continue;
+            }
+            w.saveResolution(c.origin, c.objectId, c.winner);
+        }
+        tx.commit();
+    }
+    PlanDecisions plan = replace ? PlanDecisions{} : decisions().plan;
+    for (const auto& [key, action] : incoming.plan.choices) {
+        known(key.substr(0, key.find(':')));
+        const auto it = plan.choices.find(key);
+        if (it == plan.choices.end())
+            ++r.planAdded;
+        else if (it->second != action)
+            ++r.planChanged;
+        else
+            ++r.planSame;
+        plan.choices[key] = action;
+    }
+    planDecisions_ = std::move(plan);
+    if (const auto path = planDecisionsPath(); !path.empty())
+        planDecisions_.save(path);
+    lastCompileInputs_.reset(); // the choices shape what is compiled
+    if (conflicts_)
+        plan_ = buildPatchPlan(*session_, *conflicts_, planDecisions_);
+    writeReviewState();
+    r.unknownPlugins.assign(unknown.begin(), unknown.end());
+    return r;
 }
 
 void Pipeline::writeReviewState()
@@ -1761,6 +1845,12 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
         } catch (const std::exception& e) {
             spdlog::warn("Could not write {}: {} (the build cannot be reopened after a restart)", buildrecord::kFile,
                          e.what());
+        }
+        // The choices it was made with, in a file that can be imported to make it again.
+        try {
+            exportDecisions((result.packageRoot.empty() ? result.directory : result.packageRoot) / DecisionsFile::kFile);
+        } catch (const std::exception& e) {
+            spdlog::warn("Could not write {}: {}", DecisionsFile::kFile, e.what());
         }
     }
     if (db_) {

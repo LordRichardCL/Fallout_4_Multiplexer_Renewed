@@ -9872,6 +9872,8 @@ TEST(archive_loader_lifts_the_list_limit)
         const auto rec = buildrecord::read(result.packageRoot);
         CHECK(rec.f4seArchiveLoader);
         CHECK_EQ(rec.app, versionString()); // which app build wrote it, with its source commit
+        // The choices it was made with, beside it.
+        CHECK(std::filesystem::is_regular_file(result.packageRoot / DecisionsFile::kFile));
         CHECK(rec.app.find(FO4MX_VERSION) == 0 && rec.app.find("(commit ") != std::string::npos);
         CHECK(std::string(buildCommit()).size() >= 7);
         auto marker = result.packageRoot / output::kRunMarker;
@@ -11230,6 +11232,76 @@ TEST(world_check_follows_exterior_previs_clusters)
     CHECK_EQ(changed, size_t(2));
     CHECK_EQ(missing, size_t(2));
     CHECK_EQ(r.findings.size(), size_t(4));
+}
+
+// Decisions files: the user's choices exported, imported into another install (added or replacing), with
+// plugins the load order does not have kept and named, and damaged files refused.
+TEST(decisions_export_and_import)
+{
+    auto root = buildInstall("decisions");
+    Pipeline p(configFor(root));
+    p.scan();
+    const auto file = root / "in.json";
+    writeFile(file, R"({"format": 1, "app": "test",
+        "resolutions": [{"plugin": "Fallout4.esm", "objectId": "000800", "winner": "ModA.esp"},
+                        {"plugin": "Elsewhere.esp", "objectId": "000801", "winner": "Elsewhere.esp"}],
+        "plan": [{"record": "Fallout4.esm:000800", "change": "DATA", "action": "carry"}],
+        "excludedPlugins": ["Big.esp"]})");
+    auto r = p.importDecisions(file);
+    CHECK_EQ(r.resolutionsAdded, size_t(2));
+    CHECK_EQ(r.planAdded, size_t(1));
+    CHECK_EQ(r.unknownPlugins.size(), size_t(1));
+    CHECK(r.summary().find("Elsewhere.esp") != std::string::npos);
+    // Again: nothing new.
+    r = p.importDecisions(file);
+    CHECK_EQ(r.resolutionsSame, size_t(2));
+    CHECK_EQ(r.planSame, size_t(1));
+    CHECK_EQ(r.resolutionsAdded + r.resolutionsChanged + r.planAdded + r.planChanged, size_t(0));
+
+    // Exported: the same choices, with the app version; the plan choices are saved for the next session too.
+    const auto out = root / "out.json";
+    p.exportDecisions(out);
+    const auto d = DecisionsFile::fromJson(slurpFile(out));
+    CHECK_EQ(d.app, versionString());
+    CHECK_EQ(d.resolutions.size(), size_t(2));
+    CHECK(std::find(d.resolutions.begin(), d.resolutions.end(),
+                    ResolutionChoice{"Fallout4.esm", 0x800, "ModA.esp"}) != d.resolutions.end());
+    CHECK(d.plan.find("Fallout4.esm:000800", "DATA") == PlanAction::CarryForward);
+    CHECK(PlanDecisions::load(p.planDecisionsPath()).find("Fallout4.esm:000800", "DATA") == PlanAction::CarryForward);
+
+    // Into another install, replacing its own choices.
+    auto root2 = buildInstall("decisions2");
+    Pipeline q(configFor(root2));
+    q.scan();
+    writeFile(root2 / "mine.json", R"({"format": 1, "resolutions": [{"plugin": "Fallout4.esm", "objectId": "000900",
+        "winner": "ModA.esp"}], "plan": []})");
+    q.importDecisions(root2 / "mine.json");
+    r = q.importDecisions(out, true);
+    CHECK_EQ(r.resolutionsAdded, size_t(2));
+    const auto after = q.decisions();
+    CHECK_EQ(after.resolutions.size(), size_t(2)); // its own 000900 choice was cleared
+    CHECK_EQ(after.plan.choices.size(), size_t(1));
+    // A changed winner is counted as changed.
+    writeFile(root2 / "change.json", R"({"format": 1, "resolutions": [{"plugin": "Fallout4.esm", "objectId": "000800",
+        "winner": "Fallout4.esm"}]})");
+    r = q.importDecisions(root2 / "change.json");
+    CHECK_EQ(r.resolutionsChanged, size_t(1));
+
+    // Damaged or foreign files are refused, and nothing is changed.
+    for (const char* bad : {"{}", "not json", R"({"format": 2, "resolutions": []})",
+                            R"({"format": 1, "resolutions": [{"plugin": "A.esp", "objectId": "zz", "winner": "A.esp"}]})",
+                            R"({"format": 1, "resolutions": [], "plan": [{"record": "A.esp:000800", "change": "X",
+                                "action": "maybe"}]})"}) {
+        writeFile(root2 / "bad.json", bad);
+        bool threw = false;
+        try {
+            q.importDecisions(root2 / "bad.json");
+        } catch (const std::exception&) {
+            threw = true;
+        }
+        CHECK(threw);
+    }
+    CHECK_EQ(q.decisions().resolutions.size(), size_t(2));
 }
 
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is

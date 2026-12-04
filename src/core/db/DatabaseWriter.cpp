@@ -747,6 +747,21 @@ void DatabaseWriter::clearResolution(const std::string& originPlugin, uint32_t o
         .run();
 }
 
+std::vector<std::tuple<std::string, uint32_t, std::string>> DatabaseWriter::resolutionRows()
+{
+    std::vector<std::tuple<std::string, uint32_t, std::string>> out;
+    auto st = db_.prepare(
+        "SELECT origin_plugin, object_id, winner_plugin FROM UserResolutions ORDER BY origin_plugin, object_id");
+    while (st.step())
+        out.emplace_back(st.columnText(0), static_cast<uint32_t>(st.columnInt(1)), st.columnText(2));
+    return out;
+}
+
+void DatabaseWriter::clearResolutions()
+{
+    db_.exec("DELETE FROM UserResolutions");
+}
+
 std::unordered_map<uint64_t, PluginIndex> DatabaseWriter::loadResolutions(const Session& session)
 {
     std::unordered_map<uint64_t, PluginIndex> out;

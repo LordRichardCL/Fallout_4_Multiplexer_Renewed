@@ -168,6 +168,8 @@ Select a record to see the override chain and a grid of every field per plugin:
 
 **Winner when compiling** lets you force one plugin's version of the record. The choice is stored in the database and survives rescans.
 
+**Choices…** saves your choices to a file or applies one: the winners when compiling and the compatibility patch plan's carry/keep choices (`Multiplexer_Decisions.json`). Use it to keep them safe before a reinstall, to move them to another PC or profile, or to share them with someone who uses the same mods. *Import choices (add to mine)* adds the file's choices to yours (a choice for the same record is replaced); *(replace mine)* clears yours first. Choices are matched by plugin name and the record's object ID, not load order position, so a file applies to another load order with the same plugins; choices for plugins you do not have are kept and listed, and apply once those plugins are there. Patch plan choices apply at once, winners at the next Analyse. Every export writes the choices it was made with into its folder as `Multiplexer_Decisions.json` (with the plugins excluded from that build, for reference), so a build can be made again from them. The command line does the same: `fo4mx decisions <install> export <file>` and `fo4mx decisions <install> import <file> [--replace]`.
+
 Reviewing what waits for you:
 
 - **The card at the top** says how many records wait for your choice (changes by other mods that the app will not carry on its own) and how many have your choices saved. **Review Them** lists only the waiting records and opens the first; **Accept Automatic for All** accepts every one of them after asking.

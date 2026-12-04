@@ -6,6 +6,7 @@
 #include "engine/PatchPlan.hpp"
 #include "assets/AssetScanner.hpp"
 #include "db/Database.hpp"
+#include "engine/Decisions.hpp"
 #include "engine/AssetTracer.hpp"
 #include "engine/AutoMerger.hpp"
 #include "engine/CacheVersions.hpp"
@@ -162,6 +163,14 @@ public:
     // recorded as "keep the winner's value", which is what compiling does with an undecided change, so the build
     // stays the same and the records no longer wait. Saved once; returns how many changes were decided.
     size_t acceptAutomatic(std::optional<FormKey> record = std::nullopt);
+    // The user's choices (conflict winners, patch plan choices, excluded plugins) as a decisions file
+    // (engine/Decisions.hpp), written into every export and exported or imported on demand.
+    DecisionsFile decisions();
+    void exportDecisions(const std::filesystem::path& file);
+    // Applies a decisions file: its choices are added to the saved ones (`replace`: the saved ones are cleared
+    // first). Plan choices take effect at once; conflict winners at the next Analyse. Throws on a file that does
+    // not read.
+    DecisionsImport importDecisions(const std::filesystem::path& file, bool replace = false);
     const DependencyReport* dependencies() const { return dependencies_ ? &*dependencies_ : nullptr; }
     const CompiledOutput* compiledOutput() const { return compiled_ ? &*compiled_ : nullptr; }
     const ValidationReport* validation() const { return validation_ ? &*validation_ : nullptr; }

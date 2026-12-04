@@ -21,6 +21,7 @@
 #include "diagnostics/SaveGame.hpp"
 #include "diagnostics/StartupCheck.hpp"
 #include "engine/CompilationEngine.hpp"
+#include "engine/Decisions.hpp"
 #include "esp/FieldDecoder.hpp"
 #include "esp/PluginFile.hpp"
 #include "esp/PrevisFile.hpp"
@@ -191,6 +192,10 @@ void fuzzLogs(const Bytes& b)
         (void)json::Value::parse(t);
     } catch (const std::exception&) {
     }
+    try {
+        (void)DecisionsFile::fromJson(t);
+    } catch (const std::exception&) {
+    }
 }
 
 // ---- Seeds ------------------------------------------------------------------------------------------------
@@ -354,6 +359,9 @@ std::vector<Bytes> logSeeds()
              "loaded correctly (handle 3)\n00 Fallout4.esm\nFE 001 Light.esl\n"),
         text("FalloutHandleCapRaise 1.0.2 loaded\nSUCCESS: reference-handle slots raised 2,097,152 -> 4,194,304\n"
              "[12:00:00] handle usage: inUse=2039086/4194304 free=2155218 aboveVanilla=0\nABORT: test\n"),
+        text("{\"format\": 1, \"app\": \"x\", \"resolutions\": [{\"plugin\": \"A.esp\", \"objectId\": \"000800\", "
+             "\"winner\": \"B.esp\"}], \"plan\": [{\"record\": \"A.esp:000800\", \"change\": \"DATA\", \"action\": "
+             "\"carry\"}], \"excludedPlugins\": [\"C.esp\"]}"),
         text("{\"format\": 1, \"run\": \"Out\", \"outputs\": [{\"name\": \"A.esp\", \"size\": \"0010\"}], \"x\": [1.5e3,"
              " true, null, \"\\u00e9\\n\"]}"),
     };

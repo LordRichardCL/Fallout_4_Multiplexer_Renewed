@@ -10,6 +10,8 @@
 #include "engine/InactivePreview.hpp"
 #include "engine/Session.hpp"
 #include "engine/ValidationEngine.hpp"
+
+#include <tuple>
 #include "util/Progress.hpp"
 
 #include <optional>
@@ -51,6 +53,9 @@ public:
     void saveResolution(const std::string& originPlugin, uint32_t objectId, const std::string& winnerPlugin);
     void clearResolution(const std::string& originPlugin, uint32_t objectId);
     std::unordered_map<uint64_t, PluginIndex> loadResolutions(const Session& session);
+    // Every saved resolution as stored: origin plugin, object ID, winner (by name, sorted).
+    std::vector<std::tuple<std::string, uint32_t, std::string>> resolutionRows();
+    void clearResolutions();
 
 private:
     void writePlugins(const Session& session);

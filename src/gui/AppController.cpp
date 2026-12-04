@@ -630,6 +630,34 @@ bool AppController::setPlanDecision(const QString& originPlugin, quint32 objectI
     return true;
 }
 
+QString AppController::exportDecisions(const QString& file)
+{
+    if (busy_ || !pipeline_)
+        return "a task is running";
+    try {
+        pipeline_->exportDecisions(fo4mx::utf8ToPath(ss(file)));
+    } catch (const std::exception& e) {
+        return QString::fromStdString(e.what());
+    }
+    return {};
+}
+
+QString AppController::importDecisions(const QString& file, bool replace, QString* summary)
+{
+    if (busy_ || !pipeline_)
+        return "a task is running";
+    try {
+        const auto r = pipeline_->importDecisions(fo4mx::utf8ToPath(ss(file)), replace);
+        if (summary)
+            *summary = QString::fromStdString(r.summary());
+    } catch (const std::exception& e) {
+        return QString::fromStdString(e.what());
+    }
+    reopenDatabase();
+    emit dataChanged();
+    return {};
+}
+
 int AppController::acceptAutomatic(const QString& originPlugin, quint32 objectId)
 {
     if (busy_ || !pipeline_ || !pipeline_->patchPlan())

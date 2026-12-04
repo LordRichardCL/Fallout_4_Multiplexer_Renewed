@@ -6,6 +6,9 @@
 #include "widgets/Widgets.hpp"
 
 #include <QComboBox>
+#include <QDir>
+#include <QFileDialog>
+#include <QStandardPaths>
 #include <QMenu>
 #include <QCompleter>
 #include <QFrame>
@@ -131,6 +134,49 @@ ConflictsPage::ConflictsPage(AppController* app, QWidget* parent) : Page(app, pa
     bulkWinner_->setMenu(bulkMenu);
     connect(makeWin, &QAction::triggered, this, [this] { chooseWinnerForListed(false); });
     connect(backAuto, &QAction::triggered, this, [this] { chooseWinnerForListed(true); });
+    auto* choices = makeButton("Choices…", nullptr, "export");
+    choices->setToolTip("Save your choices (winners when compiling, patch plan choices) as a file to keep or share, "
+                        "or apply such a file. Every export writes one too: Multiplexer_Decisions.json.");
+    auto* choicesMenu = new QMenu(choices);
+    auto* exportChoices = choicesMenu->addAction("Export choices…");
+    auto* importChoices = choicesMenu->addAction("Import choices (add to mine)…");
+    auto* replaceChoices = choicesMenu->addAction("Import choices (replace mine)…");
+    choices->setMenu(choicesMenu);
+    connect(exportChoices, &QAction::triggered, this, [this] {
+        const QString file = QFileDialog::getSaveFileName(
+            this, "Export choices",
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + "/Multiplexer_Decisions.json",
+            "Decisions (*.json)");
+        if (file.isEmpty())
+            return;
+        if (const QString why = app_->exportDecisions(file); !why.isEmpty())
+            QMessageBox::warning(this, "Export choices", "Not saved: " + why);
+        else
+            QMessageBox::information(this, "Export choices", "Saved to " + QDir::toNativeSeparators(file) + ".");
+    });
+    auto importFrom = [this](bool replace) {
+        const QString file = QFileDialog::getOpenFileName(
+            this, replace ? "Import choices (replace mine)" : "Import choices",
+            QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation), "Decisions (*.json)");
+        if (file.isEmpty())
+            return;
+        if (replace &&
+            QMessageBox::question(this, "Import choices",
+                                  "Your saved winners and patch plan choices are cleared first, then the file's are "
+                                  "applied. Continue?") != QMessageBox::Yes)
+            return;
+        QString summary;
+        if (const QString why = app_->importDecisions(file, replace, &summary); !why.isEmpty()) {
+            QMessageBox::warning(this, "Import choices", "Not imported: " + why);
+            return;
+        }
+        QMessageBox::information(this, "Import choices",
+                                 summary + "\n\nPatch plan choices apply now; winners when compiling apply at the "
+                                           "next Analyse.");
+        reloadKeepingSelection();
+    };
+    connect(importChoices, &QAction::triggered, this, [importFrom] { importFrom(false); });
+    connect(replaceChoices, &QAction::triggered, this, [importFrom] { importFrom(true); });
     acceptAll_ = makeButton("Accept Automatic for All", nullptr, "check");
     acceptAll_->setToolTip("Every change still waiting for your choice keeps the winning plugin's value, as compiling "
                            "does anyway, and stops waiting. Choices you already made are kept.");
@@ -163,6 +209,7 @@ ConflictsPage::ConflictsPage(AppController* app, QWidget* parent) : Page(app, pa
     filters->addWidget(bulkWinner_);
     filters->addStretch();
     filters->addWidget(clear);
+    filters->addWidget(choices);
     l->addLayout(filters);
 
     auto* split = new QSplitter(Qt::Vertical);

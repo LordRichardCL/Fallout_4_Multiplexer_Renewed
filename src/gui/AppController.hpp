@@ -130,6 +130,10 @@ public:
     // originPlugin empty): they keep the winner's values, as compiling does, and stop waiting. Returns how many
     // changes were decided, or -1 when it cannot run now (a task is running, or Analyse has not run).
     int acceptAutomatic(const QString& originPlugin = {}, quint32 objectId = 0);
+    // The user's choices as Multiplexer_Decisions.json (engine/Decisions.hpp). Empty on success, else why not.
+    QString exportDecisions(const QString& file);
+    // Applies a decisions file; `summary` says what changed. Empty on success, else why not.
+    QString importDecisions(const QString& file, bool replace, QString* summary);
 
     // Apply to Game, in two steps: what it will do (nothing changes yet), then doing it.
     struct ApplyPreview {

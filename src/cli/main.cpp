@@ -60,6 +60,11 @@ Usage:
                  change (ids as listed, or from the Conflict Report's JSON) first.
                  Choices are saved next to the database. Nothing is written
   fo4mx compile  <install> [--db FILE] [compile options] [--dry-run]
+  fo4mx decisions <install> export <file.json> | import <file.json> [--replace]
+                 your choices (conflict winners, patch plan choices; excluded
+                 plugins for reference) as Multiplexer_Decisions.json, to keep,
+                 share or apply to another install. Every export writes one too.
+                 Import adds to the saved choices (--replace: clears them first)
   fo4mx check-definitions <install> [--types ARMA,MGEF,...]
                  decode every record of the supported types in the load order
                  and report layouts that look wrong
@@ -236,7 +241,7 @@ struct Args {
 
 Args parseArgs(int argc, char** argv)
 {
-    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--no-cache",
+    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache",
                                                    "--diagnostic-recorder", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished",
                                                    "--yes", "--verbose", "-v"};
@@ -1037,6 +1042,22 @@ int cmdPipeline(const Args& a)
         return p.changes().status == BuildStatus::RequiresRebuild ? 3 : 0;
     }
     p.scan(progress);
+    if (a.command == "decisions") {
+        if (a.positional.size() < 2 || (a.positional[0] != "export" && a.positional[0] != "import"))
+            throw std::runtime_error("decisions: export <file.json> or import <file.json> [--replace] required");
+        const auto file = utf8ToPath(a.positional[1]);
+        if (a.positional[0] == "export") {
+            p.exportDecisions(file);
+            const auto d = p.decisions();
+            std::printf("Wrote %s: %zu conflict winner choice(s), %zu patch plan choice(s)\n", a.positional[1].c_str(),
+                        d.resolutions.size(), d.plan.choices.size());
+        } else {
+            const auto r = p.importDecisions(file, a.has("--replace"));
+            std::printf("Imported %s: %s\nConflict winner choices apply at the next analyse.\n", a.positional[1].c_str(),
+                        r.summary().c_str());
+        }
+        return 0;
+    }
     if (a.command == "references") {
         if (a.positional.size() < 2)
             throw std::runtime_error("references: <plugin> <formid> required (with the install options)");
@@ -1287,7 +1308,8 @@ int main(int argc, char** argv)
         if (a.command == "clean-outputs")
             return cmdCleanOutputs(a);
         if (a.command == "scan" || a.command == "analyse" || a.command == "analyze" || a.command == "plan" || a.command == "compile" ||
-            a.command == "status" || a.command == "check-definitions" || a.command == "references")
+            a.command == "status" || a.command == "check-definitions" || a.command == "references" ||
+            a.command == "decisions")
             return cmdPipeline(a);
         std::fprintf(stderr, "Unknown command '%s'\n\n%s", a.command.c_str(), kUsage);
         return 1;
