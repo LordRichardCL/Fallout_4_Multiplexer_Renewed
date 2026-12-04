@@ -20,6 +20,7 @@
 #include "util/Log.hpp"
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
+#include "engine/DatabaseRecovery.hpp"
 
 #include <QMetaObject>
 #include <QCoreApplication>
@@ -96,6 +97,24 @@ AppController::AppController(QObject* parent) : QObject(parent), progress_(std::
     log::addSink(sink);
     logSink_ = sink;
     loadSettings();
+    checkDatabase();
+}
+
+void AppController::checkDatabase()
+{
+    try {
+        if (const auto check = fo4mx::checkResultsDatabase(activeDatabase_); check.recovered)
+            databaseNotice_ = QString::fromStdString(check.notice());
+    } catch (const std::exception& e) {
+        databaseNotice_ = QString::fromStdString(e.what());
+    }
+}
+
+QString AppController::takeDatabaseNotice()
+{
+    QString n = databaseNotice_;
+    databaseNotice_.clear();
+    return n;
 }
 
 AppController::~AppController()
@@ -450,8 +469,10 @@ void AppController::saveSettings()
     activeDatabase_ = config_.databasePath;
     if (pipeline_ && !busy_)
         ensurePipeline(false);
-    if (databaseChanged)
+    if (databaseChanged) {
+        checkDatabase();
         reopenDatabase();
+    }
     setUnsaved(false);
     emit settingsChanged();
 }
@@ -578,6 +599,8 @@ void AppController::saveResolution(const QString& originPlugin, quint32 objectId
         if (o && w)
             pipeline_->config().compile.forcedWinners[FormKey{o->index, objectId}.packed()] = w->index;
     }
+    if (pipeline_)
+        pipeline_->backupDecisions(); // put back if the database is ever damaged
 }
 
 void AppController::saveResolutions(const QVector<QPair<QString, quint32>>& records, const QString& winnerPlugin)
@@ -595,6 +618,8 @@ void AppController::saveResolutions(const QVector<QPair<QString, quint32>>& reco
             if (auto o = s.findPlugin(ss(origin)); o && win)
                 pipeline_->config().compile.forcedWinners[FormKey{o->index, objectId}.packed()] = win->index;
     }
+    if (pipeline_)
+        pipeline_->backupDecisions(); // put back if the database is ever damaged
 }
 
 void AppController::clearResolutions(const QVector<QPair<QString, quint32>>& records)
@@ -611,6 +636,8 @@ void AppController::clearResolutions(const QVector<QPair<QString, quint32>>& rec
             if (auto o = s.findPlugin(ss(origin)))
                 pipeline_->config().compile.forcedWinners.erase(FormKey{o->index, objectId}.packed());
     }
+    if (pipeline_)
+        pipeline_->backupDecisions(); // put back if the database is ever damaged
 }
 
 bool AppController::setPlanDecision(const QString& originPlugin, quint32 objectId, const QString& changeId, int action)
@@ -684,6 +711,8 @@ void AppController::clearResolution(const QString& originPlugin, quint32 objectI
         if (auto o = s.findPlugin(ss(originPlugin)))
             pipeline_->config().compile.forcedWinners.erase(FormKey{o->index, objectId}.packed());
     }
+    if (pipeline_)
+        pipeline_->backupDecisions(); // put back if the database is ever damaged
 }
 
 void AppController::ensurePipeline(bool fresh)

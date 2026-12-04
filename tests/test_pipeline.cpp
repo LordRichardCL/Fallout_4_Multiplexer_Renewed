@@ -11,6 +11,7 @@
 #include "engine/AutoMerger.hpp"
 #include "util/Json.hpp"
 #include "util/Version.hpp"
+#include "engine/DatabaseRecovery.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include "engine/SwitchBack.hpp"
 #include "db/DatabaseWriter.hpp"
@@ -11302,6 +11303,50 @@ TEST(decisions_export_and_import)
         CHECK(threw);
     }
     CHECK_EQ(q.decisions().resolutions.size(), size_t(2));
+}
+
+// A damaged results database is set aside and made anew at the next open, with the user's conflict winner
+// choices put back from the decisions backup; a sound one is left alone.
+TEST(damaged_results_database_is_recreated_with_the_choices)
+{
+    auto root = buildInstall("dbrecovery");
+    const auto dbFile = root / "test.sqlite";
+    writeFile(root / "in.json", R"({"format": 1, "resolutions": [
+        {"plugin": "Fallout4.esm", "objectId": "000800", "winner": "ModA.esp"},
+        {"plugin": "Fallout4.esm", "objectId": "000801", "winner": "ModA.esp"}]})");
+    {
+        Pipeline p(configFor(root));
+        p.scan();
+        p.importDecisions(root / "in.json");
+        CHECK(p.databaseNotice().empty());
+    }
+    CHECK(std::filesystem::is_regular_file(decisionsBackupPath(dbFile)));
+    // A sound database: nothing happens.
+    CHECK(!checkResultsDatabase(dbFile).recovered);
+    CHECK(!checkResultsDatabase(root / "none.sqlite").recovered);
+
+    // Damage the file's header (as a crash while writing can).
+    {
+        std::fstream f(dbFile, std::ios::in | std::ios::out | std::ios::binary);
+        const std::string junk(100, 'x');
+        f.write(junk.data(), std::streamsize(junk.size()));
+    }
+    {
+        Pipeline p(configFor(root));
+        p.scan();
+        CHECK(p.databaseNotice().find("damaged") != std::string::npos);
+        CHECK(p.databaseNotice().find("2 conflict winner choice(s)") != std::string::npos);
+        CHECK(p.databaseNotice().find("decisions backup") != std::string::npos);
+        const auto d = p.decisions();
+        CHECK_EQ(d.resolutions.size(), size_t(2));
+        auto aside = dbFile;
+        aside += ".unreadable";
+        CHECK(std::filesystem::is_regular_file(aside)); // kept, never deleted
+        p.analyse(); // the new database works
+    }
+    CHECK(isDatabaseDamage("step failed: database disk image is malformed"));
+    CHECK(isDatabaseDamage("cannot open database x: file is not a database"));
+    CHECK(!isDatabaseDamage("step failed: database is locked"));
 }
 
 // Dialogue under load tiers: a quest's scenes and topics are found through their quest's group, so each is

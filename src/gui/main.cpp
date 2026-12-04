@@ -25,6 +25,7 @@
 #include <QTableView>
 #include <QTabWidget>
 #include <QScrollArea>
+#include <QMessageBox>
 #include <QTimer>
 
 namespace {
@@ -289,6 +290,8 @@ int main(int argc, char** argv)
     window.show();
     if (args.isSet("screenshots"))
         return runScreenshots(controller, window, args);
+    if (const QString notice = controller.takeDatabaseNotice(); !notice.isEmpty())
+        QMessageBox::warning(&window, "Results database", notice);
     QTimer::singleShot(400, &controller, &gui::AppController::checkOnStartup);
     return app.exec();
 }

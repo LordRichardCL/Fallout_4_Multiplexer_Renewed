@@ -171,6 +171,11 @@ public:
     // first). Plan choices take effect at once; conflict winners at the next Analyse. Throws on a file that does
     // not read.
     DecisionsImport importDecisions(const std::filesystem::path& file, bool replace = false);
+    // Writes the choices to the decisions backup beside the database (engine/DatabaseRecovery.hpp), which puts
+    // them back if the database is ever damaged. Called after every change to them; never throws.
+    void backupDecisions();
+    // What opening the results database found ("" normally; see checkResultsDatabase).
+    const std::string& databaseNotice() const { return databaseNotice_; }
     const DependencyReport* dependencies() const { return dependencies_ ? &*dependencies_ : nullptr; }
     const CompiledOutput* compiledOutput() const { return compiled_ ? &*compiled_ : nullptr; }
     const ValidationReport* validation() const { return validation_ ? &*validation_ : nullptr; }
@@ -260,6 +265,7 @@ private:
 
     PipelineConfig config_;
     std::unique_ptr<Session> session_;
+    std::string databaseNotice_;
     std::unique_ptr<db::Database> db_;
     std::optional<ConflictReport> conflicts_;
     std::optional<PatchPlan> plan_;

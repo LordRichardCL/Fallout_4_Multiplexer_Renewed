@@ -18,6 +18,7 @@
 
 #include "db/DatabaseWriter.hpp"
 #include "engine/CleaningEngine.hpp"
+#include "engine/DatabaseRecovery.hpp"
 #include "report/ReportGenerator.hpp"
 #include "util/IniFile.hpp"
 #include "util/Text.hpp"
@@ -56,6 +57,9 @@ void Pipeline::openDatabase()
 {
     if (config_.databasePath.empty() || db_)
         return;
+    // A damaged file is set aside and made anew, the user's choices put back (engine/DatabaseRecovery.hpp).
+    if (const auto check = checkResultsDatabase(config_.databasePath); check.recovered)
+        databaseNotice_ = check.notice();
     db_ = std::make_unique<db::Database>(config_.databasePath);
     db::DatabaseWriter(*db_).initSchema();
 }
@@ -650,6 +654,7 @@ void Pipeline::analyse(ProgressSink& progress)
     writeReviewState();
     if (db_)
         db::DatabaseWriter(*db_).writeAutoMerge(*session_, autoMerge(), nullptr);
+    backupDecisions();
 }
 
 std::string Pipeline::analysisInputsKey()
@@ -681,6 +686,7 @@ void Pipeline::setPlanDecision(FormKey record, const std::string& changeId, std:
     if (conflicts_)
         plan_ = buildPatchPlan(*session_, *conflicts_, planDecisions_);
     writeReviewState();
+    backupDecisions();
 }
 
 size_t Pipeline::acceptAutomatic(std::optional<FormKey> record)
@@ -703,6 +709,7 @@ size_t Pipeline::acceptAutomatic(std::optional<FormKey> record)
         if (const auto path = planDecisionsPath(); !path.empty())
             planDecisions_.save(path);
         plan_ = buildPatchPlan(*session_, *conflicts_, planDecisions_);
+        backupDecisions();
     }
     writeReviewState();
     return decided;
@@ -724,6 +731,17 @@ DecisionsFile Pipeline::decisions()
 void Pipeline::exportDecisions(const std::filesystem::path& file)
 {
     atomicWriteText(file, decisions().toJson());
+}
+
+void Pipeline::backupDecisions()
+{
+    if (config_.databasePath.empty())
+        return;
+    try {
+        atomicWriteText(decisionsBackupPath(config_.databasePath), decisions().toJson());
+    } catch (const std::exception& e) {
+        spdlog::warn("Could not write the decisions backup: {}", e.what());
+    }
 }
 
 DecisionsImport Pipeline::importDecisions(const std::filesystem::path& file, bool replace)
@@ -785,6 +803,7 @@ DecisionsImport Pipeline::importDecisions(const std::filesystem::path& file, boo
         plan_ = buildPatchPlan(*session_, *conflicts_, planDecisions_);
     writeReviewState();
     r.unknownPlugins.assign(unknown.begin(), unknown.end());
+    backupDecisions();
     return r;
 }
 

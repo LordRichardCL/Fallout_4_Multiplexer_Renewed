@@ -132,6 +132,8 @@ public:
     int acceptAutomatic(const QString& originPlugin = {}, quint32 objectId = 0);
     // The user's choices as Multiplexer_Decisions.json (engine/Decisions.hpp). Empty on success, else why not.
     QString exportDecisions(const QString& file);
+    // What the start-up check of the results database did (a damaged file set aside and made anew): shown once.
+    QString takeDatabaseNotice();
     // Applies a decisions file; `summary` says what changed. Empty on success, else why not.
     QString importDecisions(const QString& file, bool replace, QString* summary);
 
@@ -212,6 +214,8 @@ signals:
     void unsavedSettingsChanged(bool unsaved);
 
 private:
+    void checkDatabase();
+    QString databaseNotice_;
     std::filesystem::path switchBackDirectory() const;
     void runTask(const QString& name, std::function<QString(fo4mx::ProgressSink&)> work);
     void ensurePipeline(bool fresh);

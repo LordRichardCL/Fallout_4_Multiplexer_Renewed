@@ -100,6 +100,7 @@ add_library(fo4mx_core STATIC
     engine/Compatibility.cpp
     engine/PatchPlan.cpp
     engine/Decisions.cpp
+    engine/DatabaseRecovery.cpp
     engine/PostCompilation.cpp
     engine/ReferenceIndex.cpp
     engine/ReferenceScanner.cpp
