@@ -739,6 +739,11 @@ private slots:
             fo4mx::db::Database db(gui::toPath(dbPath()));
             db.exec("INSERT INTO Snapshots (kind, created, data) VALUES ('build', 1, '{}')");
         }
+        // The app's own write (Apply to Game, Switch Back): not offered.
+        write("*Weapons.esp\n*Own.esp\n");
+        app_->noteOwnWrites();
+        QTest::qWait(5500);
+        QVERIFY(!suggested.contains(true));
         // Off (the default): Pre-Check is offered, nothing runs.
         write("*Weapons.esp\n");
         QTRY_VERIFY_WITH_TIMEOUT(suggested.contains(true), 10000);

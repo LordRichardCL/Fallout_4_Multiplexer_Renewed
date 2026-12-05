@@ -1,4 +1,6 @@
 #pragma once
+#include <QElapsedTimer>
+#include <optional>
 #include <QTimer>
 #include <QFileSystemWatcher>
 
@@ -64,6 +66,9 @@ public:
     // Off by default: the status bar then offers a Pre-Check button instead (preCheckSuggested).
     bool autoPreCheck() const;
     void setAutoPreCheck(bool on);
+    // The app itself just wrote watched files (Apply to Game, Switch Back, Export): the change events they cause
+    // in the next few seconds are not the user's, so they do not offer Pre-Check.
+    void noteOwnWrites();
     // Also preview inactive plugins when scanning (saved at once).
     bool previewInactive() const { return config_.scan.previewInactive; }
     void setPreviewInactive(bool preview);
@@ -250,6 +255,9 @@ private:
     void watchedChange(const QString& path);
     void autoCheck();
     void changesSettled(); // a watched file changed and the writes have settled
+    QElapsedTimer ownWrites_; // noteOwnWrites
+    // Where the saves are, for the backup before Apply to Game and Switch Back (the scanned install, else read).
+    std::optional<fo4mx::ResolvedInstall> currentInstall() const;
     bool hasBuild() const;
     QString lastMessage_;
     QString appBuild_;

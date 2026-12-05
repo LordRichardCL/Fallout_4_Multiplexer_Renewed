@@ -35,17 +35,33 @@ std::string stamp(std::time_t t)
     return buf;
 }
 
-// Backup folders, oldest first (their names sort by date).
+// The "YYYY-MM-DD HHMMSS" in a backup folder's name (after "Before Apply " or "Before Switch Back "), with what
+// follows it (" (2)"), so backups of either kind sort by date.
+std::string dateKey(const std::string& name)
+{
+    for (size_t i = 0; i + 17 <= name.size(); ++i) {
+        const auto d = [&](size_t k) { return name[i + k] >= '0' && name[i + k] <= '9'; };
+        if (d(0) && d(1) && d(2) && d(3) && name[i + 4] == '-' && d(5) && d(6) && name[i + 7] == '-' && d(8) && d(9) &&
+            name[i + 10] == ' ' && d(11) && d(12) && d(13) && d(14) && d(15) && d(16))
+            return name.substr(i);
+    }
+    return name;
+}
+
+// Backup folders, oldest first.
 std::vector<fs::path> backups(const fs::path& root)
 {
-    std::vector<fs::path> out;
+    std::vector<std::pair<std::string, fs::path>> found;
     std::error_code ec;
     for (const auto& e : fs::directory_iterator(root, ec)) {
         const auto name = pathToUtf8(e.path().filename());
         if (e.is_directory(ec) && name.rfind(kPrefix, 0) == 0 && !iendsWith(name, ".tmp"))
-            out.push_back(e.path());
+            found.emplace_back(dateKey(name), e.path());
     }
-    std::sort(out.begin(), out.end());
+    std::sort(found.begin(), found.end());
+    std::vector<fs::path> out;
+    for (auto& [key, path] : found)
+        out.push_back(std::move(path));
     return out;
 }
 
@@ -132,12 +148,12 @@ Plan plan(const fs::path& folder, const fs::path& root, size_t count)
     return p;
 }
 
-Result run(const Plan& plan, const fs::path& root, size_t keep, std::time_t now)
+Result run(const Plan& plan, const fs::path& root, size_t keep, std::time_t now, const std::string& what)
 {
     Result r;
     if (plan.files.empty() || !plan.alreadyIn.empty())
         return r;
-    std::string name = kPrefix + stamp(now);
+    std::string name = kPrefix + what + " " + stamp(now);
     fs::path folder = root / utf8ToPath(name);
     for (int n = 2; fs::exists(folder); ++n)
         folder = root / utf8ToPath(name + " (" + std::to_string(n) + ")");

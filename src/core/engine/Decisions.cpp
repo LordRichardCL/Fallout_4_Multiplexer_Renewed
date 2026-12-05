@@ -10,10 +10,11 @@ namespace fo4mx {
 
 namespace {
 
-std::string hex8(uint32_t v)
+// An object ID: the record's number within its defining plugin, without a load order index (6 digits).
+std::string hex6(uint32_t v)
 {
     char b[12];
-    std::snprintf(b, sizeof(b), "%08X", v);
+    std::snprintf(b, sizeof(b), "%06X", v & 0xFFFFFFu);
     return b;
 }
 
@@ -28,7 +29,7 @@ std::string DecisionsFile::toJson() const
     for (const auto& r : resolutions) {
         json::Value v;
         v.set("plugin", r.origin);
-        v.set("objectId", hex8(r.objectId));
+        v.set("objectId", hex6(r.objectId));
         v.set("winner", r.winner);
         res.push(v);
     }
@@ -69,7 +70,8 @@ DecisionsFile DecisionsFile::fromJson(std::string_view text)
         char* end = nullptr;
         const unsigned long n = std::strtoul(id.c_str(), &end, 16);
         if (r.origin.empty() || r.winner.empty() || id.empty() || !end || *end || n > 0xFFFFFFul)
-            throw std::runtime_error("a resolution is incomplete or its object ID is not 6 hexadecimal digits: " +
+            throw std::runtime_error("a resolution is incomplete or its object ID is not a hexadecimal object ID of at most 6 digits "
+                                     "(leading zeros allowed, no load order index): " +
                                      r.origin + " " + id + " -> " + r.winner);
         r.objectId = static_cast<uint32_t>(n);
         d.resolutions.push_back(std::move(r));

@@ -11278,6 +11278,12 @@ TEST(decisions_export_and_import)
     CHECK(std::find(d.resolutions.begin(), d.resolutions.end(),
                     ResolutionChoice{"Fallout4.esm", 0x800, "ModA.esp"}) != d.resolutions.end());
     CHECK(d.plan.find("Fallout4.esm:000800", "DATA") == PlanAction::CarryForward);
+    // Object IDs are written as 6 digits (no load order index); files with 8 (written by 0.5.0 before this) read.
+    const std::string written = slurpFile(out);
+    CHECK(written.find("\"000800\"") != std::string::npos);
+    CHECK(written.find("\"00000800\"") == std::string::npos);
+    CHECK_EQ(DecisionsFile::fromJson(R"({"format": 1, "resolutions": [{"plugin": "A.esp", "objectId": "00000626",
+        "winner": "B.esp"}]})").resolutions.at(0).objectId, 0x626u);
     CHECK(PlanDecisions::load(p.planDecisionsPath()).find("Fallout4.esm:000800", "DATA") == PlanAction::CarryForward);
 
     // Into another install, replacing its own choices.
@@ -11445,6 +11451,18 @@ TEST(apply_backs_up_the_newest_saves)
         kept += e.is_directory() ? 1 : 0;
     CHECK_EQ(kept, size_t(3));
     CHECK(std::filesystem::is_regular_file(r.folder / "Save13_Player.fos"));
+
+    // Switch Back makes "Before Switch Back <date>" backups, kept and ordered by date with Apply's.
+    {
+        const auto save = saves / "Save14_Player.fos";
+        writeFile(save, "newer");
+        std::filesystem::last_write_time(save, base + std::chrono::minutes(14));
+    }
+    const auto back = sb::run(sb::plan(saves, backups), backups, 3, 1700000000 + 100 * 14, "Switch Back");
+    CHECK(pathToUtf8(back.folder.filename()).rfind("Before Switch Back ", 0) == 0);
+    CHECK(std::filesystem::exists(r.folder)); // the newest Apply backup is kept; the oldest went
+    CHECK_EQ(back.removed.size(), size_t(1));
+    CHECK(sb::plan(saves, backups).alreadyIn == back.folder); // the newest backup, whatever its kind
 
     // No saves: nothing to do.
     CHECK_EQ(sb::plan(root / "none", backups).saves, size_t(0));

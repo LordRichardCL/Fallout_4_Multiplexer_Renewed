@@ -785,6 +785,11 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
         lastMessage_ = *message;
         if (name == "Check" || name == kAutoCheck || name == "Scan" || name == "Rebuild")
             emit preCheckSuggested(false); // checked (a scan or rebuild checks too)
+        if (name == "Export" || name == "Delete older builds") {
+            // Their writes into the output folder (which can be in MO2's mods folder) are the app's own.
+            watchPending_ = false;
+            noteOwnWrites();
+        }
         if (*ok && (name == "Scan" || name == "Analyse" || name == "Rebuild"))
             QSettings().setValue("results/build", appBuild_); // the results now come from this build
         reopenDatabase();
@@ -1014,11 +1019,32 @@ void AppController::watchedChange(const QString& path)
     // An editor or mod manager that replaces the file drops it from the watch: add it back.
     if (QFileInfo::exists(path) && !watcher_->files().contains(path) && !watcher_->directories().contains(path))
         watcher_->addPath(path);
+    // What Apply to Game, Switch Back or Export just wrote: not the user's change. The events arrive once the
+    // write has returned to the event loop, well within this window.
+    if (ownWrites_.isValid() && ownWrites_.elapsed() < 3000)
+        return;
     if (busy_) {
         watchPending_ = true; // a running task (Apply, Export) may be the one writing: check after it
         return;
     }
     watchDelay_->start();
+}
+
+void AppController::noteOwnWrites()
+{
+    ownWrites_.start();
+}
+
+std::optional<fo4mx::ResolvedInstall> AppController::currentInstall() const
+{
+    try {
+        if (pipeline_ && pipeline_->scanned())
+            return pipeline_->session().install;
+        return fo4mx::resolveInstall(config_.install);
+    } catch (const std::exception& e) {
+        spdlog::warn("The install could not be read: {}", e.what());
+        return std::nullopt;
+    }
 }
 
 void AppController::changesSettled()
@@ -1301,7 +1327,13 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
             }
         }
         s.releaseFiles(); // Windows cannot rename a plugin this app has open
-        tx.apply();
+        try {
+            tx.apply();
+        } catch (...) {
+            noteOwnWrites(); // the steps done and undone
+            throw;
+        }
+        noteOwnWrites();
         // What changed, so Switch back can undo it (recording never undoes the Apply).
         try {
             fo4mx::switch_back::record(tx, src.exported->outputRoot.empty() ? pipeline_->outputRoot()
@@ -1497,6 +1529,10 @@ bool AppController::previewSwitchBack(QString* text, QString* message)
     if (!plan.changedSince.empty())
         t << "" << "Changed since Apply (by your mod manager or by hand); switching back replaces those changes too:"
           << bullet(plan.changedSince);
+    if (const auto install = currentInstall())
+        t << "" << qs(fo4mx::save_backup::plan(fo4mx::save_backup::savesFolder(*install),
+                                              fo4mx::save_backup::backupRoot(*install))
+                         .summary());
     t << "" << "The output mod and its files stay where they are; nothing is deleted.";
     *text = t.join("\n");
     return true;
@@ -1521,12 +1557,35 @@ bool AppController::switchBack(QString* message)
                                             : qs(plan.nothing) + ".";
             return false;
         }
+        // The newest saves first (made with the build being switched away from), while nothing is changed yet.
+        fo4mx::save_backup::Result saves;
+        if (const auto install = currentInstall()) {
+            try {
+                const auto root = fo4mx::save_backup::backupRoot(*install);
+                saves = fo4mx::save_backup::run(
+                    fo4mx::save_backup::plan(fo4mx::save_backup::savesFolder(*install), root), root,
+                    fo4mx::save_backup::kKept, std::time(nullptr), "Switch Back");
+            } catch (const std::exception& e) {
+                *message = "Nothing was changed: " + QString::fromUtf8(e.what()) + "\n\nFree some space and try again.";
+                return false;
+            }
+        }
         if (pipeline_)
             pipeline_->session().releaseFiles();
-        tx.apply();
+        try {
+            tx.apply();
+        } catch (...) {
+            noteOwnWrites();
+            throw;
+        }
+        noteOwnWrites();
         fo4mx::switch_back::markSwitchedBack(dir);
         *message = "Switched back: your setup is as it was before Apply to Game (backups of what was replaced are "
                    "kept next to each file). Scan again before the next build.";
+        if (!saves.folder.empty())
+            *message += QString("\n\nYour %1 newest save(s) were backed up first to %2.")
+                            .arg(saves.saves)
+                            .arg(toQString(saves.folder));
         emit dataChanged();
         return true;
     } catch (const std::exception& e) {
