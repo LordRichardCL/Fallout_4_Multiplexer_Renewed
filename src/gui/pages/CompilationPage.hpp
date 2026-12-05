@@ -110,6 +110,7 @@ private:
     QLabel* warningsN_ = nullptr;
     QLabel* keptN_ = nullptr;
     QLabel* pipe_ = nullptr;
+    QLabel* rebuildWarning_ = nullptr; // Pre-Check recommends a rebuild of the build Apply would use
     bool loading_ = false; // loadOptions() is setting the controls: no write-back
 };
 

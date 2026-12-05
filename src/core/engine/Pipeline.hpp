@@ -220,9 +220,10 @@ public:
     // Re-evaluate eligibility after the user changes exclusions (no rescan needed).
     void refreshEligibility();
 
-    // The latest finished export, reopened after a scan when it still fits (restoreLastBuild): enough to
-    // Apply it without compiling again. Null when there is none, or it does not fit (restoreProblem says
-    // why, restoreDetails lists what changed).
+    // The latest finished export, reopened after a scan (restoreLastBuild): enough to Apply it without compiling
+    // again. When the load order or settings changed since, it is still reopened with its rebuildReasons (Apply is
+    // then not recommended). Null when there is none, or its files or compiled plugins are gone (restoreProblem
+    // says why, restoreDetails lists what).
     const RestoredBuild* restoredBuild() const { return restored_ ? &*restored_ : nullptr; }
     const std::string& restoreProblem() const { return restoreProblem_; }
     const std::vector<std::string>& restoreDetails() const { return restoreDetails_; }
@@ -239,6 +240,9 @@ public:
         explicit operator bool() const { return compiled && exported; }
     };
     ApplySource applySource() const;
+    // Why Pre-Check recommends a rebuild of the build Apply to Game works on: the load order or settings changed
+    // since it was made. Applying it is allowed but not recommended. Empty when it still fits (or there is none).
+    std::vector<std::string> rebuildRecommended() const;
 
     // The folder holding the exports (where Apply to Game records what it changed, for Switch back).
     std::filesystem::path outputRoot() const;

@@ -704,6 +704,7 @@ private slots:
 
     // Editing plugins.txt while the app is open starts the changes check a few seconds later, once a build
     // exists; nothing happens before there is one.
+    // By default a change only offers Pre-Check (the status bar button); with the setting on it checks by itself.
     void editing_the_load_order_starts_a_check()
     {
         QDir root(dir_.filePath("install"));
@@ -725,18 +726,36 @@ private slots:
         app_->watchInstall();
         QStringList started;
         connect(app_.get(), &gui::AppController::taskStarted, this, [&](const QString& t) { started << t; });
+        QList<bool> suggested;
+        connect(app_.get(), &gui::AppController::preCheckSuggested, this, [&](bool on) { suggested << on; });
+        app_->setAutoPreCheck(false);
 
         write("*Weapons.esp\n*Armour.esp\n"); // no build yet: no check
         QTest::qWait(5500);
         QVERIFY(!started.contains(gui::AppController::kAutoCheck));
+        QVERIFY(!suggested.contains(true));
 
         {
             fo4mx::db::Database db(gui::toPath(dbPath()));
             db.exec("INSERT INTO Snapshots (kind, created, data) VALUES ('build', 1, '{}')");
         }
+        // Off (the default): Pre-Check is offered, nothing runs.
         write("*Weapons.esp\n");
+        QTRY_VERIFY_WITH_TIMEOUT(suggested.contains(true), 10000);
+        QTest::qWait(500);
+        QVERIFY(started.isEmpty());
+        // Pressing Pre-Check runs the check and withdraws the offer.
+        app_->runCheck();
+        QTRY_VERIFY_WITH_TIMEOUT(!app_->busy(), 20000);
+        QVERIFY(started.contains("Check"));
+        QCOMPARE(suggested.last(), false);
+
+        // On: the change starts the check by itself.
+        app_->setAutoPreCheck(true);
+        write("*Weapons.esp\n*Armour.esp\n");
         QTRY_VERIFY_WITH_TIMEOUT(started.contains(gui::AppController::kAutoCheck), 10000);
         QTRY_VERIFY_WITH_TIMEOUT(!app_->busy(), 20000);
+        app_->setAutoPreCheck(false);
         {
             fo4mx::db::Database db(gui::toPath(dbPath()));
             db.exec("DELETE FROM Snapshots");

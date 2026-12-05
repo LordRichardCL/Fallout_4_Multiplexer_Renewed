@@ -783,6 +783,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
             }
         }
         lastMessage_ = *message;
+        if (name == "Check" || name == kAutoCheck || name == "Scan" || name == "Rebuild")
+            emit preCheckSuggested(false); // checked (a scan or rebuild checks too)
         if (*ok && (name == "Scan" || name == "Analyse" || name == "Rebuild"))
             QSettings().setValue("results/build", appBuild_); // the results now come from this build
         reopenDatabase();
@@ -825,6 +827,16 @@ bool AppController::askBeforeScan() const
 void AppController::setAskBeforeScan(bool ask)
 {
     QSettings().setValue("scan/askScope", ask);
+}
+
+bool AppController::autoPreCheck() const
+{
+    return QSettings().value("changes/autoPreCheck", false).toBool();
+}
+
+void AppController::setAutoPreCheck(bool on)
+{
+    QSettings().setValue("changes/autoPreCheck", on);
 }
 
 void AppController::setPreviewInactive(bool preview)
@@ -970,7 +982,7 @@ void AppController::watchInstall()
         watchDelay_->setInterval(4000); // mod managers write several files in a row
         connect(watcher_, &QFileSystemWatcher::fileChanged, this, &AppController::watchedChange);
         connect(watcher_, &QFileSystemWatcher::directoryChanged, this, &AppController::watchedChange);
-        connect(watchDelay_, &QTimer::timeout, this, &AppController::autoCheck);
+        connect(watchDelay_, &QTimer::timeout, this, &AppController::changesSettled);
     }
     std::vector<std::filesystem::path> paths;
     try {
@@ -1007,6 +1019,20 @@ void AppController::watchedChange(const QString& path)
         return;
     }
     watchDelay_->start();
+}
+
+void AppController::changesSettled()
+{
+    if (autoPreCheck()) {
+        autoCheck();
+        return;
+    }
+    if (busy_) {
+        watchPending_ = true;
+        return;
+    }
+    if (hasBuild())
+        emit preCheckSuggested(true); // the user decides when to check
 }
 
 void AppController::autoCheck()
@@ -1126,6 +1152,10 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         const bool isVortex = s.install.config.kind == fo4mx::InstallKind::Vortex;
         const bool isMo2 = s.install.config.kind == fo4mx::InstallKind::ModOrganizer2;
         *preview = ApplyPreview{};
+        if (const auto why = pipeline_->rebuildRecommended(); !why.empty())
+            preview->rebuildWarning = qs(why.front()) +
+                                      (why.size() > 1 ? QString(" (and %1 more change(s))").arg(why.size() - 1)
+                                                      : QString()) + ".";
         preview->vortex = isVortex;
         preview->mo2 = isMo2;
         preview->managerRunning = managerIsRunning(s);
@@ -1178,6 +1208,10 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         const auto& d = plan.check;
         preview->ready = d.blockers.empty();
         QStringList text;
+        if (!preview->rebuildWarning.isEmpty()) {
+            const auto why = pipeline_->rebuildRecommended();
+            text << "NOT RECOMMENDED: Pre-Check recommends a Rebuild. Changes since this build:" << bullet(why, 20) << "";
+        }
         text << QString("Mod manager: %1").arg(fo4mx::installKindName(s.install.config.kind));
         text << QString("Compiled plugins: %1    Output plugins: %2").arg(result.included.size()).arg(result.outputPlugins.size());
         text << QString("Active after switching: %1 full plugins (limit %2), %3 light")

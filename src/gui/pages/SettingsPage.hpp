@@ -42,6 +42,7 @@ private:
     QCheckBox* allTypes_;
     QCheckBox* previewInactive_;
     QCheckBox* askScan_;
+    QCheckBox* autoPreCheck_ = nullptr;
     QCheckBox* recorder_;
     QCheckBox* archiveLoader_;
     QSpinBox* threads_;

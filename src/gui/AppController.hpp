@@ -60,6 +60,10 @@ public:
     // Whether Scan asks what to read first (saved at once).
     bool askBeforeScan() const;
     void setAskBeforeScan(bool ask);
+    // Whether a change to the mods or load order (a watched file) runs Pre-Check (the changes check) by itself.
+    // Off by default: the status bar then offers a Pre-Check button instead (preCheckSuggested).
+    bool autoPreCheck() const;
+    void setAutoPreCheck(bool on);
     // Also preview inactive plugins when scanning (saved at once).
     bool previewInactive() const { return config_.scan.previewInactive; }
     void setPreviewInactive(bool preview);
@@ -164,6 +168,7 @@ public:
         // The newest saves, copied before the load order is switched (engine/SaveBackup.hpp).
         bool offerSaveBackup = false; // the load order is switched and there are saves not yet backed up
         QString saveBackup;           // what would be copied where, or why nothing is
+        QString rebuildWarning;       // Pre-Check recommends a rebuild (the changes); empty when the build fits
     };
     struct ApplyChoice {
         bool ghost = false;
@@ -206,6 +211,8 @@ public slots:
 
 signals:
     void busyChanged(bool busy);
+    // The mods or load order changed since the last Pre-Check (true), or a check has run since (false).
+    void preCheckSuggested(bool suggested);
     void taskStarted(const QString& task);
     void stageStarted(const QString& stage);
     void progressChanged(qint64 done, qint64 total, const QString& detail);
@@ -242,6 +249,7 @@ private:
     bool watchPending_ = false; // a change came in while a task ran
     void watchedChange(const QString& path);
     void autoCheck();
+    void changesSettled(); // a watched file changed and the writes have settled
     bool hasBuild() const;
     QString lastMessage_;
     QString appBuild_;

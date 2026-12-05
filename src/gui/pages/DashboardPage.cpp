@@ -80,7 +80,7 @@ DashboardPage::DashboardPage(AppController* app, QWidget* parent) : Page(app, pa
     ht->addWidget(heroDetail_);
     hh->addLayout(ht, 1);
     review_ = makeButton("Review Changes");
-    checkNow_ = makeButton("Check again");
+    checkNow_ = makeButton("Pre-Check");
     checkNow_->setIcon(lineIcon("refresh", theme::kText, 15));
     rebuild_ = makeButton("Rebuild", "Big");
     rebuild_->setIcon(lineIcon("compile", QColor(0xea, 0xff, 0xf2), 17));

@@ -49,7 +49,7 @@ ChangesPage::ChangesPage(AppController* app, QWidget* parent) : Page(app, parent
     auto* l = new QVBoxLayout(this);
     l->setContentsMargins(28, 24, 28, 18);
     l->setSpacing(10);
-    auto* check = makeButton("Check Now", nullptr, "refresh");
+    auto* check = makeButton("Pre-Check", nullptr, "refresh");
     auto* rebuild = makeButton("Rebuild", "Primary", "compile");
     connect(check, &QPushButton::clicked, app_, &AppController::runCheck);
     connect(rebuild, &QPushButton::clicked, app_, &AppController::runRebuild);

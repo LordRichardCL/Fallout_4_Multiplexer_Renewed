@@ -574,6 +574,14 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         box.setStyleSheet("QLabel { min-width: 620px; }");
         box.exec();
     });
+    // Pre-Check found changes since the build: it can still be opened, checked and applied, but not recommended.
+    rebuildWarning_ = new QLabel;
+    rebuildWarning_->setWordWrap(true);
+    rebuildWarning_->setTextFormat(Qt::RichText);
+    rebuildWarning_->setContentsMargins(28, 8, 28, 0);
+    rebuildWarning_->setStyleSheet("color:#f5c542;");
+    rebuildWarning_->hide();
+    outer->addWidget(rebuildWarning_);
     outer->addWidget(bar);
 
     connect(browse, &QPushButton::clicked, this, [this] {
@@ -620,6 +628,17 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                                                          "installs it from."
                                                        : ""));
         intro->setWordWrap(true);
+        if (!preview.rebuildWarning.isEmpty()) {
+            auto* warn = new QLabel("<b>⚠ Not recommended: Pre-Check recommends a Rebuild.</b> " +
+                                    preview.rebuildWarning.toHtmlEscaped() +
+                                    " This build was made for your load order as it was then; applying it now may "
+                                    "leave out or undo what changed. Rebuild first unless you know the change does not "
+                                    "matter.");
+            warn->setWordWrap(true);
+            warn->setTextFormat(Qt::RichText);
+            warn->setStyleSheet("color:#f5c542;");
+            v->addWidget(warn);
+        }
         v->addWidget(intro);
 
         // Vortex / Mod Organizer 2: the package first.
@@ -751,7 +770,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             }
         }
         auto* buttons = new QDialogButtonBox(QDialogButtonBox::Cancel);
-        auto* go = buttons->addButton("Apply", QDialogButtonBox::AcceptRole);
+        auto* go = buttons->addButton(preview.rebuildWarning.isEmpty() ? "Apply" : "Apply Anyway",
+                                      QDialogButtonBox::AcceptRole);
         auto updateGo = [&] {
             go->setEnabled(preview.ready || (copyZip && copyZip->isChecked()) ||
                            (copyRecorder && copyRecorder->isChecked()));
@@ -1090,6 +1110,21 @@ void CompilationPage::updateButtons()
                                   : QString("Export first, or after a restart Scan: the last export is reopened when it "
                                             "still matches the load order."));
     openFolder_->setEnabled(applicable);
+    const auto rebuild = applicable ? p->rebuildRecommended() : std::vector<std::string>{};
+    if (!rebuild.empty()) {
+        QStringList why;
+        for (size_t i = 0; i < rebuild.size() && i < 20; ++i)
+            why << QString::fromStdString(rebuild[i]);
+        rebuildWarning_->setText(
+            QString("<b>⚠ Applying this compilation is not recommended: Pre-Check recommends a Rebuild.</b> %1%2 "
+                    "You can still open its folder, check it with Ready to Test? and apply it.")
+                .arg(QString::fromStdString(rebuild.front()).toHtmlEscaped(),
+                     rebuild.size() > 1 ? QString(" (and %1 more change(s); hover for the list).").arg(rebuild.size() - 1)
+                                        : QString(".")));
+        rebuildWarning_->setToolTip(why.join("\n"));
+    }
+    rebuildWarning_->setVisible(!rebuild.empty());
+    apply_->setText(rebuild.empty() ? "Apply to Game…" : "Apply to Game (not recommended)…");
     // Progress through the three steps of this page.
     auto step = [](bool done, int n, const QString& text) {
         return done ? QString("<span style='color:#3ddc84'>✓</span> %1").arg(text)

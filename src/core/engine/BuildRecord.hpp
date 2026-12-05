@@ -74,6 +74,10 @@ struct RestoredBuild {
     CompiledOutput compiled;        // restored: compiled plugins, outputs, archive loaders, archive list
     ExportResult exported;          // the export's files where they are now
     std::vector<std::string> notes; // changes since the build that do not affect it
+    // Changes since the build that need a rebuild (the load order or settings): it is still reopened, so the user
+    // can look at it, check it and apply it, but applying it is not recommended. Empty: it still fits.
+    std::vector<std::string> rebuildReasons;
+    int64_t checkedTime = 0; // the change check this verdict came from (a later Pre-Check supersedes it)
 };
 
 } // namespace fo4mx

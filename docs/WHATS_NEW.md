@@ -4,6 +4,8 @@ Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has
 
 ## 0.5.0-alpha
 
+- **Pre-Check when you want it:** changing your mods no longer starts a check each time; the status bar says *Pre-Check is recommended* with a **Pre-Check** button. Settings → Scan turns the automatic check back on.
+- **An older build can still be applied:** when Pre-Check says a rebuild is needed, Open Folder, Ready to Test? and Apply to Game still work, with a clear *not recommended* warning and an **Apply Anyway** button.
 - **Your saves are backed up before switching over:** Apply to Game copies your 5 newest saves (and their F4SE co-saves) to `My Games\Fallout4\Multiplexer Save Backups` before it changes your load order. The newest 5 backups are kept; a checkbox turns it off.
 - **Save and share your choices:** Conflicts → **Choices…** exports your conflict winners and patch plan choices to a file and imports them again, on this PC or another with the same mods. Every build also keeps a copy of the choices it was made with.
 - **A damaged results database fixes itself:** after a crash or power cut, the app sets the damaged file aside, makes a new one and puts your conflict winner choices back, and tells you. Before, every task failed until you deleted the file.

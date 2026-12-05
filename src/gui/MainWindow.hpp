@@ -57,6 +57,7 @@ private:
     QProgressBar* progress_;
     QLabel* stageLabel_;
     QPushButton* cancel_;
+    QPushButton* preCheck_ = nullptr; // offered when the mods changed since the last Pre-Check
     QElapsedTimer stageClock_; // since the current stage started, for the time left
     // Where a task is: step n of the steps the same task took last time (remembered in the settings), and
     // the time each took then, for the time left in the whole task.

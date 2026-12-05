@@ -63,7 +63,7 @@ Optional overrides: a different `plugins.txt`, a different INI folder, and the s
 The same choices are in **Settings → Scan**. The command line uses `--scan-scope game|preview-inactive`.
 
 **The Dashboard** shows, from the top:
-- the build's status in one line, with the one button that matters now (Scan my mods, Compile or Rebuild; Check again and Review Changes once there is a build);
+- the build's status in one line, with the one button that matters now (Scan my mods, Compile or Rebuild; Pre-Check and Review Changes once there is a build);
 - the steps from Scan to Play & check: done steps are green, the one waiting on you is amber. **Click a step** to run it (Scan, Analyse) or open its page (Review: Conflicts; Compile and Install: Compilation; Play & check: Diagnostics); with the keyboard, Tab to the steps, arrows and Enter;
 - five numbers: plugins (and how many are compiled), output plugins, **plugin slots**, conflicts (and how many need a choice), validation errors and warnings. Fallout 4 loads at most 254 full plugins and 4,096 light (ESL) ones. Plugin slots shows the full plugins in your load order now and, after Compile, how many the build leaves (compiled plugins go, the outputs and archive loaders come in), with the light ones beside them;
 - **Needs your attention**: each item in one sentence with a button to the page that handles it (patch choices waiting, plugins kept out, validation errors, more than 254 full plugins now or after the build, missing masters, worldspaces whose large references were left as they are);
@@ -429,16 +429,21 @@ of the load order at export. After a **Scan**, the app reopens the latest finish
 
 - every output plugin (and the archive loader with its list, when used) is still in the export, byte for byte
   as written;
-- the load order and the compilation settings still match the build (the same comparison as the change check;
-  changes that do not affect the build, such as an unrelated mod, are allowed and counted). A re-sort (LOOT,
-  Vortex sorting on deploy) is checked record by record: plugins moving past plugins they share no record with
-  change nothing the build decided, so the build still reopens; if two plugins that edit the same record swap
-  places, it does not, and the page names them;
 - every plugin it compiled is still found.
 
-The Compilation page then says *Last build reopened: <export>*, and **Apply to Game** and **Open Output
-Folder** work on it. **Export** still needs a compilation (the records are not in memory). When the
-export does not fit, the page says why (with the first change found) and you compile again. Exports made by
+The Compilation page then says *Last build reopened: <export>*, and **Apply to Game**, **Ready to Test?** and
+**Open Folder** work on it. **Export** still needs a compilation (the records are not in memory). When its files
+or compiled plugins are gone, the page says why and you compile again.
+
+The load order and the compilation settings are compared with the build too (the same comparison as Pre-Check;
+changes that do not affect the build, such as an unrelated mod, are allowed). A re-sort (LOOT, Vortex sorting on
+deploy) is checked record by record: plugins moving past plugins they share no record with change nothing the
+build decided; two plugins that edit the same record swapping places do. When something that matters changed,
+the build is still reopened, but the page says **Applying this compilation is not recommended: Pre-Check
+recommends a Rebuild**, with the first change (hover for the list). Ready to Test? marks it ✗ *Rebuild
+recommended*, and Apply to Game shows the changes at the top and asks you to **Apply Anyway**. A Pre-Check after
+this replaces the verdict: when the change is undone, the warning goes. Rebuild is the safe choice; applying an
+older build is for when you know the change does not matter (or to go back to it on purpose). Exports made by
 earlier versions of the app have no `Multiplexer_Build.json` and are not reopened.
 
 When the app is updated, its results database is cleared (except your conflict resolutions and the record of
@@ -535,13 +540,13 @@ The log says, when the cache opens, which parts were kept and which emptied (and
 
 ## Keeping the build up to date
 
-When the app starts it compares your mod space with the last exported build. While it is open it watches `plugins.txt`, Mod Organizer 2's mod list and load order, and the mods and Data folders. A few seconds after one of them changes, it compares again quietly: no summary card, one line in the status bar. A mod updated inside its own folder is only noticed at the next start or **Check Now**. The Dashboard's status line shows:
+When the app starts it compares your mod space with the last exported build. While it is open it watches `plugins.txt`, Mod Organizer 2's mod list and load order, and the mods and Data folders. A few seconds after one of them changes, the status bar says *Pre-Check is recommended* with a **Pre-Check** button: nothing runs until you press it, so installing or sorting several mods in a row does not keep starting checks. To have it check by itself after each change (quietly: one line in the status bar), turn on Settings → Scan → *Pre-Check automatically when your mods change*. A mod updated inside its own folder is only noticed at the next start or **Pre-Check**. The Dashboard's status line shows:
 
 - **Your game is up to date** (Up To Date): nothing that matters changed.
 - **Some files changed** (Changes Detected): only assets changed (new textures, an updated loose-file mod). The compiled plugins are still correct.
 - **Your mods changed: rebuild needed** (Requires Rebuild): plugins were added, removed, updated or reordered, compilation settings changed, or a generated plugin was deleted or edited.
 
-**Changes** lists every added, removed and updated mod, plugin and archive, load order moves, and whether each one requires a rebuild. It also shows which record types the changed plugins contain and which compiled types are unaffected. **Check Now** re-runs the comparison at any time.
+**Changes** lists every added, removed and updated mod, plugin and archive, load order moves, and whether each one requires a rebuild. It also shows which record types the changed plugins contain and which compiled types are unaffected. **Pre-Check** re-runs the comparison at any time.
 
 **Rebuild** runs Scan → Analyse → Compile → Export in one step and reuses everything that did not change:
 

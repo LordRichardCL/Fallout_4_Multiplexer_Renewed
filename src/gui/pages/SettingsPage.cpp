@@ -217,6 +217,16 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
                                 "there are. Turn it off to scan straight away with the choice above.",
                                 {askScan_}));
     connect(askScan_, &QCheckBox::toggled, this, [this](bool on) { app_->setAskBeforeScan(on); });
+    autoPreCheck_ = new ToggleSwitch("Pre-Check automatically when your mods change");
+    sl->addWidget(makeOptionRow(
+        "Pre-Check automatically when your mods change",
+        "Off: a Pre-Check button appears at the bottom instead, and you choose when to check.",
+        "While the app is open it watches plugins.txt, the Data folder and the mod manager's files. When one changes "
+        "(a mod installed, updated or re-sorted), Pre-Check compares the install with the last build and says whether "
+        "a rebuild is needed. With this off, the status bar says \"Pre-Check is recommended\" with a Pre-Check button "
+        "and nothing runs until you press it. The check at start-up runs either way.",
+        {autoPreCheck_}));
+    connect(autoPreCheck_, &QCheckBox::toggled, this, [this](bool on) { app_->setAutoPreCheck(on); });
 
     QVBoxLayout* dl = nullptr;
     l->addWidget(makeSectionCard("diagnostics", "Diagnostics", &dl));
@@ -432,6 +442,10 @@ void SettingsPage::load()
     {
         QSignalBlocker b(askScan_);
         askScan_->setChecked(app_->askBeforeScan());
+    }
+    {
+        QSignalBlocker b(autoPreCheck_);
+        autoPreCheck_->setChecked(app_->autoPreCheck());
     }
     threads_->setValue(static_cast<int>(c.scan.threads));
     showPath(database_, c.databasePath);

@@ -247,7 +247,14 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
     cancel_->hide();
     auto* logToggle = new QPushButton("Log");
     logToggle->setCheckable(true);
+    preCheck_ = new QPushButton("Pre-Check");
+    preCheck_->setIcon(lineIcon("refresh", theme::kText, 14));
+    preCheck_->setToolTip("Your mods or load order changed since the last check. Pre-Check compares them with the last "
+                          "build (file sizes and dates only, a few seconds) and says whether a rebuild is needed. "
+                          "Settings → Scan can run it by itself after each change.");
+    preCheck_->hide();
     statusBar()->addWidget(stageLabel_, 1);
+    statusBar()->addPermanentWidget(preCheck_);
     statusBar()->addPermanentWidget(progress_);
     statusBar()->addPermanentWidget(cancel_);
     statusBar()->addPermanentWidget(logToggle);
@@ -338,6 +345,12 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
             showSummary(task, msg);
         if (!ok && msg != "Cancelled")
             QMessageBox::warning(this, task + " failed", msg);
+    });
+    connect(preCheck_, &QPushButton::clicked, app_, &AppController::runCheck);
+    connect(app_, &AppController::preCheckSuggested, this, [this](bool suggested) {
+        preCheck_->setVisible(suggested);
+        if (suggested && !app_->busy())
+            stageLabel_->setText("Your mods or load order changed since the last check: Pre-Check is recommended.");
     });
     connect(app_, &AppController::dataChanged, this, [this] {
         refreshAll();

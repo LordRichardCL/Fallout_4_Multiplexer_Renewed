@@ -6893,6 +6893,7 @@ TEST(last_build_reopens_after_a_restart_and_applies)
     q.scan();
     CHECK(!q.compiledOutput());
     const auto* rb = q.restoredBuild();
+    CHECK(q.rebuildRecommended().empty()); // nothing changed
     CHECK(rb != nullptr);
     if (!rb) {
         std::printf("    %s\n", q.restoreProblem().c_str());
@@ -6945,7 +6946,8 @@ TEST(last_build_reopens_after_a_restart_and_applies)
     }
     writeFile(output, original);
 
-    // A compiled plugin changed since: not reopened, and the reason is listed.
+    // A compiled plugin changed since: still reopened (to open, check and apply at the user's choice), with
+    // the reason, and Pre-Check's rebuild recommendation in Ready to Test.
     const auto modA = b.root / "Game" / "Data" / "ModA.esp";
     std::string modBytes = slurp(modA);
     modBytes.push_back('\0');
@@ -6953,9 +6955,17 @@ TEST(last_build_reopens_after_a_restart_and_applies)
     {
         Pipeline q4(b.cfg);
         q4.scan();
-        CHECK(!q4.restoredBuild());
-        CHECK(q4.restoreProblem().find("changed since it was built") != std::string::npos);
-        CHECK(!q4.restoreDetails().empty());
+        CHECK(q4.restoredBuild() && q4.applySource());
+        CHECK(q4.restoreProblem().empty());
+        const auto why = q4.rebuildRecommended();
+        bool namesModA = false;
+        for (const auto& w : why)
+            namesModA |= w.find("ModA.esp") != std::string::npos;
+        CHECK(namesModA);
+        bool flagged = false;
+        for (const auto& i : q4.readiness({}).items)
+            flagged |= i.title == "Rebuild recommended" && i.state == Pipeline::ReadinessItem::State::Fail;
+        CHECK(flagged);
     }
 }
 
@@ -7070,6 +7080,7 @@ TEST(last_build_reopens_after_a_resort_unless_record_editors_swap)
         Pipeline q(b.cfg);
         q.scan();
         CHECK(q.restoredBuild() != nullptr);
+        CHECK(q.rebuildRecommended().empty()); // moves between plugins sharing no record: the build holds
         if (!q.restoredBuild()) {
             std::printf("    %s\n", q.restoreProblem().c_str());
             for (const auto& d : q.restoreDetails())
@@ -7081,16 +7092,14 @@ TEST(last_build_reopens_after_a_resort_unless_record_editors_swap)
     {
         Pipeline q(b.cfg);
         q.scan();
-        CHECK(!q.restoredBuild());
+        CHECK(q.restoredBuild()); // reopened, but a rebuild is recommended
         bool named = false;
-        for (const auto& d : q.restoreDetails())
+        for (const auto& d : q.rebuildRecommended())
             named |= d.find("ModC.esp now loads before ModB.esp") != std::string::npos;
         CHECK(named);
-        if (!named) {
-            std::printf("    %s\n", q.restoreProblem().c_str());
-            for (const auto& d : q.restoreDetails())
+        if (!named)
+            for (const auto& d : q.rebuildRecommended())
                 std::printf("      %s\n", d.c_str());
-        }
     }
 }
 

@@ -377,6 +377,21 @@ Pipeline::ApplySource Pipeline::applySource() const
     return a;
 }
 
+std::vector<std::string> Pipeline::rebuildRecommended() const
+{
+    const bool fromRestore = !(compiled_ && exported_) && restored_;
+    // A Pre-Check after the build was reopened (or after this session's export) is the latest word.
+    if (changes_.status == BuildStatus::RequiresRebuild && (!fromRestore || changes_.checkedTime > restored_->checkedTime)) {
+        std::vector<std::string> out = changes_.reasons;
+        if (out.empty())
+            out.push_back("The load order or the settings changed since it was built");
+        return out;
+    }
+    if (fromRestore && changes_.checkedTime <= restored_->checkedTime)
+        return restored_->rebuildReasons;
+    return {};
+}
+
 bool Pipeline::restoreLastBuild()
 {
     restored_.reset();
@@ -439,14 +454,17 @@ bool Pipeline::restoreLastBuild()
             report.reasons = conflicts;
         }
     }
+    // A rebuild is recommended, but the build is still reopened (to open, check and, at the user's choice, apply).
+    std::vector<std::string> rebuildReasons;
     if (report.status == BuildStatus::RequiresRebuild) {
         for (const auto& r : report.reasons)
-            restoreDetails_.push_back(r);
+            rebuildReasons.push_back(r);
         for (const auto& i : report.items)
-            if (i.affectsBuild && restoreDetails_.size() < 50)
-                restoreDetails_.push_back(i.category + " " + i.kind + ": " + i.name +
-                                          (i.detail.empty() ? std::string() : " (" + i.detail + ")"));
-        return refuse("the load order or the settings changed since it was built. Compile again");
+            if (i.affectsBuild && rebuildReasons.size() < 50)
+                rebuildReasons.push_back(i.category + " " + i.kind + ": " + i.name +
+                                         (i.detail.empty() ? std::string() : " (" + i.detail + ")"));
+        if (rebuildReasons.empty())
+            rebuildReasons.push_back("The load order or the settings changed since it was built");
     }
 
     // 2. Its own files: every output exactly as written, and the archive loader when used.
@@ -544,9 +562,16 @@ bool Pipeline::restoreLastBuild()
         for (const auto& i : report.items)
             if (rb.notes.size() < 50)
                 rb.notes.push_back(i.category + " " + i.kind + ": " + i.name);
+    rb.rebuildReasons = std::move(rebuildReasons);
+    rb.checkedTime = changes_.checkedTime;
     restored_ = std::move(rb);
-    spdlog::info("Reopened the last build ({}): {} compiled plugins, {} outputs, verified; Apply to Game is available",
-                 run, restored_->compiled.compiledPlugins.size(), restored_->compiled.outputs.size());
+    if (restored_->rebuildReasons.empty())
+        spdlog::info("Reopened the last build ({}): {} compiled plugins, {} outputs, verified; Apply to Game is available",
+                     run, restored_->compiled.compiledPlugins.size(), restored_->compiled.outputs.size());
+    else
+        spdlog::warn("Reopened the last build ({}), but the load order or settings changed since it was built: a "
+                     "rebuild is recommended before Apply to Game ({})",
+                     run, restored_->rebuildReasons.front());
     return true;
 }
 
@@ -1981,6 +2006,11 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
             "0 errors, " + std::to_string(validation_->warnings) + " warning(s)" +
                 (validation_->warnings ? ": worth reading before you play (Validation page)" : ""));
     }
+    // Pre-Check: the load order or settings changed since the build.
+    if (const auto why = rebuildRecommended(); !why.empty())
+        add(S::Fail, "Rebuild recommended",
+            "Pre-Check found changes since this build (" + why.front() + (why.size() > 1 ? ", ..." : "") +
+                "). Applying it is not recommended: Rebuild first. It can still be applied.");
     // 2. Exported: Apply switches to an export.
     if (exported_ && !exported_->directory.empty())
         add(S::Pass, "Export", "Exported to " + pathToUtf8(exported_->directory) + ".");
