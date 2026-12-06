@@ -89,6 +89,9 @@ private:
     StageIndicator* stages_;
     QLabel* summary_;
     QTabWidget* tabs_;
+    // The page's own tabs: Build (options, progress, last build) and Output Details (every output plugin,
+    // generated record, FormID mapping and asset, with the trace), each with the full width.
+    QTabWidget* pageTabs_ = nullptr;
     SqlModel* outputsModel_;
     GroupedSqlModel* recordsModel_;
     GroupedSqlModel* mappingsModel_;

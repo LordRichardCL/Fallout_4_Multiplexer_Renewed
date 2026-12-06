@@ -132,6 +132,15 @@ int runScreenshots(gui::AppController& controller, gui::MainWindow& window, cons
                     w->resize(area->viewport()->width(), w->sizeHint().height());
                     w->grab().save(outDir.filePath("07b-compilation-options.png"));
                 }
+        if (pages[i] == "Compilation") // the Output Details tab, a generated record selected and traced
+            if (auto* tabs = window.findChild<QTabWidget*>("CompilationTabs")) {
+                tabs->setCurrentIndex(1);
+                QEventLoop wait;
+                QTimer::singleShot(300, &wait, &QEventLoop::quit);
+                wait.exec();
+                window.grab().save(outDir.filePath("07d-compilation-output-details.png"));
+                tabs->setCurrentIndex(0);
+            }
         if (pages[i] == "Compilation") // the Ready to Test? dialog
             for (auto* b : window.findChildren<QPushButton*>())
                 if (b->isVisible() && b->text() == "Ready to Test?") {

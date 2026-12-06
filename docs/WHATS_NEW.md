@@ -4,6 +4,7 @@ Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has
 
 ## 0.5.1-alpha
 
+- **Output Details tab:** the output plugins, generated records, FormID mappings and assets used now have their own full-width tab on the Compilation page.
 - **No check unless you ask:** at start-up too, Pre-Check waits for its button (or the setting).
 - **Your last export right after starting:** Open Folder, Ready to Test? and Apply to Game work before a scan; the last two scan first, then carry on.
 

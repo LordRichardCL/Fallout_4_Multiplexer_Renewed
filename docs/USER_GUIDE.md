@@ -266,7 +266,7 @@ The options come in cards, top to bottom, each answering one question:
 
 ![Compilation options](images/07b-compilation-options.png)
 
-**Patch** (Multiplexer_Patch.esp, patch only), **Advanced** (record allocation and rules, broken references as null) and **How to install** (the steps for your mod manager) open with a click; closed, they show their current settings in one line. The results show the last build (plugins compiled, outputs, records), each output's size, errors, warnings and plugins kept out (each with a link), and the Output Plugins, Generated Records, FormID Mappings and Assets Used tables.
+**Patch** (Multiplexer_Patch.esp, patch only), **Advanced** (record allocation and rules, broken references as null) and **How to install** (the steps for your mod manager) open with a click; closed, they show their current settings in one line. The page has two tabs. **Build** holds the options and the results: the last build (plugins compiled, outputs, records), each output's size, errors, warnings and plugins kept out (each with a link). **Output Details** has the whole width for the Output Plugins, Generated Records, FormID Mappings and Assets Used tables and the record trace (*Every record, FormID and asset: Output Details* on the Build tab opens it). Compile, Rebuild and Export show the Build tab, where their progress is.
 
 **Export** builds one installable mod, the same for every mod manager, in a folder of its own. Every export gets a new folder; an earlier export is never moved, renamed, deleted or changed:
 
@@ -564,7 +564,7 @@ Compile into the same output folder each time.
 
 Compilation never copies, extracts or repacks assets. Compiled records keep their original mesh, texture and material paths, and the game loads those files from the mods that provide them. The only thing to do is merge `Multiplexer_Archives.ini`, so archives that belonged to compiled plugins keep loading from where they are.
 
-On the Compilation page, select a record under **Generated Records** to see its generated plugin, source plugin, winning override, and every mesh, material and texture it uses with the mod, archive and path each one is served from. **Assets Used** lists all of them. Missing assets are reported in the Validation Centre.
+On the Compilation page's **Output Details** tab, select a record under **Generated Records** to see its generated plugin, source plugin, winning override, and every mesh, material and texture it uses with the mod, archive and path each one is served from. **Assets Used** lists all of them. Missing assets are reported in the Validation Centre.
 
 ## Reading the Validation page
 

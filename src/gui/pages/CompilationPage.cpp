@@ -459,6 +459,11 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     summary_->setWordWrap(true);
     summary_->setObjectName("OptionDescription");
     rc->addWidget(summary_);
+    auto* details = makeButton("Every record, FormID and asset: Output Details →", "LinkButton");
+    details->setToolTip("The output plugins, generated records, FormID mappings and assets used, on a tab of their "
+                        "own; select a record to trace it back to its source plugins.");
+    connect(details, &QPushButton::clicked, this, [this] { pageTabs_->setCurrentIndex(1); });
+    rc->addWidget(details, 0, Qt::AlignLeft);
     rl->addWidget(resultCard);
 
     auto* checks = new QHBoxLayout;
@@ -523,11 +528,36 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     resultSplit->addWidget(trace_);
     resultSplit->setStretchFactor(0, 3);
     resultSplit->setStretchFactor(1, 2);
-    rl->addWidget(resultSplit, 1);
+    rl->addStretch(1);
     connect(recordsView_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& i) { showTrace(i); });
     cols->addWidget(results, 4);
-    l->addLayout(cols, 1);
+
+    // Two tabs, each with the page's full width: the build, and what it wrote.
+    pageTabs_ = new QTabWidget;
+    pageTabs_->setObjectName("CompilationTabs");
+    pageTabs_->setDocumentMode(true);
+    auto* buildTab = new QWidget;
+    auto* bt = new QVBoxLayout(buildTab);
+    bt->setContentsMargins(0, 10, 0, 0);
+    bt->addLayout(cols, 1);
+    pageTabs_->addTab(buildTab, "Build");
+    auto* detailsTab = new QWidget;
+    auto* dt = new QVBoxLayout(detailsTab);
+    dt->setContentsMargins(0, 10, 0, 12);
+    dt->setSpacing(8);
+    auto* detailsIntro = new QLabel("What the last compilation wrote: each output plugin, every generated record, "
+                                    "where each source record went (FormID mappings) and the files their records use. "
+                                    "Select a generated record to trace it back to its source plugins.");
+    detailsIntro->setWordWrap(true);
+    detailsIntro->setObjectName("OptionDescription");
+    dt->addWidget(detailsIntro);
+    dt->addWidget(resultSplit, 1);
+    pageTabs_->addTab(detailsTab, "Output Details");
+    pageTabs_->setCurrentIndex(qBound(0, QSettings().value("compilation/tab", 0).toInt(), 1));
+    connect(pageTabs_, &QTabWidget::currentChanged, this,
+            [](int i) { QSettings().setValue("compilation/tab", i); });
+    l->addWidget(pageTabs_, 1);
 
     // ---- Action bar (bottom) ----
     auto* bar = new QFrame;
@@ -850,6 +880,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     connect(app_, &AppController::taskStarted, this, [this](const QString& task) {
         if (task != "Check")
             stages_->reset();
+        if (task == "Compile" || task == "Rebuild" || task == "Export")
+            pageTabs_->setCurrentIndex(0); // its progress is on the Build tab
     });
     connect(app_, &AppController::stageStarted, stages_, &StageIndicator::activate);
     connect(app_, &AppController::taskFinished, this, [this](const QString& task, bool ok, const QString&) {
