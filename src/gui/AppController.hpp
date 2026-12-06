@@ -104,6 +104,8 @@ public:
         bool hasReport = false;
     };
     fo4mx::output::Location outputLocation() const;
+    // The latest finished export folder (its package root), also before a scan; empty when there is none.
+    std::filesystem::path latestExportFolder() const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;
@@ -256,6 +258,14 @@ private:
     void autoCheck();
     void changesSettled(); // a watched file changed and the writes have settled
     QElapsedTimer ownWrites_; // noteOwnWrites
+    // outputLocation before a scan, for the install and output folder it was worked out for (reading the install
+    // can mean reading Vortex's deployment manifest, too slow for every button refresh).
+    struct CachedLocation {
+        fo4mx::InstallConfig install;
+        std::filesystem::path outputDirectory;
+        fo4mx::output::Location location;
+    };
+    mutable std::optional<CachedLocation> cachedLocation_;
     // Where the saves are, for the backup before Apply to Game and Switch Back (the scanned install, else read).
     std::optional<fo4mx::ResolvedInstall> currentInstall() const;
     bool hasBuild() const;

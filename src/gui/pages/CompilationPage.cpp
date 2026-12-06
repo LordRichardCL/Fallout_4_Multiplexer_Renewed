@@ -36,6 +36,7 @@
 #include <QTreeView>
 #include <QTextBrowser>
 #include <QUrl>
+#include <QTimer>
 #include <QVBoxLayout>
 
 namespace gui {
@@ -551,6 +552,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     for (auto* b : {saveSettings, openFolder_, export_, switchBack_, ready_, apply_, compile_})
         bh->addWidget(b);
     connect(ready_, &QPushButton::clicked, this, [this] {
+        if (needsScanFirst(ready_, "Ready to Test?"))
+            return;
         auto* p = app_->pipeline();
         if (!p)
             return;
@@ -608,6 +611,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         updateButtons();
     });
     connect(apply_, &QPushButton::clicked, this, [this] {
+        if (needsScanFirst(apply_, "Apply to Game"))
+            return;
         // First what will happen (nothing changes yet), then the user's confirmation.
         AppController::ApplyPreview preview;
         QString msg;
@@ -821,6 +826,26 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         if (const auto src = p ? p->applySource() : fo4mx::Pipeline::ApplySource{})
             QDesktopServices::openUrl(QUrl::fromLocalFile(
                 toQString(src.exported->packageRoot.empty() ? src.exported->directory : src.exported->packageRoot)));
+        else if (const auto last = app_->latestExportFolder(); !last.empty())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(last))); // before a scan: the last export
+    });
+    // A scan asked for by Ready to Test? or Apply to Game: continue with it.
+    connect(app_, &AppController::taskFinished, this, [this](const QString& task, bool ok, const QString&) {
+        if (task != "Scan" || !afterScan_)
+            return;
+        auto* action = afterScan_;
+        afterScan_ = nullptr;
+        if (!ok)
+            return;
+        auto* p = app_->pipeline();
+        if (action == apply_ && !(p && p->applySource())) {
+            QMessageBox::warning(this, "Apply to Game",
+                                 p && !p->restoreProblem().empty()
+                                     ? QString::fromStdString(p->restoreProblem())
+                                     : QString("The last export could not be reopened: Compile and Export again."));
+            return;
+        }
+        QTimer::singleShot(0, action, [action] { action->click(); });
     });
     connect(app_, &AppController::taskStarted, this, [this](const QString& task) {
         if (task != "Check")
@@ -1091,6 +1116,27 @@ void CompilationPage::storeOptions()
     app_->settingsEdited();
 }
 
+bool CompilationPage::needsScanFirst(QPushButton* action, const QString& what)
+{
+    auto* p = app_->pipeline();
+    if ((p && p->scanned()) || app_->busy())
+        return false;
+    const auto last = app_->latestExportFolder();
+    const QString run = last.empty() ? QString("your last export") : toQString(last.filename());
+    const auto answer = QMessageBox::question(
+        this, what,
+        QString("%1 works on your last export (%2). It first reads your load order (Scan), so it knows which plugins "
+                "the export replaces and can check it still fits; nothing is compiled again and nothing is changed.\n\n"
+                "Scan now? %1 continues when the scan finishes.")
+            .arg(what, run),
+        QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Yes);
+    if (answer != QMessageBox::Yes)
+        return true;
+    afterScan_ = action;
+    app_->runScan();
+    return true;
+}
+
 void CompilationPage::updateButtons()
 {
     bool busy = app_->busy();
@@ -1099,17 +1145,27 @@ void CompilationPage::updateButtons()
     bool valid = compiled && p->validation() && !p->validation()->critical();
     compile_->setEnabled(!busy);
     export_->setEnabled(!busy && valid);
-    export_->setToolTip(valid ? "" : "Compile first; export is blocked while critical validation errors exist.");
-    // Apply works on this session's export, or on the last build reopened after a scan (verified).
+    // Apply works on this session's export, or on the last build reopened after a scan (verified); before a scan,
+    // on the last export folder (its buttons scan first).
     const bool applicable = p && p->applySource();
-    apply_->setEnabled(!busy && applicable);
-    ready_->setEnabled(!busy && p && p->scanned());
+    const bool scanned = p && p->scanned();
+    const auto lastExport = applicable ? std::filesystem::path() : app_->latestExportFolder();
+    const bool beforeScan = !scanned && !lastExport.empty();
+    export_->setToolTip(valid ? ""
+                        : applicable || !lastExport.empty()
+                            ? "Export writes a new build from a compilation in this session: Compile first. Your last "
+                              "export is already written: Open Folder, Ready to Test? and Apply to Game use it."
+                            : "Compile first; export is blocked while critical validation errors exist.");
+    apply_->setEnabled(!busy && (applicable || beforeScan));
+    ready_->setEnabled(!busy && (scanned || beforeScan));
     switchBack_->setVisible(app_->canSwitchBack());
     switchBack_->setEnabled(!busy);
     apply_->setToolTip(applicable ? QString()
-                                  : QString("Export first, or after a restart Scan: the last export is reopened when it "
-                                            "still matches the load order."));
-    openFolder_->setEnabled(applicable);
+                       : beforeScan ? "Uses your last export (" + toQString(lastExport.filename()) +
+                                          "). It reads your load order first (Scan); nothing is compiled again."
+                       : scanned && !p->restoreProblem().empty() ? QString::fromStdString(p->restoreProblem())
+                                                                 : QString("Compile and Export first."));
+    openFolder_->setEnabled(applicable || !lastExport.empty());
     const auto rebuild = applicable ? p->rebuildRecommended() : std::vector<std::string>{};
     if (!rebuild.empty()) {
         QStringList why;
@@ -1130,8 +1186,8 @@ void CompilationPage::updateButtons()
         return done ? QString("<span style='color:#3ddc84'>✓</span> %1").arg(text)
                     : QString("<span style='color:#8aa196'>%1</span> %2").arg(n).arg(text);
     };
-    pipe_->setText(step(compiled || applicable, 1, "Compiled") + "&nbsp;&nbsp;—&nbsp;&nbsp;" +
-                   step(applicable, 2, "Exported") + "&nbsp;&nbsp;—&nbsp;&nbsp;" + step(false, 3, "Apply to game"));
+    pipe_->setText(step(compiled || applicable || beforeScan, 1, "Compiled") + "&nbsp;&nbsp;—&nbsp;&nbsp;" +
+                   step(applicable || beforeScan, 2, "Exported") + "&nbsp;&nbsp;—&nbsp;&nbsp;" + step(false, 3, "Apply to game"));
 }
 
 void CompilationPage::updateImpact()

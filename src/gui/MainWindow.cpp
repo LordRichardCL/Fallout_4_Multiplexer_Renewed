@@ -350,7 +350,7 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
     connect(app_, &AppController::preCheckSuggested, this, [this](bool suggested) {
         preCheck_->setVisible(suggested);
         if (suggested && !app_->busy())
-            stageLabel_->setText("Your mods or load order changed since the last check: Pre-Check is recommended.");
+            stageLabel_->setText("Your mods may have changed since the last check: Pre-Check is recommended.");
     });
     connect(app_, &AppController::dataChanged, this, [this] {
         refreshAll();

@@ -1083,10 +1083,14 @@ void AppController::checkOnStartup()
     try {
         db::Database db(activeDatabase_);
         db::DatabaseWriter(db).initSchema();
-        // Earlier results (a scan, a build): checked against the install, so the pages can say whether they still
-        // hold. Never a scan: only a quick comparison of file sizes and dates.
-        if (db.scalar("SELECT COUNT(*) FROM Snapshots WHERE kind IN ('build', 'scan')").value_or(0) > 0)
-            runCheck();
+        // Earlier results (a scan, a build): Pre-Check compares them with the install (file sizes and dates). It runs
+        // only when the user asks (the status bar offers it), or by itself with Settings -> Scan's automatic Pre-Check.
+        if (db.scalar("SELECT COUNT(*) FROM Snapshots WHERE kind IN ('build', 'scan')").value_or(0) > 0) {
+            if (autoPreCheck())
+                runCheck();
+            else
+                emit preCheckSuggested(true);
+        }
         watchInstall();
     } catch (const std::exception& e) {
         spdlog::warn("Startup change check skipped: {}", e.what());
@@ -1410,9 +1414,34 @@ fo4mx::output::Location AppController::outputLocation() const
 {
     if (pipeline_ && pipeline_->scanned())
         return pipeline_->outputLocation();
+    // Before a scan: the install's folders as configured (MO2's mods folder decides the layout).
+    const auto& outDir = config_.exportOptions.outputDirectory;
+    if (cachedLocation_ && cachedLocation_->install == config_.install && cachedLocation_->outputDirectory == outDir)
+        return cachedLocation_->location;
+    try {
+        const auto in = fo4mx::resolveInstall(config_.install);
+        cachedLocation_ = CachedLocation{config_.install, outDir,
+                                         fo4mx::output::locate(outDir, in.gamePath, in.dataPath, in.modsPath)};
+        return cachedLocation_->location;
+    } catch (const std::exception&) {
+    }
     const auto& game = config_.install.gamePath;
     return fo4mx::output::locate(config_.exportOptions.outputDirectory, game,
                                  game.empty() ? std::filesystem::path() : game / "Data", {});
+}
+
+std::filesystem::path AppController::latestExportFolder() const
+{
+    try {
+        const auto loc = outputLocation();
+        if (loc.layout == fo4mx::output::Layout::GameData)
+            return {};
+        if (const auto run = fo4mx::output::latestRun(loc))
+            return *run;
+    } catch (const std::exception& e) {
+        spdlog::debug("No export folder found: {}", e.what());
+    }
+    return {};
 }
 
 std::vector<AppController::BuildFolder> AppController::builds() const

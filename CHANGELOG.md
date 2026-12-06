@@ -9,7 +9,13 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
-## 0.5.0-alpha (not yet tagged)
+## Unreleased
+
+Changed
+- **Pre-Check never runs by itself at start-up either** (unless Settings → Scan → *Pre-Check automatically when your mods change* is on): the status bar offers it, and the Last build card keeps the previous check's verdict until you press **Pre-Check**.
+- **The last export works straight after starting the app.** **Open Folder**, **Ready to Test?** and **Apply to Game** are available before any scan: Open Folder opens the last export, and the other two offer to Scan first (they need the load order to know what the export replaces; nothing is compiled again) and carry on when the scan finishes. **Export** says why it needs a compilation, and that the last export is already written.
+
+## 0.5.0-alpha (6 Dec 2026)
 
 Added
 - **The version names its source commit.** The app's version (hover over it, bottom left), `fo4mx version`, each build's `Multiplexer_Build.json` (`"app"`) and `Multiplexer_Run.txt`, support bundles and the logs say which commit the programs were built from (`0.5.0 alpha (commit abc1234def)`), so a report can be matched to the exact code.

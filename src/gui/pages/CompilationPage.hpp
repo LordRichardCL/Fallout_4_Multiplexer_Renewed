@@ -38,6 +38,10 @@ private:
     void updateInstallNote();
     void storeOptions();
     void updateButtons();
+    // Ready to Test? and Apply to Game on the last export before this session scanned: they need the load order,
+    // so the user is asked to Scan, and the button's action continues when the scan finishes.
+    bool needsScanFirst(QPushButton* action, const QString& what);
+    QPushButton* afterScan_ = nullptr;
     void showTrace(const QModelIndex& index);
     // Presets set the switches of "When mods change the same thing" and "Patch" (never the output count,
     // folder, name or allocation); the selector shows Custom when the switches match neither.

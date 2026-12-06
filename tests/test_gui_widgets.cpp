@@ -374,6 +374,18 @@ private slots:
         for (size_t i = 2; i < folders.size(); ++i)
             QVERIFY(std::filesystem::exists(folders[i]));
         QVERIFY(app_->olderBuilds(3).empty());
+
+        // Before any scan, the Compilation page works on the last export: Open Folder, Ready to Test? and Apply
+        // to Game are available (the last two scan first); Export needs a compilation.
+        QCOMPARE(app_->latestExportFolder(), folders.back());
+        auto* comp = window_->findChild<gui::CompilationPage*>();
+        QVERIFY(comp);
+        comp->refresh();
+        QVERIFY(!app_->pipeline() || !app_->pipeline()->scanned());
+        QVERIFY(childWithText<QPushButton>(comp, "Open Folder")->isEnabled());
+        QVERIFY(childWithText<QPushButton>(comp, "Ready to Test?")->isEnabled());
+        QVERIFY(childWithText<QPushButton>(comp, "Apply to Game…")->isEnabled());
+        QVERIFY(!childWithText<QPushButton>(comp, "Export")->isEnabled());
         QSettings().remove("builds");
     }
 
@@ -739,6 +751,12 @@ private slots:
             fo4mx::db::Database db(gui::toPath(dbPath()));
             db.exec("INSERT INTO Snapshots (kind, created, data) VALUES ('build', 1, '{}')");
         }
+        // Start-up with a build: Pre-Check is offered, not run.
+        app_->checkOnStartup();
+        QTRY_VERIFY_WITH_TIMEOUT(suggested.contains(true), 2000);
+        QTest::qWait(300);
+        QVERIFY(started.isEmpty());
+        suggested.clear();
         // The app's own write (Apply to Game, Switch Back): not offered.
         write("*Weapons.esp\n*Own.esp\n");
         app_->noteOwnWrites();

@@ -432,7 +432,9 @@ of the load order at export. After a **Scan**, the app reopens the latest finish
 - every plugin it compiled is still found.
 
 The Compilation page then says *Last build reopened: <export>*, and **Apply to Game**, **Ready to Test?** and
-**Open Folder** work on it. **Export** still needs a compilation (the records are not in memory). When its files
+**Open Folder** work on it. They are available before a scan too: **Open Folder** opens the last export, and
+**Ready to Test?** and **Apply to Game** offer to Scan first (they need your load order; nothing is compiled
+again) and carry on when the scan finishes. **Export** still needs a compilation (the records are not in memory). When its files
 or compiled plugins are gone, the page says why and you compile again.
 
 The load order and the compilation settings are compared with the build too (the same comparison as Pre-Check;
@@ -540,7 +542,7 @@ The log says, when the cache opens, which parts were kept and which emptied (and
 
 ## Keeping the build up to date
 
-When the app starts it compares your mod space with the last exported build. While it is open it watches `plugins.txt`, Mod Organizer 2's mod list and load order, and the mods and Data folders. A few seconds after one of them changes, the status bar says *Pre-Check is recommended* with a **Pre-Check** button: nothing runs until you press it, so installing or sorting several mods in a row does not keep starting checks. What the app writes itself (Apply to Game, Switch Back, Export) does not count as a change. To have it check by itself after each change (quietly: one line in the status bar), turn on Settings → Scan → *Pre-Check automatically when your mods change*. A mod updated inside its own folder is only noticed at the next start or **Pre-Check**. The Dashboard's status line shows:
+Pre-Check compares your mod space with the last exported build (file sizes and dates; a few seconds). It runs when you press **Pre-Check** (status bar, Dashboard or Changes page), never by itself unless you turn that on: when the app starts with earlier results, the status bar says *Pre-Check is recommended*, and the Last build card shows what the previous check found until you check again. While it is open it watches `plugins.txt`, Mod Organizer 2's mod list and load order, and the mods and Data folders. A few seconds after one of them changes, the status bar says *Pre-Check is recommended* with a **Pre-Check** button: nothing runs until you press it, so installing or sorting several mods in a row does not keep starting checks. What the app writes itself (Apply to Game, Switch Back, Export) does not count as a change. To have it check by itself at start-up and after each change (quietly: one line in the status bar), turn on Settings → Scan → *Pre-Check automatically when your mods change*. A mod updated inside its own folder is only noticed at the next start or **Pre-Check**. The Dashboard's status line shows:
 
 - **Your game is up to date** (Up To Date): nothing that matters changed.
 - **Some files changed** (Changes Detected): only assets changed (new textures, an updated loose-file mod). The compiled plugins are still correct.

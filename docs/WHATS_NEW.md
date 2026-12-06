@@ -2,6 +2,11 @@
 
 Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has the details of each.
 
+## After 0.5.0-alpha
+
+- **No check unless you ask:** at start-up too, Pre-Check waits for its button (or the setting).
+- **Your last export right after starting:** Open Folder, Ready to Test? and Apply to Game work before a scan; the last two scan first, then carry on.
+
 ## 0.5.0-alpha
 
 - **Pre-Check when you want it:** changing your mods no longer starts a check each time; the status bar says *Pre-Check is recommended* with a **Pre-Check** button. Settings → Scan turns the automatic check back on.
