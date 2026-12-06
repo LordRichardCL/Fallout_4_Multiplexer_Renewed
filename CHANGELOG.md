@@ -9,11 +9,13 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
-## Unreleased
+## 0.5.1-alpha (not yet tagged)
 
 Changed
 - **Pre-Check never runs by itself at start-up either** (unless Settings → Scan → *Pre-Check automatically when your mods change* is on): the status bar offers it, and the Last build card keeps the previous check's verdict until you press **Pre-Check**.
 - **The last export works straight after starting the app.** **Open Folder**, **Ready to Test?** and **Apply to Game** are available before any scan: Open Folder opens the last export, and the other two offer to Scan first (they need the load order to know what the export replaces; nothing is compiled again) and carry on when the scan finishes. **Export** says why it needs a compilation, and that the last export is already written.
+
+**Tested:** every test passes on Linux and Windows CI and under the sanitizers, including new GUI tests: start-up offers Pre-Check without running it, the app's own writes do not offer it, and Open Folder, Ready to Test? and Apply to Game are available from the last export before a scan (Export is not). Reported on the owner's PC with 0.5.0: the start-up check still ran and the Compilation buttons stayed disabled until a scan; this version is not yet run there. No change to what a build writes.
 
 ## 0.5.0-alpha (6 Dec 2026)
 
