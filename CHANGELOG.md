@@ -9,7 +9,7 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
-## 0.5.1-alpha (not yet tagged)
+## 0.5.1-alpha (7 Dec 2026)
 
 Changed
 - **Pre-Check never runs by itself at start-up either** (unless Settings → Scan → *Pre-Check automatically when your mods change* is on): the status bar offers it, and the Last build card keeps the previous check's verdict until you press **Pre-Check**.
