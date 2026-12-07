@@ -14,3 +14,4 @@ set_target_properties(MultiplexerDiagnosticRecorder PROPERTIES
 if(MSVC)
     target_compile_options(MultiplexerDiagnosticRecorder PRIVATE /W4 /EHsc)
 endif()
+fo4mx_add_version_info(MultiplexerDiagnosticRecorder DESCRIPTION "Multiplexer Diagnostic Recorder (F4SE plugin)")

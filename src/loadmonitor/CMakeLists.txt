@@ -15,3 +15,4 @@ set_target_properties(MultiplexerLoadMonitor PROPERTIES
 if(MSVC)
     target_compile_options(MultiplexerLoadMonitor PRIVATE /W4 /EHsc)
 endif()
+fo4mx_add_version_info(MultiplexerLoadMonitor DESCRIPTION "Multiplexer Load Monitor (F4SE plugin)")

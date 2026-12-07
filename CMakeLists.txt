@@ -25,6 +25,7 @@ option(FO4MX_BUILD_FUZZ  "Build fo4mx_fuzz, the parser fuzzer (with the linux-as
 option(FO4MX_BUILD_RECORDER "Build MultiplexerDiagnosticRecorder.dll (F4SE plugin, Windows only)" ON)
 
 include(cmake/CompilerWarnings.cmake)
+include(cmake/VersionInfo.cmake)
 
 find_package(ZLIB REQUIRED)
 find_package(SQLite3 REQUIRED)

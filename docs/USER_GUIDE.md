@@ -8,6 +8,8 @@
 
 **Hotfixes.** A hotfix (for example "0.2.0-alpha Hotfix 2") is a small download holding only the files that changed since the release it fixes, usually just the two programs. Close the app, extract it over the release's folder and replace the files; the bottom left of the app then shows the hotfix number. A later hotfix includes the earlier ones. Its release notes (and CHANGELOG.md) list the files and say whether you need to compile and export again.
 
+**Checking a download.** Every program and plug-in names itself under right-click → Properties → Details (Fallout 4 Multiplexer Renewed, its description, version and publisher). Each GitHub release states the zip's SHA-256 (also in `SHA256SUMS.txt`): `(Get-FileHash <zip> -Algorithm SHA256).Hash` in PowerShell must match. Release zips also carry GitHub's signed build provenance, which shows they were built by this repository's GitHub Actions from the tagged source: with the GitHub CLI, `gh attestation verify <zip> --repo LordRichardCL/Fallout_4_Multiplexer_Renewed`. Some virus scanners flag the F4SE plug-ins because they hook file reads in the game (that is how they work); the provenance shows the files are the ones built from the public source.
+
 ## 1. Setup
 
 ![Setup](images/00-setup.png)

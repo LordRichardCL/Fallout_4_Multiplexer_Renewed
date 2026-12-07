@@ -14,3 +14,4 @@ set_target_properties(MultiplexerArchiveLoader PROPERTIES
 if(MSVC)
     target_compile_options(MultiplexerArchiveLoader PRIVATE /W4 /EHsc)
 endif()
+fo4mx_add_version_info(MultiplexerArchiveLoader DESCRIPTION "Multiplexer Archive Loader (F4SE plugin)")

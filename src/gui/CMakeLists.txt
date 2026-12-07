@@ -41,6 +41,7 @@ add_executable(Fallout4MultiplexerRenewed WIN32 main.cpp)
 target_link_libraries(Fallout4MultiplexerRenewed PRIVATE fo4mx_gui)
 set_target_properties(Fallout4MultiplexerRenewed PROPERTIES OUTPUT_NAME "Fallout4MultiplexerRenewed")
 fo4mx_set_warnings(Fallout4MultiplexerRenewed)
+fo4mx_add_version_info(Fallout4MultiplexerRenewed MANIFEST DESCRIPTION "Fallout 4 Multiplexer Renewed")
 
 # A static Qt (the Windows package) has its plug-ins linked in: the Windows platform, the SQLite driver the
 # results database uses, and the Windows style. fo4mx_import_qt_plugins(<target> [extra plug-ins]) is used by
