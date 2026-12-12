@@ -9,6 +9,13 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
+## Unreleased
+
+Added
+- **Load Monitor, ExclusiveFS edition** (`MultiplexerLoadMonitorExclusiveFS.dll`, with its own ini and log), for exclusive full screen, where the standard overlay can't appear. It observes exactly what the standard edition does, and in exclusive full screen draws the same box into the game's picture: it wraps the swap chain's `Present` (found through Fallout4.exe's `D3D11CreateDeviceAndSwapChain` import, or a small swap chain of its own) and copies the box onto each frame before it is shown, setting no render state. Outside exclusive full screen it uses the window, as before. When the game hangs, the drawn box freezes with the last frame (the log keeps going). Install one edition: with both present, the ExclusiveFS one runs. The standard edition is unchanged apart from staying off when the ExclusiveFS one is installed. Both editions are Load Monitor 0.6. See docs/LOAD_MONITOR.md.
+
+**Tested:** both editions build on Windows CI (MSVC) and with MinGW; the pixel conversion for the game's back-buffer formats and the per-v-table `Present` list have unit tests. **Not yet run in game**: drawing in exclusive full screen is untested on a real install.
+
 ## 0.5.2-alpha (12 Dec 2026)
 
 Changed

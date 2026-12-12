@@ -493,4 +493,89 @@ inline std::vector<std::string> overlayLines(const Snapshot& s, long long now)
     return out;
 }
 
+// ---- in-game overlay (the ExclusiveFS edition) ------------------------------------------------------
+//
+// The overlay is painted with GDI into a 32-bit top-down bitmap (bytes B, G, R, X per pixel; as a
+// little-endian 32-bit word 0xXXRRGGBB), then copied into a texture in the game's own back-buffer format
+// and onto the back buffer just before the frame is shown. A copy needs the same format family, so the
+// pixels are rewritten for the back buffer's layout first.
+
+enum class PixelLayout { Unsupported, Rgba8, Bgra8, Rgb10A2 };
+
+// The layout for a DXGI_FORMAT value (numbers from dxgiformat.h), or Unsupported (HDR float formats and
+// anything else: the in-game overlay is then not drawn, and the log says why).
+inline PixelLayout pixelLayoutFor(std::uint32_t dxgiFormat)
+{
+    switch (dxgiFormat) {
+    case 27: // R8G8B8A8_TYPELESS
+    case 28: // R8G8B8A8_UNORM
+    case 29: // R8G8B8A8_UNORM_SRGB
+        return PixelLayout::Rgba8;
+    case 87: // B8G8R8A8_UNORM
+    case 88: // B8G8R8X8_UNORM
+    case 90: // B8G8R8A8_TYPELESS
+    case 91: // B8G8R8A8_UNORM_SRGB
+    case 92: // B8G8R8X8_TYPELESS
+    case 93: // B8G8R8X8_UNORM_SRGB
+        return PixelLayout::Bgra8;
+    case 23: // R10G10B10A2_TYPELESS
+    case 24: // R10G10B10A2_UNORM
+        return PixelLayout::Rgb10A2;
+    default:
+        return PixelLayout::Unsupported;
+    }
+}
+
+// One GDI pixel (0x..RRGGBB) in the given layout, fully opaque, as the 32-bit word the texture holds.
+inline std::uint32_t convertPixel(std::uint32_t gdi, PixelLayout layout)
+{
+    const std::uint32_t r = (gdi >> 16) & 0xFF, g = (gdi >> 8) & 0xFF, b = gdi & 0xFF;
+    switch (layout) {
+    case PixelLayout::Rgba8:
+        return 0xFF000000u | (b << 16) | (g << 8) | r;
+    case PixelLayout::Bgra8:
+        return 0xFF000000u | (r << 16) | (g << 8) | b;
+    case PixelLayout::Rgb10A2: {
+        // 8 bits to 10: repeat the top bits (0xFF -> 0x3FF, 0 -> 0).
+        const auto ten = [](std::uint32_t v) { return (v << 2) | (v >> 6); };
+        return 0xC0000000u | (ten(b) << 20) | (ten(g) << 10) | ten(r);
+    }
+    default:
+        return 0;
+    }
+}
+
+// The swap chain's Present, per v-table: the game's swap chain and any other the process makes (an
+// overlay's, ENB's) may have different v-tables, each with its own previous function to call. Entries
+// are added under the caller's lock and read without one (from the render thread): an entry is written
+// before the count that makes it visible.
+struct PresentChain {
+    struct Entry {
+        const void* vtable = nullptr;
+        void* previous = nullptr;
+    };
+    Entry entries[8];
+    std::atomic<int> count{0};
+
+    void* find(const void* vtable) const
+    {
+        const int n = count.load(std::memory_order_acquire);
+        for (int i = 0; i < n; ++i)
+            if (entries[i].vtable == vtable)
+                return entries[i].previous;
+        return nullptr;
+    }
+    // False when it is full (the v-table is then not wrapped) or already known.
+    bool add(const void* vtable, void* previous)
+    {
+        const int n = count.load(std::memory_order_relaxed);
+        if (n >= 8 || find(vtable))
+            return false;
+        entries[n].vtable = vtable;
+        entries[n].previous = previous;
+        count.store(n + 1, std::memory_order_release);
+        return true;
+    }
+};
+
 } // namespace fo4mx::loadmon

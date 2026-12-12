@@ -151,3 +151,38 @@ TEST(load_monitor_places_the_overlay_where_asked)
     CHECK(placeBox(Corner::BottomRight, 1920, 1080, 400, 100, 12) == std::make_pair(1508, 968));
     CHECK(placeBox(Corner::BottomRight, 300, 80, 400, 100, 12) == std::make_pair(0, 0)); // never off screen
 }
+
+TEST(load_monitor_in_game_overlay_writes_pixels_in_the_back_buffer_format)
+{
+    CHECK(pixelLayoutFor(28) == PixelLayout::Rgba8);  // R8G8B8A8_UNORM, Fallout 4's usual back buffer
+    CHECK(pixelLayoutFor(29) == PixelLayout::Rgba8);  // its sRGB form
+    CHECK(pixelLayoutFor(87) == PixelLayout::Bgra8);  // B8G8R8A8_UNORM
+    CHECK(pixelLayoutFor(24) == PixelLayout::Rgb10A2); // R10G10B10A2_UNORM
+    CHECK(pixelLayoutFor(10) == PixelLayout::Unsupported); // R16G16B16A16_FLOAT (HDR)
+    CHECK(pixelLayoutFor(0) == PixelLayout::Unsupported);
+
+    const std::uint32_t amber = 0x00FFC850; // GDI: R 0xFF, G 0xC8, B 0x50
+    CHECK_EQ(convertPixel(amber, PixelLayout::Rgba8), 0xFF50C8FFu); // bytes R, G, B, A
+    CHECK_EQ(convertPixel(amber, PixelLayout::Bgra8), 0xFFFFC850u); // bytes B, G, R, A
+    // 10 bits: 0xFF -> 0x3FF, 0xC8 -> 0x323, 0x50 -> 0x141; alpha 2 bits set.
+    CHECK_EQ(convertPixel(amber, PixelLayout::Rgb10A2), 0xC0000000u | (0x141u << 20) | (0x323u << 10) | 0x3FFu);
+    CHECK_EQ(convertPixel(0x00000000, PixelLayout::Rgb10A2), 0xC0000000u);
+    CHECK_EQ(convertPixel(amber, PixelLayout::Unsupported), 0u);
+}
+
+TEST(load_monitor_in_game_overlay_keeps_each_present_it_wraps)
+{
+    PresentChain chain;
+    int a = 0, b = 0, prevA = 0, prevB = 0;
+    CHECK(chain.find(&a) == nullptr);
+    CHECK(chain.add(&a, &prevA));
+    CHECK(!chain.add(&a, &prevB)); // wrapped once only: the first previous stands
+    CHECK(chain.add(&b, &prevB));
+    CHECK(chain.find(&a) == &prevA);
+    CHECK(chain.find(&b) == &prevB);
+    int more[8];
+    for (int i = 0; i < 6; ++i)
+        CHECK(chain.add(&more[i], &prevA));
+    CHECK(!chain.add(&more[6], &prevA)); // full: not wrapped, so nothing is lost
+    CHECK(chain.find(&more[6]) == nullptr);
+}

@@ -19,6 +19,12 @@
 // when the game stops responding. It needs windowed or borderless mode: in exclusive full screen Windows
 // shows only the game's own picture, so no other window can appear over it (the log has everything).
 //
+// The ExclusiveFS edition (MultiplexerLoadMonitorExclusiveFS.dll) is this file built with
+// FO4MX_LOADMON_IN_GAME: it observes exactly the same, and in exclusive full screen, where no window can
+// appear over the game, it draws the overlay into the game's own picture instead (InGameOverlay.inl):
+// it wraps the swap chain's Present and copies the overlay onto the back buffer before each frame is
+// shown. That is a hook into the game's rendering, which the standard edition never makes.
+//
 // LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG. The monitor sees file activity and F4SE events
 // only; most of the game's work (building forms, cells, scripts) happens in memory where nothing here
 // can see it.
@@ -35,6 +41,10 @@
 #include <windows.h>
 #include <shlobj.h>
 #include <tlhelp32.h>
+#if FO4MX_LOADMON_IN_GAME
+#include <d3d11.h>
+#include <dxgi.h>
+#endif
 
 #include <atomic>
 #include <cstdio>
@@ -49,11 +59,22 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 5, 0);
-constexpr const char* kVersionText = "0.5.0";
-constexpr const char* kName = "MultiplexerLoadMonitor";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 6, 0);
+constexpr const char* kVersionText = "0.6.0";
+#if FO4MX_LOADMON_IN_GAME
+#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorExclusiveFS"
+constexpr bool kInGame = true;
+constexpr const char* kEdition = " (ExclusiveFS edition: draws in the game in exclusive full screen)";
+#else
+#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
+constexpr bool kInGame = false;
+constexpr const char* kEdition = "";
+#endif
+constexpr const char* kName = FO4MX_LOADMON_NAME;
+constexpr const wchar_t* kStem = L"" FO4MX_LOADMON_NAME; // the DLL's, ini's and log's name
 
-// Settings, from MultiplexerLoadMonitor.ini beside the DLL ([Monitor] section); all optional.
+// Settings, from MultiplexerLoadMonitor.ini (the ExclusiveFS edition: MultiplexerLoadMonitorExclusiveFS.ini)
+// beside the DLL ([Monitor] section); all optional.
 struct Config {
     int overlay = -1;          // -1 auto (not over exclusive full screen), 0 off, 1 on
     bool looseFiles = false;   // also track loose files under Data (many thousands: off by default)
@@ -197,7 +218,7 @@ std::wstring knownFolder(REFKNOWNFOLDERID id)
 
 void readConfig()
 {
-    const std::wstring file = moduleDir() + L"MultiplexerLoadMonitor.ini";
+    const std::wstring file = moduleDir() + kStem + L".ini";
     wchar_t buf[32] = {};
     GetPrivateProfileStringW(L"Monitor", L"Overlay", L"auto", buf, 32, file.c_str());
     const std::string o = lowerAscii(utf8(buf));
@@ -341,7 +362,7 @@ BOOL WINAPI onClose(HANDLE h)
     return g_prevClose(h); // its own error code stands
 }
 
-void** importSlot(const char* function)
+void** importSlot(const char* dll, const char* function)
 {
     auto* base = reinterpret_cast<std::uint8_t*>(GetModuleHandleW(nullptr));
     auto* dos = reinterpret_cast<IMAGE_DOS_HEADER*>(base);
@@ -352,7 +373,7 @@ void** importSlot(const char* function)
     if (!dir.VirtualAddress)
         return nullptr;
     for (auto* imp = reinterpret_cast<IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); imp->Name; ++imp) {
-        if (_stricmp(reinterpret_cast<const char*>(base + imp->Name), "kernel32.dll") != 0)
+        if (_stricmp(reinterpret_cast<const char*>(base + imp->Name), dll) != 0)
             continue;
         auto* names = reinterpret_cast<IMAGE_THUNK_DATA*>(base + (imp->OriginalFirstThunk ? imp->OriginalFirstThunk : imp->FirstThunk));
         auto* slots = reinterpret_cast<IMAGE_THUNK_DATA*>(base + imp->FirstThunk);
@@ -368,9 +389,9 @@ void** importSlot(const char* function)
 }
 
 template <class F>
-bool wrapImport(const char* function, F wrapper, F& previous)
+bool wrapImport(const char* function, F wrapper, F& previous, const char* dll = "kernel32.dll")
 {
-    void** slot = importSlot(function);
+    void** slot = importSlot(dll, function);
     if (!slot)
         return false;
     DWORD old = 0;
@@ -758,13 +779,11 @@ bool exclusiveFullScreen()
     return full != 0 && borderless == 0;
 }
 
-LRESULT CALLBACK overlayProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+// The overlay's picture, in a device context of the box's size: the window's, or (ExclusiveFS edition) a
+// bitmap that is copied into the game's picture.
+void paintOverlay(HDC dc, const RECT& r)
 {
-    if (m == WM_PAINT) {
-        PAINTSTRUCT ps;
-        HDC dc = BeginPaint(w, &ps);
-        RECT r;
-        GetClientRect(w, &r);
+    {
         HBRUSH bg = CreateSolidBrush(RGB(16, 16, 16));
         FillRect(dc, &r, bg);
         DeleteObject(bg);
@@ -801,6 +820,21 @@ LRESULT CALLBACK overlayProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
         DrawTextW(dc, g_barLabel.c_str(), static_cast<int>(g_barLabel.size()), &label,
                   DT_CENTER | DT_VCENTER | DT_SINGLELINE | DT_NOPREFIX | DT_END_ELLIPSIS);
         SelectObject(dc, old);
+    }
+}
+
+#if FO4MX_LOADMON_IN_GAME
+#include "InGameOverlay.inl"
+#endif
+
+LRESULT CALLBACK overlayProc(HWND w, UINT m, WPARAM wp, LPARAM lp)
+{
+    if (m == WM_PAINT) {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(w, &ps);
+        RECT r;
+        GetClientRect(w, &r);
+        paintOverlay(dc, r);
         EndPaint(w, &ps);
         return 0;
     }
@@ -817,7 +851,8 @@ DWORD WINAPI overlayThread(LPVOID)
         WNDCLASSW wc{};
         wc.lpfnWndProc = overlayProc;
         wc.hInstance = g_module;
-        wc.lpszClassName = L"MultiplexerLoadMonitorOverlay";
+        const std::wstring cls = std::wstring(kStem) + L"Overlay";
+        wc.lpszClassName = cls.c_str();
         wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
         if (!RegisterClassW(&wc))
             return 0;
@@ -849,6 +884,10 @@ DWORD WINAPI overlayThread(LPVOID)
             SetTimer(g_overlay, 2, 40, nullptr); // the toggle key, read (never caught: the game gets it too)
         bool keyWasDown = false;
         bool shown = false, announced = false;
+#if FO4MX_LOADMON_IN_GAME
+        long long announcedAt = -1;
+        bool triedOwnSwapChain = false;
+#endif
         long long idleSince = -1;
         MSG msg;
         while (!g_stop.load() && GetMessageW(&msg, nullptr, 0, 0) > 0) {
@@ -873,7 +912,7 @@ DWORD WINAPI overlayThread(LPVOID)
                 g_userShow = shown ? 0 : 1;
                 log(std::string("Toggle key ") + g_cfg.toggleKeyText + ": overlay " + (g_userShow ? "shown" : "hidden") +
                     " until the key is pressed again" +
-                    (g_userShow && exclusiveFullScreen()
+                    (!kInGame && g_userShow && exclusiveFullScreen()
                          ? " (not visible: exclusive full screen shows no window over the game)"
                          : ""));
                 // Falls through to show or hide it at once.
@@ -899,7 +938,18 @@ DWORD WINAPI overlayThread(LPVOID)
                 if (!announced) {
                     announced = true;
                     log("Game window found: the overlay is shown (rendering has started)", true);
+#if FO4MX_LOADMON_IN_GAME
+                    announcedAt = t;
+#endif
                 }
+#if FO4MX_LOADMON_IN_GAME
+                // The game's swap chain was not seen being made (no import to wrap, or made before the
+                // monitor loaded): Present is found with a swap chain of our own, 3 s after the window.
+                if (!triedOwnSwapChain && !g_presentHooked.load() && t - announcedAt >= 3000) {
+                    triedOwnSwapChain = true;
+                    wrapPresentFromOwnSwapChain();
+                }
+#endif
                 Snapshot s = g_state.snapshot();
                 s.lastActivity = std::max(s.lastActivity, g_lastReadAt.load(std::memory_order_relaxed));
                 g_lines.clear();
@@ -937,12 +987,26 @@ DWORD WINAPI overlayThread(LPVOID)
                 ClientToScreen(f.best, &corner);
                 const auto [dx, dy] = placeBox(g_cfg.position, static_cast<int>(client.right),
                                                static_cast<int>(client.bottom), width, height, g_cfg.margin);
-                SetWindowPos(g_overlay, HWND_TOPMOST, corner.x + dx, corner.y + dy, width, height,
-                             SWP_NOACTIVATE | SWP_SHOWWINDOW);
-                InvalidateRect(g_overlay, nullptr, FALSE);
+#if FO4MX_LOADMON_IN_GAME
+                publishFrame(width, height);
+                g_frameVisible.store(true);
+                // In exclusive full screen the box is drawn in the game's picture; a window over the game
+                // would only risk making it leave full screen.
+                if (g_inGameActive.load())
+                    ShowWindow(g_overlay, SW_HIDE);
+                else
+#endif
+                {
+                    SetWindowPos(g_overlay, HWND_TOPMOST, corner.x + dx, corner.y + dy, width, height,
+                                 SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                    InvalidateRect(g_overlay, nullptr, FALSE);
+                }
                 shown = true;
             } else if (shown) {
                 ShowWindow(g_overlay, SW_HIDE);
+#if FO4MX_LOADMON_IN_GAME
+                g_frameVisible.store(false);
+#endif
                 shown = false;
             }
         }
@@ -987,7 +1051,7 @@ extern "C" {
 __declspec(dllexport) f4se_abi::F4SEPluginVersionData F4SEPlugin_Version = {
     f4se_abi::F4SEPluginVersionData::kVersion,
     kVersion,
-    "MultiplexerLoadMonitor",
+    FO4MX_LOADMON_NAME,
     "Fallout 4 Multiplexer Renewed",
     f4se_abi::F4SEPluginVersionData::kAddressIndependenceSignatures,
     f4se_abi::F4SEPluginVersionData::kStructureIndependenceNoStructs,
@@ -1002,7 +1066,7 @@ __declspec(dllexport) bool F4SEPlugin_Query(const f4se_abi::F4SEInterface* f4se,
 {
     if (info) {
         info->infoVersion = 1;
-        info->name = "MultiplexerLoadMonitor";
+        info->name = kName;
         info->version = kVersion;
     }
     return f4se && !f4se->isEditor;
@@ -1012,6 +1076,10 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
 {
     try {
         if (!f4se || f4se->isEditor)
+            return false;
+        // Both editions installed: the ExclusiveFS one runs, this one stays off (two would observe and draw
+        // everything twice). F4SE loads every plugin's DLL before it starts any of them.
+        if (!kInGame && GetModuleHandleW(L"MultiplexerLoadMonitorExclusiveFS.dll"))
             return false;
         QueryPerformanceFrequency(&g_freq);
         QueryPerformanceCounter(&g_start);
@@ -1031,18 +1099,18 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         if (const std::wstring docs = knownFolder(FOLDERID_Documents); !docs.empty())
             g_myGames = docs + L"My Games\\" + saveFolder + L"\\";
 
-        g_log = CreateFileW((moduleDir() + L"MultiplexerLoadMonitor.log").c_str(), GENERIC_WRITE, FILE_SHARE_READ,
+        g_log = CreateFileW((moduleDir() + kStem + L".log").c_str(), GENERIC_WRITE, FILE_SHARE_READ,
                             nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         if (g_log == INVALID_HANDLE_VALUE && !g_myGames.empty()) {
             CreateDirectoryW((g_myGames + L"F4SE").c_str(), nullptr);
-            g_log = CreateFileW((g_myGames + L"F4SE\\MultiplexerLoadMonitor.log").c_str(), GENERIC_WRITE,
+            g_log = CreateFileW((g_myGames + L"F4SE\\" + kStem + L".log").c_str(), GENERIC_WRITE,
                                 FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
         }
         char v[160];
         std::snprintf(v, sizeof(v), "F4SE %u.%u.%u, Fallout 4 %u.%u.%u", f4se->f4seVersion >> 24,
                       (f4se->f4seVersion >> 16) & 0xFF, (f4se->f4seVersion >> 4) & 0xFFF, f4se->runtimeVersion >> 24,
                       (f4se->runtimeVersion >> 16) & 0xFF, (f4se->runtimeVersion >> 4) & 0xFFF);
-        log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText + " loaded (" + v + ", thread " +
+        log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText + kEdition + " loaded (" + v + ", thread " +
                 std::to_string(GetCurrentThreadId()) + "). Observation only: nothing is changed.",
             true);
         log(std::string("Note: ") + kNotACause + ". Times after the clock are seconds since this line.");
@@ -1090,7 +1158,21 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, &g_watchThread))
             CloseHandle(t);
         const bool fullScreen = exclusiveFullScreen();
+#if FO4MX_LOADMON_IN_GAME
+        if (GetModuleHandleW(L"MultiplexerLoadMonitor.dll"))
+            log("Note: MultiplexerLoadMonitor.dll (the standard edition) is installed too and stays off; remove it "
+                "to keep one");
+        if (g_cfg.overlay != 0) {
+            const bool d3d = wrapImport("D3D11CreateDeviceAndSwapChain", &onCreateDevice, g_prevCreateDevice, "d3d11.dll");
+            log(std::string("In-game overlay (exclusive full screen): ") +
+                (d3d ? "waiting for the game's swap chain (D3D11CreateDeviceAndSwapChain is observed)"
+                     : "the game's D3D11CreateDeviceAndSwapChain import was not found: Present is looked for once the "
+                       "game window exists"));
+        }
+        if (g_cfg.overlay != 0) {
+#else
         if (g_cfg.overlay == 1 || (g_cfg.overlay < 0 && !fullScreen)) {
+#endif
             if (HANDLE t = CreateThread(nullptr, 0, overlayThread, nullptr, 0, nullptr))
                 CloseHandle(t);
             log("Overlay: waiting for the game window");
@@ -1099,7 +1181,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
                                    : "Overlay: off, the game is set to exclusive full screen (Fallout4Prefs.ini), where "
                                      "Windows shows no other window over the game. Use borderless windowed to see it");
         }
-        if (g_cfg.overlay == 1 && fullScreen)
+        if (!kInGame && g_cfg.overlay == 1 && fullScreen)
             log("Overlay=1 with exclusive full screen (Fallout4Prefs.ini): Windows shows no other window over the game "
                 "there, so the overlay appears only for a moment at start-up while the screen mode changes. Use "
                 "borderless windowed to see it while loading");
