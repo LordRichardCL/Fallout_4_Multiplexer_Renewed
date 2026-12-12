@@ -1098,7 +1098,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         }
         if (g_cfg.overlay == 1 && fullScreen)
             log("Overlay=1 with exclusive full screen (Fallout4Prefs.ini): Windows shows no other window over the game "
-                "there, so the overlay appears only while the game is not full screen (start-up, Alt+Tab). Use "
+                "there, so the overlay appears only for a moment at start-up while the screen mode changes. Use "
                 "borderless windowed to see it while loading");
         log("Ready", true);
         return true;

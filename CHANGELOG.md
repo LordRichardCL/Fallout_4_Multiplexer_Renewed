@@ -12,7 +12,7 @@ Release policy (alpha):
 ## Unreleased
 
 Changed
-- **Load Monitor: the overlay's full-screen limit is stated correctly.** In exclusive full screen Windows shows no other window over the game, so the overlay cannot appear there, even with `Overlay=1` (it shows only for a moment at start-up while the screen mode changes, or after Alt+Tab). The log, the ini and docs/LOAD_MONITOR.md used to suggest `Overlay=1` would show it; they now say to use borderless windowed. With `Overlay=1` in exclusive full screen the log says so at start-up. What the monitor observes and logs is unchanged.
+- **Load Monitor: the overlay's full-screen limit is stated correctly.** In exclusive full screen Windows shows no other window over the game, so the overlay cannot appear there, even with `Overlay=1` (it shows only for a moment at start-up while the screen mode changes; Alt+Tab does not bring it back). The log, the ini and docs/LOAD_MONITOR.md used to suggest `Overlay=1` would show it; they now say to use borderless windowed. With `Overlay=1` in exclusive full screen the log says so at start-up. What the monitor observes and logs is unchanged.
 
 **Tested:** Windows CI builds the plug-in; reported on the owner's PC with 0.5.1 (`Overlay=1`, exclusive full screen: the overlay showed only while the screen mode changed). Text only, nothing new run in game.
 
