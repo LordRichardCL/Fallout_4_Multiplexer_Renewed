@@ -8,6 +8,9 @@
 #
 # MultiplexerLoadMonitorMemory.dll: the same source with FO4MX_LOADMON_MEMORY, which also reads the game's
 # and the system's memory from Windows (MemoryMonitor.inl) and puts changes against files and stages.
+#
+# MultiplexerLoadMonitorMemoryExclusiveFS.dll: both, the Memory edition's readings drawn in exclusive full
+# screen.
 function(fo4mx_add_load_monitor target in_game memory description)
     add_library(${target} SHARED
         LoadMonitor.cpp
@@ -34,3 +37,5 @@ fo4mx_add_load_monitor(MultiplexerLoadMonitorExclusiveFS 1 0
     "Multiplexer Load Monitor, ExclusiveFS edition (F4SE plugin, draws in exclusive full screen)")
 fo4mx_add_load_monitor(MultiplexerLoadMonitorMemory 0 1
     "Multiplexer Load Monitor, Memory edition (F4SE plugin, also reads memory use)")
+fo4mx_add_load_monitor(MultiplexerLoadMonitorMemoryExclusiveFS 1 1
+    "Multiplexer Load Monitor, Memory ExclusiveFS edition (F4SE plugin, memory use, draws in exclusive full screen)")

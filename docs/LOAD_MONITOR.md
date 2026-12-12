@@ -35,7 +35,7 @@ To remove it, delete the DLL. It leaves nothing behind except its log.
 
 `MultiplexerLoadMonitorMemory.dll` is a third edition, also in the release package. It does everything the standard edition does and also reads **memory use**, so a slow or failing load on a large load order can be told apart: is the game still building something in memory, running out of RAM, or short of page file?
 
-- **Install one edition.** Copy `MultiplexerLoadMonitorMemory.dll` (and optionally `MultiplexerLoadMonitorMemory.ini`, the same settings) into `Data\F4SE\Plugins\`, and remove the other editions. With more than one installed, the Memory edition runs, then ExclusiveFS, then the standard one; the others stay off, and the log says which.
+- **Install one edition.** Copy `MultiplexerLoadMonitorMemory.dll` (and optionally `MultiplexerLoadMonitorMemory.ini`, the same settings) into `Data\F4SE\Plugins\`, and remove the other editions. With more than one installed, the highest-ranked runs (Memory ExclusiveFS, Memory, ExclusiveFS, standard); the others stay off, and the log says which.
 - **Its log** is `MultiplexerLoadMonitorMemory.log`. Its overlay is the standard window (so it needs windowed or borderless, like the standard edition), with a `Memory:` line added.
 - **What it reads, about once a second, all from Windows.** Nothing more is hooked than in the standard edition, and the game's own memory manager is not touched.
   - The game: **committed memory** (private bytes: what counts against RAM plus page file) and its peak, the **working set** (what is in RAM) and its peak, and the handle count.
@@ -47,6 +47,21 @@ To remove it, delete the DLL. It leaves nothing behind except its log.
   - At game data ready, the main menu and each loaded save: **memory growth by what was being read at the time** (the 15 largest, e.g. `BigMod.esp +1.2 GB (40 s)`), and **memory by stage** (committed at its start and end, and its peak).
   - **Warnings**, each once until it clears: the system's commit charge near its limit (Windows can soon refuse the game memory; a larger page file raises the limit), free RAM low (Windows is paging, loads slow down), video memory at its budget (textures move to system memory, which stutters).
 - **Growth by file is by time, not proof.** Each second's change in committed memory is put against the file the game was last seen reading. Most of what a plugin's records use is built after its file is read, often while the next file is being read, so treat the list as where to look, not as each mod's memory use. Growth while no file was being read is listed under the stage.
+
+## Memory ExclusiveFS edition (both)
+
+`MultiplexerLoadMonitorMemoryExclusiveFS.dll` is the fourth edition: the [Memory edition](#memory-edition-memory-use-alongside-the-load)'s readings, warnings and reports, with the overlay drawn into the game's picture in exclusive full screen like the [ExclusiveFS edition](#exclusivefs-edition-for-exclusive-full-screen). Everything said about those two applies, including the ExclusiveFS limits (the box freezes with the last frame when the game hangs; not drawn in HDR or with multisampling). Its ini and log are `MultiplexerLoadMonitorMemoryExclusiveFS.ini` and `.log`. It ranks first: with other editions installed, it runs and they stay off.
+
+**Which edition?**
+
+| You play in | You want memory use | Install |
+|---|---|---|
+| Windowed or borderless | No | `MultiplexerLoadMonitor.dll` |
+| Windowed or borderless | Yes | `MultiplexerLoadMonitorMemory.dll` |
+| Exclusive full screen | No | `MultiplexerLoadMonitorExclusiveFS.dll` |
+| Exclusive full screen | Yes | `MultiplexerLoadMonitorMemoryExclusiveFS.dll` |
+
+Only the two ExclusiveFS editions hook the game's rendering.
 
 ## What can be observed (research for v0.1)
 

@@ -30,6 +30,9 @@
 // (MemoryMonitor.inl), putting each change against the file being read, the stage and any silence.
 // Nothing more is hooked for it.
 //
+// The Memory ExclusiveFS edition (MultiplexerLoadMonitorMemoryExclusiveFS.dll) is built with both: the
+// Memory edition's readings, drawn in the game in exclusive full screen like the ExclusiveFS edition.
+//
 // LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG. The monitor sees file activity and F4SE events
 // only; most of the game's work (building forms, cells, scripts) happens in memory where nothing here
 // can see it.
@@ -71,7 +74,13 @@ using Msg = f4se_abi::F4SEMessagingInterface;
 
 constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 6, 0);
 constexpr const char* kVersionText = "0.6.0";
-#if FO4MX_LOADMON_MEMORY
+#if FO4MX_LOADMON_MEMORY && FO4MX_LOADMON_IN_GAME
+#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorMemoryExclusiveFS"
+constexpr bool kInGame = true;
+constexpr int kRank = 3;
+constexpr const char* kEdition =
+    " (Memory ExclusiveFS edition: reads memory and draws in the game in exclusive full screen)";
+#elif FO4MX_LOADMON_MEMORY
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorMemory"
 constexpr bool kInGame = false;
 constexpr int kRank = 2;
@@ -87,13 +96,10 @@ constexpr bool kInGame = false;
 constexpr int kRank = 0;
 constexpr const char* kEdition = "";
 #endif
-#if FO4MX_LOADMON_MEMORY && FO4MX_LOADMON_IN_GAME
-#error "One edition per build: the Memory edition draws with a window, the ExclusiveFS edition in the game"
-#endif
 // The editions, by rank: with more than one installed, the highest runs and the others stay off (two
 // would observe and draw everything twice).
 constexpr const wchar_t* kEditions[] = {L"MultiplexerLoadMonitor.dll", L"MultiplexerLoadMonitorExclusiveFS.dll",
-                                        L"MultiplexerLoadMonitorMemory.dll"};
+                                        L"MultiplexerLoadMonitorMemory.dll", L"MultiplexerLoadMonitorMemoryExclusiveFS.dll"};
 constexpr const char* kName = FO4MX_LOADMON_NAME;
 constexpr const wchar_t* kStem = L"" FO4MX_LOADMON_NAME; // the DLL's, ini's and log's name
 
@@ -1142,8 +1148,8 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
     try {
         if (!f4se || f4se->isEditor)
             return false;
-        // More than one edition installed: the highest-ranked one runs (Memory, then ExclusiveFS, then the
-        // standard edition) and this one stays off. F4SE loads every plugin's DLL before it starts any.
+        // More than one edition installed: the highest-ranked one runs (Memory ExclusiveFS, Memory,
+        // ExclusiveFS, then the standard edition) and this one stays off. F4SE loads every plugin's DLL before it starts any.
         for (int r = kRank + 1; r < static_cast<int>(std::size(kEditions)); ++r)
             if (GetModuleHandleW(kEditions[r]))
                 return false;
