@@ -872,7 +872,10 @@ DWORD WINAPI overlayThread(LPVOID)
                     continue;
                 g_userShow = shown ? 0 : 1;
                 log(std::string("Toggle key ") + g_cfg.toggleKeyText + ": overlay " + (g_userShow ? "shown" : "hidden") +
-                    " until the key is pressed again");
+                    " until the key is pressed again" +
+                    (g_userShow && exclusiveFullScreen()
+                         ? " (not visible: exclusive full screen shows no window over the game)"
+                         : ""));
                 // Falls through to show or hide it at once.
             }
             FindGame f{GetCurrentProcessId()};
