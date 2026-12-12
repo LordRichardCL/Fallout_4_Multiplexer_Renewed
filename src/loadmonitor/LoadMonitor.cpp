@@ -16,8 +16,8 @@
 //
 // The log is MultiplexerLoadMonitor.log beside the DLL (Data\F4SE\Plugins). The overlay is a small
 // click-through window in the corner of the game window, drawn by its own thread so it keeps counting
-// when the game stops responding. It needs windowed or borderless mode: over exclusive full screen it
-// is not shown (the log has everything).
+// when the game stops responding. It needs windowed or borderless mode: in exclusive full screen Windows
+// shows only the game's own picture, so no other window can appear over it (the log has everything).
 //
 // LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG. The monitor sees file activity and F4SE events
 // only; most of the game's work (building forms, cells, scripts) happens in memory where nothing here
@@ -1093,9 +1093,13 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             log("Overlay: waiting for the game window");
         } else {
             log(g_cfg.overlay == 0 ? "Overlay: off (Overlay=0)"
-                                   : "Overlay: off, the game is set to exclusive full screen (Fallout4Prefs.ini). "
-                                     "Use borderless windowed, or Overlay=1 to show it anyway");
+                                   : "Overlay: off, the game is set to exclusive full screen (Fallout4Prefs.ini), where "
+                                     "Windows shows no other window over the game. Use borderless windowed to see it");
         }
+        if (g_cfg.overlay == 1 && fullScreen)
+            log("Overlay=1 with exclusive full screen (Fallout4Prefs.ini): Windows shows no other window over the game "
+                "there, so the overlay appears only while the game is not full screen (start-up, Alt+Tab). Use "
+                "borderless windowed to see it while loading");
         log("Ready", true);
         return true;
     } catch (...) {

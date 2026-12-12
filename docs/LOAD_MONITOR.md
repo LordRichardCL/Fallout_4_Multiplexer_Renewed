@@ -55,7 +55,7 @@ The mechanisms were checked against the F4SE source (`PluginAPI.h`, `Hooks_Papyr
   - Its own thread draws it with GDI, so it keeps counting when the game stops responding. It stays visible when Windows replaces the hung game window with its "not responding" ghost.
   - It appears once the game window exists, which is the sign that rendering has started. Until then, everything is in the log.
   - It hides when another program is in front, and 10 s after the main menu is reached or a save has loaded. After `NewGame` it stays, because no event says the world has loaded.
-  - It isn't shown when `Fallout4Prefs.ini` asks for exclusive full screen, because a window over the game can make it leave full screen. Use borderless windowed, or set `Overlay=1`.
+  - **It needs windowed or borderless windowed mode.** In exclusive full screen, Windows sends only the game's own picture to the screen, so no other window can appear over it: not this overlay, and not even with `Overlay=1`. With `Overlay=1` it shows only while the game is not full screen (the moment at start-up while the screen mode changes, or after Alt+Tab). `Overlay=auto` doesn't start it at all when `Fallout4Prefs.ini` asks for exclusive full screen. To see it while loading, use borderless windowed: in `Fallout4Prefs.ini`, `[Display]` `bFull Screen=0` and `bBorderless=1`, or the launcher's *Windowed* + *Borderless* options. The log has everything the overlay shows, in any mode.
 - **Log.** Lines are written without forcing each to disk: Windows keeps written data when the game hangs or is ended. Milestones and watchdog notes are flushed. Times are computed in integer milliseconds, because the game changes the floating-point settings of its threads.
 - **Thread samples** (v0.2). Each silence note is followed by two lines. The first lists which of the game's threads used CPU over one second. The second gives where the main thread, and the two busiest other threads, are in the code: a call stack written as module+offset (`Fallout4.exe+0x…`, `SomeMod.dll+0x…`), like a crash log. This tells you whether the game is computing inside Fallout4.exe, waiting in Windows (`ntdll.dll`, `KERNELBASE.dll`), or inside a mod's DLL. A thread is suspended only long enough to read its registers: nothing is allocated and no lock is taken while it is stopped. Its stack is walked after it runs again, and only the memory above its stack pointer is read, guarded against bad memory. An offset in Fallout4.exe names a place in the game's code. It does not name a mod. `ThreadSamples=0` turns this off.
 - **Shutdown.** When the process exits, a last line is written and the log is closed. If the DLL were ever unloaded before the process ends, the game's imports are put back first.
@@ -84,7 +84,7 @@ All settings are optional. They go in `MultiplexerLoadMonitor.ini`, next to the 
 
 ```ini
 [Monitor]
-Overlay=auto        ; auto (not over exclusive full screen), 1 = always, 0 = never
+Overlay=auto        ; auto (not over exclusive full screen), 1 = always (still hidden by exclusive full screen), 0 = never
 LooseFiles=0        ; 1 = also track and log loose files under Data (many lines)
 TrackReads=1        ; 0 = only opens, no read observation
 MenuMovies=1        ; 0 = do not register the Scaleform callback
