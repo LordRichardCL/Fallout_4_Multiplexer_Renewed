@@ -203,6 +203,9 @@ jobs:
           # The user installs one of the two.
           Copy-Item build/windows-msvc/src/loadmonitor/MultiplexerLoadMonitorExclusiveFS.dll $out
           Copy-Item src/loadmonitor/MultiplexerLoadMonitorExclusiveFS.ini $out
+          # Its Memory edition: also reads the game's and the system's memory (from Windows; nothing more hooked).
+          Copy-Item build/windows-msvc/src/loadmonitor/MultiplexerLoadMonitorMemory.dll $out
+          Copy-Item src/loadmonitor/MultiplexerLoadMonitorMemory.ini $out
           # Everything else is inside the programs: Qt, its plug-ins, SQLite, the C++ runtime (all static) and
           # the FormID reference (embedded). The game plug-ins stay files: F4SE loads them from
           # Data\F4SE\Plugins.
@@ -217,7 +220,7 @@ jobs:
           $out = (Resolve-Path "package/Fallout4MultiplexerRenewed").Path
           # Only the game plug-ins are DLLs: anything else means a library was not linked in.
           $expected = 'MultiplexerArchiveLoader.dll', 'MultiplexerDiagnosticRecorder.dll', 'MultiplexerLoadMonitor.dll',
-            'MultiplexerLoadMonitorExclusiveFS.dll'
+            'MultiplexerLoadMonitorExclusiveFS.dll', 'MultiplexerLoadMonitorMemory.dll'
           $extra = Get-ChildItem $out -Recurse -File -Filter *.dll | Where-Object { $expected -notcontains $_.Name }
           if ($extra) { $extra | ForEach-Object { Write-Output "::error::Unexpected DLL in the package: $($_.FullName)" }; exit 1 }
           # And the programs need none beside them (only Windows' own): dumpbin lists what each one imports.

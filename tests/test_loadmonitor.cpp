@@ -186,3 +186,107 @@ TEST(load_monitor_in_game_overlay_keeps_each_present_it_wraps)
     CHECK(!chain.add(&more[6], &prevA)); // full: not wrapped, so nothing is lost
     CHECK(chain.find(&more[6]) == nullptr);
 }
+
+namespace {
+constexpr std::uint64_t MB = 1024ull * 1024ull;
+constexpr std::uint64_t GB = 1024ull * MB;
+MemorySample mem(std::uint64_t commit)
+{
+    MemorySample m;
+    m.commit = commit;
+    m.peakCommit = commit;
+    m.workingSet = commit;
+    m.peakWorkingSet = commit;
+    m.ramTotal = 32 * GB;
+    m.ramFree = 16 * GB;
+    m.commitLimit = 48 * GB;
+    m.commitUsed = 20 * GB;
+    return m;
+}
+} // namespace
+
+TEST(load_monitor_memory_growth_is_put_against_what_was_being_read)
+{
+    MemoryTracker t;
+    CHECK(t.sample(mem(1 * GB), 0, "", "Starting").empty());
+    t.stage("Opening plugin files");
+    t.sample(mem(1 * GB + 300 * MB), 1000, "A.esp", "Opening plugin files");
+    t.sample(mem(2 * GB + 300 * MB), 3000, "B.esp", "Opening plugin files");
+    t.sample(mem(2 * GB + 400 * MB), 4000, "A.esp", "Opening plugin files");
+    t.stage("Game data ready");
+    t.sample(mem(2 * GB + 200 * MB), 5000, "", "Game data ready");
+
+    const auto top = t.top(10, 1);
+    CHECK_EQ(top.size(), size_t(2)); // the drop while nothing was read is not growth
+    CHECK_EQ(top[0].what, std::string("B.esp"));
+    CHECK_EQ(top[0].bytes, static_cast<long long>(GB));
+    CHECK_EQ(top[0].seconds, 2LL);
+    CHECK_EQ(top[1].what, std::string("A.esp"));
+    CHECK_EQ(top[1].bytes, static_cast<long long>(400 * MB));
+    CHECK_EQ(top[1].seconds, 2LL);
+    CHECK_EQ(growthLine(t.top(1, 1)),
+             std::string("Memory growth by what was being read at the time (time-based, not proof of what used it): "
+                         "B.esp +1.0 GB (2 s)"));
+    CHECK(growthLine({}).empty());
+
+    const auto st = t.stages();
+    CHECK_EQ(st.size(), size_t(3));
+    CHECK_EQ(st[1].stage, std::string("Opening plugin files"));
+    CHECK_EQ(st[1].atStart, 1 * GB);
+    CHECK_EQ(st[1].peak, 2 * GB + 400 * MB);
+    CHECK_EQ(st[2].atStart, 2 * GB + 400 * MB);
+    CHECK_EQ(st[2].last, 2 * GB + 200 * MB);
+    CHECK(stagesLine(st).find("Opening plugin files 1.0 GB -> 2.4 GB (+1.4 GB, peak 2.4 GB)") != std::string::npos);
+}
+
+TEST(load_monitor_memory_warns_once_each_time_a_limit_is_reached)
+{
+    MemoryTracker t;
+    MemorySample m = mem(4 * GB);
+    CHECK(t.sample(m, 0, "", "Starting").empty());
+    m.commitUsed = 46 * GB; // under 10% of the 48 GB limit left
+    auto w = t.sample(m, 1000, "", "Starting");
+    CHECK_EQ(w.size(), size_t(1));
+    CHECK(w[0].find("commit charge is near its limit (46.0 GB of 48.0 GB)") != std::string::npos);
+    CHECK(t.sample(m, 2000, "", "Starting").empty()); // still true: not again
+    m.commitUsed = 20 * GB;
+    CHECK(t.sample(m, 3000, "", "Starting").empty());
+    m.commitUsed = 47 * GB;
+    CHECK_EQ(t.sample(m, 4000, "", "Starting").size(), size_t(1)); // true again: warned again
+
+    MemoryTracker v;
+    MemorySample g = mem(4 * GB);
+    g.vramBudget = 8 * GB;
+    g.vramUsed = 7 * GB;
+    CHECK(v.sample(g, 0, "", "Starting").empty());
+    g.vramUsed = 8 * GB - 100 * MB;
+    w = v.sample(g, 1000, "", "Starting");
+    CHECK_EQ(w.size(), size_t(1));
+    CHECK(w[0].find("video memory use is at its budget") != std::string::npos);
+    g.ramFree = 1 * GB; // under 5% of 32 GB
+    w = v.sample(g, 2000, "", "Starting");
+    CHECK_EQ(w.size(), size_t(1));
+    CHECK(w[0].find("free RAM is low (1.0 GB of 32.0 GB)") != std::string::npos);
+}
+
+TEST(load_monitor_memory_text)
+{
+    CHECK_EQ(memoryDelta(350 * MB), std::string("+350 MB"));
+    CHECK_EQ(memoryDelta(-static_cast<long long>(1229 * MB)), std::string("-1.2 GB"));
+    MemorySample m = mem(6 * GB);
+    CHECK_EQ(memoryOverlayLine(m), std::string("Memory: 6.0 GB (peak 6.0 GB)   RAM free 16.0 GB"));
+    m.vramBudget = 8 * GB;
+    m.vramUsed = 3 * GB;
+    CHECK_EQ(memoryOverlayLine(m), std::string("Memory: 6.0 GB (peak 6.0 GB)   RAM free 16.0 GB   VRAM 3.0 GB / 8.0 GB"));
+    CHECK(memoryLine(m).find("system RAM 16.0 GB free of 32.0 GB, commit 20.0 GB of 48.0 GB; video memory 3.0 GB of "
+                             "8.0 GB budget") != std::string::npos);
+    CHECK(memoryDuringSilence(1200 * MB).find("grew +1.2 GB") != std::string::npos);
+    CHECK(memoryDuringSilence(4 * MB).find("did not change") != std::string::npos);
+    CHECK(memoryDuringSilence(-static_cast<long long>(500 * MB)).find("fell 500 MB") != std::string::npos);
+
+    Snapshot s;
+    s.stage = "Opening plugin files";
+    const auto lines = overlayLines(s, 1000, "Memory: 6.0 GB");
+    CHECK_EQ(lines[lines.size() - 2], std::string("Memory: 6.0 GB"));
+    CHECK_EQ(lines.back(), std::string("Last observed is not a confirmed cause"));
+}

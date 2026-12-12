@@ -1,6 +1,6 @@
 # Fallout 4 Multiplexer Load Monitor
 
-`MultiplexerLoadMonitor.dll` is an F4SE plugin that **only watches**. (For exclusive full screen, see the [ExclusiveFS edition](#exclusivefs-edition-for-exclusive-full-screen).) It logs and shows which part of the start-up or a load the game is in, and which file it was last seen working on. It is for narrowing down a long load or a hang. It changes nothing: not the load order, records, archives, file loading, engine limits or saves. Every call it observes is passed on with the same arguments, and the game gets back the same result and error code.
+`MultiplexerLoadMonitor.dll` is an F4SE plugin that **only watches**. (For exclusive full screen, see the [ExclusiveFS edition](#exclusivefs-edition-for-exclusive-full-screen); for memory use, the [Memory edition](#memory-edition-memory-use-alongside-the-load).) It logs and shows which part of the start-up or a load the game is in, and which file it was last seen working on. It is for narrowing down a long load or a hang. It changes nothing: not the load order, records, archives, file loading, engine limits or saves. Every call it observes is passed on with the same arguments, and the game gets back the same result and error code.
 
 > **LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG.**
 > The monitor sees F4SE events and the game's file activity. Most of the game's work happens in memory: building forms, linking references, loading cells and running scripts. While that work goes on, no file is opened or read, so nothing here can see it. When the game goes quiet, the last item shown is where activity **stopped being visible**. It is not proof of what the game is stuck on. Use it to choose what to test next, for example by removing that plugin and loading again.
@@ -30,6 +30,23 @@ To remove it, delete the DLL. It leaves nothing behind except its log.
 - The box is opaque (the window overlay is slightly see-through).
 - `Overlay=0` turns the overlay off entirely: then `Present` is not wrapped at all.
 - Virus scanners may like this edition even less than the standard one, because it also hooks the game's rendering.
+
+## Memory edition (memory use alongside the load)
+
+`MultiplexerLoadMonitorMemory.dll` is a third edition, also in the release package. It does everything the standard edition does and also reads **memory use**, so a slow or failing load on a large load order can be told apart: is the game still building something in memory, running out of RAM, or short of page file?
+
+- **Install one edition.** Copy `MultiplexerLoadMonitorMemory.dll` (and optionally `MultiplexerLoadMonitorMemory.ini`, the same settings) into `Data\F4SE\Plugins\`, and remove the other editions. With more than one installed, the Memory edition runs, then ExclusiveFS, then the standard one; the others stay off, and the log says which.
+- **Its log** is `MultiplexerLoadMonitorMemory.log`. Its overlay is the standard window (so it needs windowed or borderless, like the standard edition), with a `Memory:` line added.
+- **What it reads, about once a second, all from Windows.** Nothing more is hooked than in the standard edition, and the game's own memory manager is not touched.
+  - The game: **committed memory** (private bytes: what counts against RAM plus page file) and its peak, the **working set** (what is in RAM) and its peak, and the handle count.
+  - The system: **free RAM**, and the **commit charge** against the **commit limit** (RAM plus page files).
+  - **Video memory**: the game's use of the graphics card's memory against the budget Windows gives it, from game data ready on (Windows 10 and later; the log names the graphics card).
+- **What it adds to the log**
+  - A `Memory:` line at each stage, and every 5 s during loads, beside the read summaries.
+  - With each silence note: what committed memory did during the silence. *Grew* means the game is still working in memory (building forms, cells, scripts), even though no file is being read. *Did not change* means it may be waiting.
+  - At game data ready, the main menu and each loaded save: **memory growth by what was being read at the time** (the 15 largest, e.g. `BigMod.esp +1.2 GB (40 s)`), and **memory by stage** (committed at its start and end, and its peak).
+  - **Warnings**, each once until it clears: the system's commit charge near its limit (Windows can soon refuse the game memory; a larger page file raises the limit), free RAM low (Windows is paging, loads slow down), video memory at its budget (textures move to system memory, which stutters).
+- **Growth by file is by time, not proof.** Each second's change in committed memory is put against the file the game was last seen reading. Most of what a plugin's records use is built after its file is read, often while the next file is being read, so treat the list as where to look, not as each mod's memory use. Growth while no file was being read is listed under the stage.
 
 ## What can be observed (research for v0.1)
 

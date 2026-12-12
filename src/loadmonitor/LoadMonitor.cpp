@@ -25,6 +25,11 @@
 // it wraps the swap chain's Present and copies the overlay onto the back buffer before each frame is
 // shown. That is a hook into the game's rendering, which the standard edition never makes.
 //
+// The Memory edition (MultiplexerLoadMonitorMemory.dll) is this file built with FO4MX_LOADMON_MEMORY: it
+// observes the same and also reads the game's and the system's memory from Windows about once a second
+// (MemoryMonitor.inl), putting each change against the file being read, the stage and any silence.
+// Nothing more is hooked for it.
+//
 // LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG. The monitor sees file activity and F4SE events
 // only; most of the game's work (building forms, cells, scripts) happens in memory where nothing here
 // can see it.
@@ -45,10 +50,15 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #endif
+#if FO4MX_LOADMON_MEMORY
+#include <dxgi1_4.h>
+#include <psapi.h>
+#endif
 
 #include <atomic>
 #include <cstdio>
 #include <cstring>
+#include <iterator>
 #include <mutex>
 #include <string>
 #include <unordered_map>
@@ -61,15 +71,29 @@ using Msg = f4se_abi::F4SEMessagingInterface;
 
 constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 6, 0);
 constexpr const char* kVersionText = "0.6.0";
-#if FO4MX_LOADMON_IN_GAME
+#if FO4MX_LOADMON_MEMORY
+#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorMemory"
+constexpr bool kInGame = false;
+constexpr int kRank = 2;
+constexpr const char* kEdition = " (Memory edition: also reads the game's and the system's memory)";
+#elif FO4MX_LOADMON_IN_GAME
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorExclusiveFS"
 constexpr bool kInGame = true;
+constexpr int kRank = 1;
 constexpr const char* kEdition = " (ExclusiveFS edition: draws in the game in exclusive full screen)";
 #else
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 constexpr bool kInGame = false;
+constexpr int kRank = 0;
 constexpr const char* kEdition = "";
 #endif
+#if FO4MX_LOADMON_MEMORY && FO4MX_LOADMON_IN_GAME
+#error "One edition per build: the Memory edition draws with a window, the ExclusiveFS edition in the game"
+#endif
+// The editions, by rank: with more than one installed, the highest runs and the others stay off (two
+// would observe and draw everything twice).
+constexpr const wchar_t* kEditions[] = {L"MultiplexerLoadMonitor.dll", L"MultiplexerLoadMonitorExclusiveFS.dll",
+                                        L"MultiplexerLoadMonitorMemory.dll"};
 constexpr const char* kName = FO4MX_LOADMON_NAME;
 constexpr const wchar_t* kStem = L"" FO4MX_LOADMON_NAME; // the DLL's, ini's and log's name
 
@@ -185,6 +209,11 @@ void log(const std::string& text, bool flush = false)
         FlushFileBuffers(g_log);
 }
 
+#if FO4MX_LOADMON_MEMORY
+void memoryAtStage(const std::string& stageName);
+void memoryReport();
+#endif
+
 void milestone(const std::string& stageName, const std::string& what)
 {
     const long long t = now();
@@ -193,6 +222,9 @@ void milestone(const std::string& stageName, const std::string& what)
     g_state.current(what, t);
     g_state.completed(what, t);
     log("Stage: " + stageName + " | " + what, true);
+#if FO4MX_LOADMON_MEMORY
+    memoryAtStage(stageName);
+#endif
 }
 
 std::wstring moduleDir()
@@ -441,6 +473,9 @@ void onMessage(Msg::Message* msg)
                 log("At game data ready: " + counts() + "; loose files opened: " + std::to_string(g_looseOpens.load()) +
                         "; opens that failed (file not found and the like): " + std::to_string(g_failedOpens.load()),
                     true);
+#if FO4MX_LOADMON_MEMORY
+                memoryReport();
+#endif
             } else {
                 milestone("Loading game data", "F4SE message GameDataReady (sent before the plugins load)" + thread);
             }
@@ -452,6 +487,9 @@ void onMessage(Msg::Message* msg)
             g_loading.store(false);
             milestone("Main menu reached", "F4SE message GameLoaded" + thread);
             log("At main menu: " + counts(), true);
+#if FO4MX_LOADMON_MEMORY
+            memoryReport();
+#endif
             break;
         case Msg::kNewGame:
             g_loading.store(true);
@@ -472,6 +510,9 @@ void onMessage(Msg::Message* msg)
             milestone(msg->data ? "Save loaded" : "Save load failed",
                       std::string("F4SE message PostLoadGame: ") + (msg->data ? "loaded" : "the game reports failure") +
                           thread);
+#if FO4MX_LOADMON_MEMORY
+            memoryReport();
+#endif
             break;
         case Msg::kPreSaveGame:
             log("F4SE message PreSaveGame" + thread);
@@ -685,6 +726,10 @@ void sampleThreads()
     FlushFileBuffers(g_log);
 }
 
+#if FO4MX_LOADMON_MEMORY
+#include "MemoryMonitor.inl"
+#endif
+
 // ---- watchdog: quiet notes and read summaries -------------------------------------------------------
 
 DWORD WINAPI watchdog(LPVOID)
@@ -692,12 +737,18 @@ DWORD WINAPI watchdog(LPVOID)
     long long reportedFor = -1; // the activity time the current quiet note is about
     long long nextNote = 0;
     long long lastSummary = 0;
+#if FO4MX_LOADMON_MEMORY
+    long long silenceCommit = 0; // committed memory when the silence the notes are about began
+#endif
     while (!g_stop.load()) {
         Sleep(1000);
         try {
             const long long t = now();
             Snapshot s = g_state.snapshot();
             s.lastActivity = std::max(s.lastActivity, g_lastReadAt.load(std::memory_order_relaxed));
+#if FO4MX_LOADMON_MEMORY
+            memoryTick(t, s);
+#endif
             if (s.lastActivity < 0)
                 continue;
             if (reportedFor >= 0 && s.lastActivity > reportedFor) {
@@ -708,9 +759,15 @@ DWORD WINAPI watchdog(LPVOID)
                 if (reportedFor != s.lastActivity) {
                     reportedFor = s.lastActivity;
                     nextNote = s.lastActivity + g_cfg.quietMs;
+#if FO4MX_LOADMON_MEMORY
+                    silenceCommit = g_commitNow.load();
+#endif
                 }
                 if (t >= nextNote) {
                     log(quietLine(s, t), true);
+#if FO4MX_LOADMON_MEMORY
+                    log(memoryDuringSilence(g_commitNow.load() - silenceCommit) + ". " + memoryOverlayText(), true);
+#endif
                     if (g_cfg.threads)
                         sampleThreads();
                     // 15 s, then every 30 s, growing to every 10 minutes for a long silence.
@@ -723,6 +780,9 @@ DWORD WINAPI watchdog(LPVOID)
                 lastSummary = t;
                 if (!line.empty())
                     log(line);
+#if FO4MX_LOADMON_MEMORY
+                logMemoryNow();
+#endif
             }
         } catch (...) {
         }
@@ -953,7 +1013,12 @@ DWORD WINAPI overlayThread(LPVOID)
                 Snapshot s = g_state.snapshot();
                 s.lastActivity = std::max(s.lastActivity, g_lastReadAt.load(std::memory_order_relaxed));
                 g_lines.clear();
-                for (const auto& l : overlayLines(s, t))
+#if FO4MX_LOADMON_MEMORY
+                const std::string memoryText = memoryOverlayText();
+#else
+                const std::string memoryText;
+#endif
+                for (const auto& l : overlayLines(s, t, memoryText))
                     g_lines.push_back(wide(l));
                 if (const TrackedFile* rf = g_lastRead.load())
                     g_bar = fileBar(rf->name, rf->bytes.load(std::memory_order_relaxed),
@@ -1077,10 +1142,11 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
     try {
         if (!f4se || f4se->isEditor)
             return false;
-        // Both editions installed: the ExclusiveFS one runs, this one stays off (two would observe and draw
-        // everything twice). F4SE loads every plugin's DLL before it starts any of them.
-        if (!kInGame && GetModuleHandleW(L"MultiplexerLoadMonitorExclusiveFS.dll"))
-            return false;
+        // More than one edition installed: the highest-ranked one runs (Memory, then ExclusiveFS, then the
+        // standard edition) and this one stays off. F4SE loads every plugin's DLL before it starts any.
+        for (int r = kRank + 1; r < static_cast<int>(std::size(kEditions)); ++r)
+            if (GetModuleHandleW(kEditions[r]))
+                return false;
         QueryPerformanceFrequency(&g_freq);
         QueryPerformanceCounter(&g_start);
         readConfig();
@@ -1158,10 +1224,15 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, &g_watchThread))
             CloseHandle(t);
         const bool fullScreen = exclusiveFullScreen();
+        for (int r = 0; r < kRank; ++r)
+            if (GetModuleHandleW(kEditions[r]))
+                log("Note: " + utf8(kEditions[r]) + " (another Load Monitor edition) is installed too and stays off; "
+                    "remove it to keep one");
+#if FO4MX_LOADMON_MEMORY
+        log("Memory: the game's and the system's memory are read about once a second (from Windows: nothing more "
+            "is hooked); changes are put against the file being read, the stage and any silence");
+#endif
 #if FO4MX_LOADMON_IN_GAME
-        if (GetModuleHandleW(L"MultiplexerLoadMonitor.dll"))
-            log("Note: MultiplexerLoadMonitor.dll (the standard edition) is installed too and stays off; remove it "
-                "to keep one");
         if (g_cfg.overlay != 0) {
             const bool d3d = wrapImport("D3D11CreateDeviceAndSwapChain", &onCreateDevice, g_prevCreateDevice, "d3d11.dll");
             log(std::string("In-game overlay (exclusive full screen): ") +
