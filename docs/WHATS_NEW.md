@@ -2,8 +2,9 @@
 
 Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has the details of each.
 
-## 0.5.2-alpha
+## 0.5.3-alpha (includes 0.5.2)
 
+- **Load Monitor in four editions:** the standard one; **ExclusiveFS**, which draws the overlay inside the game in exclusive full screen; **Memory**, which also shows the game's and your PC's memory use (RAM, page file, video memory) and where it grew during a load; and **Memory ExclusiveFS**, both together. Install one: the Load Monitor guide has a table to choose.
 - **Load Monitor and exclusive full screen, stated plainly:** Windows shows no other window over a game in exclusive full screen, so the overlay can't appear there (not with `Overlay=1`, the toggle key or Alt+Tab). The log, ini and guide now say so and point to borderless windowed; the log has everything the overlay shows.
 
 ## 0.5.1-alpha
