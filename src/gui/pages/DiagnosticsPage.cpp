@@ -438,6 +438,10 @@ QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
             source = "no load order (scan first, or play a session so f4se.log lists one)";
         }
     }
+    // The missing-script lookup: the scanned install's assets, and which archives the game opened.
+    in.archiveLoaderLog = slurp(dg::defaultArchiveLoaderLog());
+    if (auto* p = app_->pipeline(); p && p->scanned())
+        in.assets = &p->session().assets;
     QString head = QFileInfo(papyrusFile).fileName() + "\nRead against the build in " + toQString(in.exportRoot) +
                    ", with " + source + ".\n";
     if (const auto warn = dg::logBuildWarning(toPath(papyrusFile), in.exportRoot); !warn.empty())

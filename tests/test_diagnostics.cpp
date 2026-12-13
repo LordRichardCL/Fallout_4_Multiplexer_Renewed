@@ -11,6 +11,7 @@
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
 #include "diagnostics/StartupRefs.hpp"
+#include "assets/AssetIndex.hpp"
 #include "util/Binary.hpp"
 
 #include <cstdio>
@@ -521,10 +522,78 @@ TEST(startup_check_reads_quests_popups_and_mcm_menus)
     CHECK_EQ(c.mcm.warnings.size(), size_t(1));
 
     const auto text = formatStartupCheck(c);
-    CHECK(text.find("NOT STARTED: script file missing in the mod: ModA:MissingScript") != std::string::npos);
+    CHECK(text.find("NOT STARTED: the game did not find its script: ModA:MissingScript") != std::string::npos);
     CHECK(text.find("ModA_Welcome: \"Welcome\"") != std::string::npos);
     CHECK(text.find("ModB.esp, not compiled") != std::string::npos);
     CHECK(text.find("its script registered for setting changes") != std::string::npos);
+
+    // Missing scripts: without a scanned install they are listed but not looked up.
+    CHECK_EQ(c.missingScripts.size(), size_t(1));
+    CHECK(c.missingScripts[0].found == MissingScript::Found::NotChecked);
+    CHECK_EQ(c.missingScripts[0].path, std::string("scripts\\moda\\missingscript.pex"));
+    CHECK_EQ(c.missingScripts[0].objects, size_t(1));
+    CHECK(c.missingScripts[0].plugins == std::vector<std::string>{"ModA.esp"}); // its source, not the output
+    CHECK(text.find("Not looked up: scan the install first") != std::string::npos);
+    {
+        // With the scanned install: one script in an archive the game opened past 255, one loose, one in an
+        // archive the game did not open, one nowhere.
+        auto with = in;
+        with.papyrusLog += "Cannot open store for class \"LooseScript\", missing file?\n"
+                           "Cannot open store for class \"ModC:Unopened\", missing file?\n"
+                           "Cannot open store for class \"Nowhere\", missing file?\n"
+                           "Cannot open store for class \"Nowhere\", missing file?\n";
+        fo4mx::AssetIndex assets;
+        assets.archives.resize(2);
+        assets.archives[0].name = "ModA - Main.ba2";
+        assets.archives[1].name = "ModC - Main.ba2";
+        auto add = [&](const std::string& path, uint32_t archive, const std::string& mod) {
+            fo4mx::AssetSource src;
+            src.archive = archive;
+            src.mod = assets.strings.intern(mod);
+            assets.getOrAdd(path).sources.push_back(src);
+        };
+        add("scripts\\moda\\missingscript.pex", 0, "Mod A");
+        add("scripts\\loosescript.pex", fo4mx::kLooseFile, "Loose Mod");
+        add("scripts\\modc\\unopened.pex", 1, "Mod C");
+        with.assets = &assets;
+        std::string loader = "[17:56:11.727 +   0.000s] MultiplexerArchiveLoader 1.1.0 loaded\n";
+        for (int i = 1; i <= 300; ++i)
+            loader += "[17:57:16.206 +  64.478s] BA2 #" + std::to_string(2 * i - 1) + "  filler" + std::to_string(i) +
+                      " - main.ba2  thread 24896  [list]\n[17:57:16.206 +  64.478s] BA2 #" + std::to_string(2 * i) +
+                      "  filler" + std::to_string(i) + " - textures.ba2  thread 24896  [list]\n";
+        loader += "[17:57:20.000 +  70.000s] BA2 #601  moda - main.ba2  thread 24896  [list]\n";
+        with.archiveLoaderLog = loader;
+        CHECK_EQ(archivesOpened(loader).size(), size_t(601));
+        const auto w = checkStartup(with);
+        CHECK(w.assetsChecked && w.loaderLogRead);
+        CHECK_EQ(w.generalArchivesOpened, size_t(301));
+        CHECK_EQ(w.missingScripts.size(), size_t(4)); // Nowhere once
+        auto get = [&](const std::string& name) -> const MissingScript& {
+            for (const auto& m : w.missingScripts)
+                if (m.name == name)
+                    return m;
+            return w.missingScripts.front();
+        };
+        const auto& a = get("ModA:MissingScript");
+        CHECK(a.found == MissingScript::Found::InArchive);
+        CHECK_EQ(a.archive, std::string("ModA - Main.ba2"));
+        CHECK_EQ(a.mod, std::string("Mod A"));
+        CHECK(a.archiveOpened);
+        CHECK_EQ(a.openedAs, size_t(601));
+        CHECK_EQ(a.generalNumber, size_t(301));
+        CHECK(get("LooseScript").found == MissingScript::Found::Loose);
+        CHECK(get("ModC:Unopened").found == MissingScript::Found::InArchive);
+        CHECK(!get("ModC:Unopened").archiveOpened);
+        CHECK(get("Nowhere").found == MissingScript::Found::NotShipped);
+        CHECK(w.missingScripts.front().name == "Nowhere"); // not shipped first
+        const auto t = formatStartupCheck(w);
+        CHECK(t.find("not shipped by any mod: 1") != std::string::npos);
+        CHECK(t.find("NOT SHIPPED by any mod in the load order") != std::string::npos);
+        CHECK(t.find("in ModC - Main.ba2 (Mod C): the game DID NOT OPEN this archive") != std::string::npos);
+        CHECK(t.find("opened as archive 601, general archive 301 (past 255)") != std::string::npos);
+        CHECK(t.find("loose file, from Loose Mod") != std::string::npos);
+        CHECK(t.find("attached to 1 object(s) in ModA.esp") != std::string::npos);
+    }
 
     // The console quest check: the batch asks the game about every start-game quest, by source plugin and
     // Editor ID; its output file says which run.

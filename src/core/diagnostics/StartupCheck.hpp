@@ -8,6 +8,10 @@
 #include <string_view>
 #include <vector>
 
+namespace fo4mx {
+class AssetIndex;
+}
+
 namespace fo4mx::diagnostics {
 
 // Startup popups and MCM menus: did the quests a build compiled start, and did the menus it relinked come up?
@@ -87,7 +91,39 @@ struct StartupCheckInputs {
     std::string mcmLog;               // MCM.log text; empty when there is none
     RuntimeLoadOrder loadOrder;       // the game's load order: numbers the outputs and their masters
     std::string consoleResult;        // the console quest check's output (kQuestCheckResult); empty when none
+    // For the missing-script lookup: the scanned install's assets (loose files and every archive the load
+    // order loads), and MultiplexerArchiveLoader.log of the same session (which archives the game opened).
+    const AssetIndex* assets = nullptr;
+    std::string archiveLoaderLog;
 };
+
+// A script the Papyrus log says the game could not find ("Cannot open store for class X, missing file?"),
+// looked up in the scanned install.
+struct MissingScript {
+    enum class Found : uint8_t {
+        NotChecked, // no scanned install to look in
+        NotShipped, // no loose file and no archive in the scanned load order has it
+        Loose,      // a loose file has it
+        InArchive,  // an archive the load order loads has it
+    };
+    std::string name;   // as the log names it
+    std::string path;   // scripts\a\b.pex
+    Found found = Found::NotChecked;
+    std::string archive; // InArchive: the archive with the winning copy
+    std::string mod;     // the mod providing the file or archive
+    // From MultiplexerArchiveLoader.log, when read: whether the game opened that archive, as which archive
+    // (1-based, of all it opened) and as which general (non-texture) archive.
+    bool archiveOpened = false;
+    size_t openedAs = 0, generalNumber = 0;
+    std::vector<std::string> plugins; // the plugins of the objects it was to attach to (from the log's bind errors)
+    size_t objects = 0;
+};
+
+// The Papyrus path of a script name: "A:B" -> "scripts\a\b.pex".
+std::string scriptAssetPath(std::string_view scriptName);
+
+// The archives a MultiplexerArchiveLoader.log lists as opened, lower case, in the order the game opened them.
+std::vector<std::string> archivesOpened(std::string_view archiveLoaderLog);
 
 // The console quest check. A quest that starts cleanly leaves nothing in a Papyrus log; the console says
 // whether it is running. questCheckBatch() writes, for every start-game quest of the build, the console's
@@ -119,6 +155,12 @@ struct StartupCheck {
     size_t consoleRunning = 0, consoleRan = 0, consoleNotRunning = 0, consoleNotFound = 0;
     size_t consoleResults = 0;  // result lines matched to a quest
     size_t consoleExpected = 0; // result lines the batch asks for (two per quest)
+
+    // Every script the log says is missing, looked up in the scanned install.
+    std::vector<MissingScript> missingScripts;
+    bool assetsChecked = false;     // a scanned install was looked in
+    bool loaderLogRead = false;     // MultiplexerArchiveLoader.log was read
+    size_t generalArchivesOpened = 0;
 };
 
 StartupCheck checkStartup(const StartupCheckInputs& in);
@@ -154,5 +196,6 @@ RuntimeLoadOrder loadOrderFromF4seLog(std::string_view text);
 
 // Documents\My Games\Fallout4\F4SE\MCM.log
 std::filesystem::path defaultMcmLog();
+std::filesystem::path defaultArchiveLoaderLog(); // Documents\My Games\Fallout4\F4SE\MultiplexerArchiveLoader.log
 
 } // namespace fo4mx::diagnostics

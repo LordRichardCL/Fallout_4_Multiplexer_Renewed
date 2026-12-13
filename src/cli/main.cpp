@@ -111,11 +111,14 @@ Usage:
                                             (and its patches'), from the conflict analysis
   fo4mx startup-check <install> [Papyrus.0.log] [--mcm-log MCM.log] [--build <export>] [--f4se-log f4se.log]
                       [--console Multiplexer_QuestCheck_Result.txt] [--write-batch Multiplexer_QuestCheck.txt]
+                      [--archive-loader-log MultiplexerArchiveLoader.log]
                                             startup popups and MCM menus: which start-game quests of
                                             the latest build started or could not, popups that found
                                             no message, and the MCM menus whose requirement was
                                             relinked. With --build and --f4se-log (the load order the
-                                            game had) no scan is needed and <install> may be "none"
+                                            game had) no scan is needed and <install> may be "none";
+                                            with an install, each script the log says is missing is
+                                            looked up in its loose files and archives
   fo4mx previs-check <install> [--out FILE.tsv]
                                             every cell of the load order (with or without a build):
                                             deleted references and navmeshes, precombined meshes
@@ -787,11 +790,18 @@ int cmdStartupCheck(const Args& a)
         in.exportRoot = utf8ToPath(a.get("--build"));
     if (a.has("--f4se-log"))
         in.loadOrder = diagnostics::loadOrderFromF4seLog(slurp(utf8ToPath(a.get("--f4se-log"))));
+    in.archiveLoaderLog = slurp(a.has("--archive-loader-log") ? utf8ToPath(a.get("--archive-loader-log"))
+                                                               : diagnostics::defaultArchiveLoaderLog());
     std::filesystem::path gameDir;
-    if (in.exportRoot.empty() || !a.has("--f4se-log")) {
+    // The scan also gives the missing-script lookup its assets (not with "none" for the install).
+    std::optional<Pipeline> scanned;
+    const bool scan = in.exportRoot.empty() || !a.has("--f4se-log") ||
+                      (!a.positional.empty() && a.positional[0] != "none");
+    if (scan) {
         auto cfg = makeConfig(a);
-        Pipeline p(cfg);
+        auto& p = scanned.emplace(cfg);
         p.scan();
+        in.assets = &p.session().assets;
         const auto& install = p.session().install;
         gameDir = install.gamePath;
         if (in.exportRoot.empty()) {

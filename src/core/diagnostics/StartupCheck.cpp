@@ -1,5 +1,7 @@
 #include "diagnostics/StartupCheck.hpp"
 
+#include "assets/AssetIndex.hpp"
+
 #include "engine/AutoMerger.hpp"
 #include "engine/CompilationEngine.hpp"
 #include "esp/PluginFile.hpp"
@@ -295,6 +297,7 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
     const auto lines = splitLines(in.papyrusLog);
     out.logRead = !lines.empty();
     std::unordered_set<std::string> missing;
+    std::vector<std::string> missingNames; // as the log names them, in the order they first appear
     std::unordered_map<uint32_t, std::string> bindFailed;
     std::unordered_set<uint32_t> running;
     std::set<std::string> mcmRegistered;
@@ -303,8 +306,11 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
         const std::string& line = lines[li];
         if (const size_t at = line.find("Cannot open store for class \""); at != std::string::npos) {
             const size_t from = at + 29, to = line.find('"', from);
-            if (to != std::string::npos)
-                missing.insert(lower(line.substr(from, to - from)));
+            if (to != std::string::npos) {
+                const std::string name = line.substr(from, to - from);
+                if (missing.insert(lower(name)).second)
+                    missingNames.push_back(name);
+            }
             continue;
         }
         if (const size_t at = line.find("Unable to bind script "); at != std::string::npos) {
@@ -401,6 +407,79 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
         if (q.state != StartupQuest::State::NoTrace || !q.messageBoxes.empty())
             out.quests.push_back(std::move(q));
     }
+    // Each missing script, looked up in the scanned install, and its archive in the archive loader's log.
+    {
+        std::unordered_map<std::string, std::vector<uint32_t>> objectsOf; // script lower -> objects it failed on
+        for (const auto& [id, script] : bindFailed)
+            objectsOf[lower(script)].push_back(id);
+        const auto opened = archivesOpened(in.archiveLoaderLog);
+        out.loaderLogRead = !opened.empty();
+        std::unordered_map<std::string, std::pair<size_t, size_t>> openedAt; // name -> (number, general number)
+        for (size_t i = 0; i < opened.size(); ++i) {
+            const bool texture = opened[i].find(" - textures") != std::string::npos;
+            if (!texture)
+                ++out.generalArchivesOpened;
+            openedAt.try_emplace(opened[i], i + 1, texture ? 0 : out.generalArchivesOpened);
+        }
+        out.assetsChecked = in.assets != nullptr;
+        for (const auto& name : missingNames) {
+            MissingScript m;
+            m.name = name;
+            m.path = scriptAssetPath(name);
+            if (in.assets) {
+                const AssetEntry* e = in.assets->find(m.path);
+                if (!e || e->sources.empty()) {
+                    m.found = MissingScript::Found::NotShipped;
+                } else {
+                    const AssetSource& w = e->winner();
+                    m.mod = in.assets->modName(w);
+                    if (w.archive == kLooseFile || w.archive >= in.assets->archives.size()) {
+                        m.found = MissingScript::Found::Loose;
+                    } else {
+                        m.found = MissingScript::Found::InArchive;
+                        std::string a = in.assets->archives[w.archive].name;
+                        if (const size_t slash = a.find_last_of("\\/"); slash != std::string::npos)
+                            a = a.substr(slash + 1);
+                        m.archive = a;
+                        if (auto o = openedAt.find(lower(a)); o != openedAt.end()) {
+                            m.archiveOpened = true;
+                            m.openedAs = o->second.first;
+                            m.generalNumber = o->second.second;
+                        }
+                    }
+                }
+            }
+            std::set<std::string> plugins;
+            if (auto f = objectsOf.find(lower(name)); f != objectsOf.end()) {
+                m.objects = f->second.size();
+                for (uint32_t id : f->second) {
+                    const auto [plugin, local] = in.loadOrder.resolve(id);
+                    if (plugin.empty())
+                        continue;
+                    auto s = sourceOf.find({lower(plugin), local});
+                    plugins.insert(s != sourceOf.end() ? s->second : plugin);
+                }
+            }
+            m.plugins.assign(plugins.begin(), plugins.end());
+            out.missingScripts.push_back(std::move(m));
+        }
+        std::sort(out.missingScripts.begin(), out.missingScripts.end(),
+                  [&](const MissingScript& a, const MissingScript& b) {
+                      // Not shipped first, then archives the game did not open, then the rest, by mod.
+                      auto rank = [&](const MissingScript& m) {
+                          switch (m.found) {
+                          case MissingScript::Found::NotShipped: return 0;
+                          case MissingScript::Found::InArchive: return out.loaderLogRead && !m.archiveOpened ? 1 : 2;
+                          case MissingScript::Found::Loose: return 3;
+                          case MissingScript::Found::NotChecked: return 4;
+                          }
+                          return 4;
+                      };
+                      return std::make_tuple(rank(a), lower(a.mod), lower(a.name)) <
+                             std::make_tuple(rank(b), lower(b.mod), lower(b.name));
+                  });
+    }
+
     std::sort(out.quests.begin(), out.quests.end(), [](const StartupQuest& a, const StartupQuest& b) {
         auto rank = [](const StartupQuest& q) {
             switch (q.state) {
@@ -703,7 +782,7 @@ std::string formatStartupCheck(const StartupCheck& c)
     auto label = [](StartupQuest::State s) {
         switch (s) {
         case StartupQuest::State::SeenRunning: return "started";
-        case StartupQuest::State::ScriptMissing: return "NOT STARTED: script file missing in the mod";
+        case StartupQuest::State::ScriptMissing: return "NOT STARTED: the game did not find its script";
         case StartupQuest::State::ScriptWrongType: return "NOT STARTED: script extends another type";
         case StartupQuest::State::NoTrace: return "no trace (normal)";
         }
@@ -723,8 +802,98 @@ std::string formatStartupCheck(const StartupCheck& c)
         }
     if (!n)
         o << "  none\n";
-    o << "A missing script is the mod's own: its plugin names a script it does not ship. Compiling does not "
-         "remove scripts; the same error appears without the build.\n";
+    o << "Whether a mod ships each missing script is under Missing scripts, next.\n";
+
+    // Every script the game could not find, and where the scanned install has it.
+    o << "\nMissing scripts\n---------------\n";
+    if (c.missingScripts.empty()) {
+        o << (c.logRead ? "  none: the log names no script the game could not find\n" : "  no log read\n");
+    } else {
+        size_t shipped = 0, notShipped = 0, loose = 0, notOpened = 0, pastLimit = 0;
+        for (const auto& m : c.missingScripts) {
+            notShipped += m.found == MissingScript::Found::NotShipped;
+            loose += m.found == MissingScript::Found::Loose;
+            if (m.found == MissingScript::Found::InArchive) {
+                ++shipped;
+                notOpened += c.loaderLogRead && !m.archiveOpened;
+                pastLimit += m.archiveOpened && m.generalNumber > 255;
+            }
+        }
+        o << "The Papyrus log names " << c.missingScripts.size()
+          << " script(s) the game could not find (\"Cannot open store for class\"). A script that is missing never "
+             "runs: whatever it sets up (a menu, a holotape, a message) never appears.\n";
+        if (!c.assetsChecked) {
+            o << "Not looked up: scan the install first, then check again. The scan reads every loose file and "
+                 "archive the load order loads, and the check says which of them has each script.\n";
+        } else {
+            o << "Looked up in the scanned install (loose files and every archive the load order loads):\n"
+              << "  in an archive:          " << shipped << "\n"
+              << "  loose:                  " << loose << "\n"
+              << "  not shipped by any mod: " << notShipped << "\n";
+            if (c.loaderLogRead)
+                o << "MultiplexerArchiveLoader.log read: the game opened " << c.generalArchivesOpened
+                  << " general (non-texture) archives that session.\n";
+            else
+                o << "No MultiplexerArchiveLoader.log read (the F4SE archive loader is not in use, or has not "
+                     "run): whether the game opened each archive is not known.\n";
+            o << "What it means:\n";
+            if (notShipped)
+                o << "  - Not shipped by any mod (" << notShipped
+                  << "): no loose file and no archive in your load order has it. The mod names a script it does not "
+                     "ship, or the script comes with a part you have not installed (a requirement, an optional "
+                     "file, a patch). Building does not remove scripts: this is the same without the build.\n";
+            if (notOpened)
+                o << "  - In an archive the game did not open (" << notOpened
+                  << "): the archive is in your install but was not loaded that session. Run Apply to Game again "
+                     "and check that the archive loader's list holds it.\n";
+            if (pastLimit)
+                o << "  - In an archive opened past the 255th general archive (" << pastLimit
+                  << "): Fallout 4 itself registers at most 255; past that, an archive limit raiser (such as BSA "
+                     "Limit Expander) must take it. If the base game's DLC archives also come past that point and "
+                     "the DLC work, the limit raiser is working.\n";
+            if (shipped > notOpened + pastLimit)
+                o << "  - In an archive the game opened" << (c.loaderLogRead ? "" : " (as far as is known)") << " ("
+                  << shipped - notOpened - pastLimit
+                  << "): the file is there, so the game should find it. Check that the Papyrus log is from a "
+                     "session after the last Apply to Game; an older log names scripts missing then.\n";
+            if (loose)
+                o << "  - Loose (" << loose
+                  << "): the game reads loose scripts from Data\\Scripts. If your mod manager deploys the mod, "
+                     "the log is likely from an earlier session.\n";
+        }
+        o << "\n";
+        auto status = [&](const MissingScript& m) -> std::string {
+            switch (m.found) {
+            case MissingScript::Found::NotChecked: return "not looked up";
+            case MissingScript::Found::NotShipped: return "NOT SHIPPED by any mod in the load order";
+            case MissingScript::Found::Loose: return "loose file, from " + m.mod;
+            case MissingScript::Found::InArchive: {
+                std::string t = "in " + m.archive + (m.mod.empty() ? "" : " (" + m.mod + ")");
+                if (c.loaderLogRead && !m.archiveOpened)
+                    t += ": the game DID NOT OPEN this archive";
+                else if (m.archiveOpened)
+                    t += ": opened as archive " + std::to_string(m.openedAs) + ", general archive " +
+                         std::to_string(m.generalNumber) + (m.generalNumber > 255 ? " (past 255)" : "");
+                return t;
+            }
+            }
+            return {};
+        };
+        for (const auto& m : c.missingScripts) {
+            o << "  " << m.name << "\n      " << status(m) << "\n";
+            if (!m.plugins.empty() || m.objects) {
+                o << "      attached to " << m.objects << " object(s)";
+                if (!m.plugins.empty()) {
+                    o << " in ";
+                    for (size_t i = 0; i < m.plugins.size() && i < 4; ++i)
+                        o << (i ? ", " : "") << m.plugins[i];
+                    if (m.plugins.size() > 4)
+                        o << " and " << m.plugins.size() - 4 << " more";
+                }
+                o << "\n";
+            }
+        }
+    }
 
     o << "\nStartup quests with message boxes\n---------------------------------\n";
     n = 0;
@@ -842,6 +1011,46 @@ RuntimeLoadOrder loadOrderFromF4seLog(std::string_view text)
         }
     }
     return lo;
+}
+
+std::string scriptAssetPath(std::string_view scriptName)
+{
+    std::string p = "scripts\\";
+    for (char c : scriptName)
+        p += c == ':' ? '\\' : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return p + ".pex";
+}
+
+std::vector<std::string> archivesOpened(std::string_view log)
+{
+    // "[time +  1.234s] BA2 #12  name - main.ba2  thread 123  [list]"
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < log.size()) {
+        size_t end = log.find('\n', pos);
+        if (end == std::string_view::npos)
+            end = log.size();
+        const std::string_view line = log.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = line.find("] BA2 #");
+        if (at == std::string_view::npos)
+            continue;
+        size_t from = at + 7;
+        while (from < line.size() && std::isdigit(static_cast<unsigned char>(line[from])))
+            ++from;
+        while (from < line.size() && line[from] == ' ')
+            ++from;
+        const size_t to = line.find("  thread ", from);
+        if (to == std::string_view::npos || to <= from)
+            continue;
+        out.push_back(lower(std::string(line.substr(from, to - from))));
+    }
+    return out;
+}
+
+std::filesystem::path defaultArchiveLoaderLog()
+{
+    return platform::fallout4DocumentsDir() / "F4SE" / "MultiplexerArchiveLoader.log";
 }
 
 std::filesystem::path defaultMcmLog()
