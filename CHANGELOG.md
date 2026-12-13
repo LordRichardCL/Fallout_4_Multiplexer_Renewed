@@ -9,6 +9,10 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
+## Unreleased
+
+- **Check Startup: console quest check.** Check Startup now writes `Multiplexer_QuestCheck.txt` into the game folder, a console batch with `GetQuestRunning` and `GetStage` for every start-game quest in the build's outputs (by EditorID where the console takes it, else FormID). Running it in game with `scof "Multiplexer_QuestCheck_Result.txt"` then `bat Multiplexer_QuestCheck` saves the answers; the next Check Startup reads them and lists each quest as running, ran (stopped past stage 0), not running, or unknown to the game, with the not-running ones by mod. A result older than the build is ignored, and an unchanged batch is not rewritten. Command line: `--console` and `--write-batch`. Tested: unit tests on sample output; not yet run in game, so the reader accepts the console's output with or without echoed commands and error lines.
+
 ## 0.5.3-alpha (13 Dec 2026)
 
 Includes 0.5.2-alpha, which was not released separately.

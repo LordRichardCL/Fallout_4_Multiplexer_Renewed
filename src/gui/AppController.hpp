@@ -106,6 +106,8 @@ public:
     fo4mx::output::Location outputLocation() const;
     // The latest finished export folder (its package root), also before a scan; empty when there is none.
     std::filesystem::path latestExportFolder() const;
+    // Where the saves are, for the backup before Apply to Game and Switch Back (the scanned install, else read).
+    std::optional<fo4mx::ResolvedInstall> currentInstall() const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;
@@ -266,8 +268,6 @@ private:
         fo4mx::output::Location location;
     };
     mutable std::optional<CachedLocation> cachedLocation_;
-    // Where the saves are, for the backup before Apply to Game and Switch Back (the scanned install, else read).
-    std::optional<fo4mx::ResolvedInstall> currentInstall() const;
     bool hasBuild() const;
     QString lastMessage_;
     QString appBuild_;

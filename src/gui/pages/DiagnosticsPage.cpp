@@ -78,7 +78,8 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     auto* startup = makeButton("Check Startup", nullptr, "check");
     startup->setToolTip("Reads Papyrus.0.log and MCM.log against the latest build: which start-up quests it compiled "
                         "started or could not, popups that found no message, and the MCM menus whose required plugin "
-                        "now names an output.");
+                        "now names an output. Also writes a console batch to the game folder that asks the game "
+                        "which of those quests are running, and reads its answer.");
     auto* overwritten = makeButton("Check a Mod…", nullptr, "conflicts");
     overwritten->setToolTip("Pick a plugin: lists the later plugins whose versions of its records leave out its "
                             "changes (and its patches' changes), with what to do about it. Uses the conflict "
@@ -441,7 +442,22 @@ QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
                    ", with " + source + ".\n";
     if (const auto warn = dg::logBuildWarning(toPath(papyrusFile), in.exportRoot); !warn.empty())
         head += qs(warn) + "\n";
-    return head + "\n" + qs(dg::formatStartupCheck(dg::checkStartup(in)));
+    // The console quest check: its result is read from the game folder, and its batch written there.
+    std::filesystem::path gameDir;
+    if (const auto inst = app_->currentInstall())
+        gameDir = inst->gamePath;
+    std::string note;
+    if (!gameDir.empty())
+        in.consoleResult = dg::loadQuestCheckResult(gameDir / dg::kQuestCheckResult, in.exportRoot, note);
+    const auto check = dg::checkStartup(in);
+    if (!gameDir.empty()) {
+        head += qs(note) + "\n";
+        dg::writeQuestCheckBatch(gameDir / dg::kQuestCheckBatch, check, note);
+        head += qs(note) + "\n";
+    } else {
+        head += "No game folder set up: the console quest check is not written (Setup).\n";
+    }
+    return head + "\n" + qs(dg::formatStartupCheck(check));
 }
 
 QString DiagnosticsPage::pickPlugin(QWidget* parent) const

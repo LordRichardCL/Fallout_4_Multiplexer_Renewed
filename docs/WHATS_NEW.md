@@ -2,6 +2,10 @@
 
 Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has the details of each.
 
+## Unreleased
+
+- **Ask the game which start-up quests are running:** Check Startup writes a console batch into the game folder. In game, type `scof "Multiplexer_QuestCheck_Result.txt"` then `bat Multiplexer_QuestCheck`, and run Check Startup again: it lists which quests are running, which ran and stopped, and which never started, by mod.
+
 ## 0.5.3-alpha (includes 0.5.2)
 
 - **Load Monitor in four editions:** the standard one; **ExclusiveFS**, which draws the overlay inside the game in exclusive full screen; **Memory**, which also shows the game's and your PC's memory use (RAM, page file, video memory) and where it grew during a load; and **Memory ExclusiveFS**, both together. Install one: the Load Monitor guide has a table to choose.

@@ -41,6 +41,17 @@ struct StartupQuest {
     std::vector<StartupMessage> messageBoxes; // messages its scripts hold that show as a box
     State state = State::NoTrace;
     std::string failedScript;
+
+    // From the console quest check (questCheckBatch, run in game with scof): what the game says of it now.
+    enum class Console : uint8_t {
+        NotChecked, // no result for it (no result file, or the file is from another build)
+        Running,    // GetQuestRunning 1
+        Ran,        // not running, but a stage was set: it started and was stopped (often by itself)
+        NotRunning, // not running and no stage set: it never started, or ran and stopped itself without one
+        NotFound,   // the console did not know its ID: the output is not loaded, or the ID is not this build's
+    };
+    Console console = Console::NotChecked;
+    int stage = -1;
 };
 
 // A Show() (or ShowAsHelpMessage / ShowOnPipboy) call on a message property that is None.
@@ -75,7 +86,18 @@ struct StartupCheckInputs {
     std::string papyrusLog;           // Papyrus.0.log text; empty when there is none
     std::string mcmLog;               // MCM.log text; empty when there is none
     RuntimeLoadOrder loadOrder;       // the game's load order: numbers the outputs and their masters
+    std::string consoleResult;        // the console quest check's output (kQuestCheckResult); empty when none
 };
+
+// The console quest check. A quest that starts cleanly leaves nothing in a Papyrus log; the console says
+// whether it is running. questCheckBatch() writes, for every start-game quest of the build, the console's
+// GetQuestRunning and GetStage; the player runs it in game with the console's output going to a file:
+//     scof "Multiplexer_QuestCheck_Result.txt"
+//     bat Multiplexer_QuestCheck
+// and checkStartup() reads that file (StartupCheckInputs::consoleResult). Both files are in the game folder
+// (beside Fallout4.exe), where the console's bat and scof read and write.
+constexpr const char* kQuestCheckBatch = "Multiplexer_QuestCheck.txt";
+constexpr const char* kQuestCheckResult = "Multiplexer_QuestCheck_Result.txt";
 
 struct StartupCheck {
     bool buildFound = false;
@@ -90,9 +112,40 @@ struct StartupCheck {
     std::vector<McmMenu> mcmMenus;
     size_t mcmReferences = 0;    // Plugin|FormID pairs relinked in MCM configs
     McmLogSummary mcm;
+
+    std::vector<StartupQuest> allQuests; // every start-game quest in the outputs, by source plugin and Editor ID
+    // The console quest check, when a result was read.
+    bool consoleRead = false;
+    size_t consoleRunning = 0, consoleRan = 0, consoleNotRunning = 0, consoleNotFound = 0;
+    size_t consoleResults = 0;  // result lines matched to a quest
+    size_t consoleExpected = 0; // result lines the batch asks for (two per quest)
 };
 
 StartupCheck checkStartup(const StartupCheckInputs& in);
+
+// The console's name for a quest: its Editor ID, or its runtime FormID (8 hex digits) without one.
+std::string questConsoleId(const StartupQuest& q);
+// The console batch for these quests: GetQuestRunning and GetStage for each, one command a line.
+std::string questCheckBatch(const std::vector<StartupQuest>& quests);
+
+// One quest's answers in a console output file.
+struct ConsoleQuestAnswer {
+    int running = -1;      // GetQuestRunning: 1, 0, or -1 when not read
+    int stage = -1;        // GetStage, -1 when not read
+    bool notFound = false; // the console reported the ID as unknown
+};
+// Reads the console's output for a batch of these IDs (in batch order). Results ("GetStage >> 10.00") are
+// taken in the batch's order; a command echoed with its ID, or an error naming an ID, puts the reading back
+// in step. `matched` counts the result lines given to a quest.
+std::vector<ConsoleQuestAnswer> readQuestCheckOutput(const std::vector<std::string>& ids, std::string_view text,
+                                                     size_t& matched);
+
+// The console's result file, when there is one written after the build was exported (one from before was made
+// for another build's quests, and is left out). `note` says what was read or why not.
+std::string loadQuestCheckResult(const std::filesystem::path& file, const std::filesystem::path& exportRoot,
+                                 std::string& note);
+// Writes the batch for the check's quests (unchanged files are left alone). `note` says where, or why not.
+bool writeQuestCheckBatch(const std::filesystem::path& file, const StartupCheck& check, std::string& note);
 std::string formatStartupCheck(const StartupCheck& check);
 
 // The load order the game had, from f4se.log: the plugin list F4SE writes with each save ("[0A] Mod.esp",

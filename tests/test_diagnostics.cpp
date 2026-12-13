@@ -4,6 +4,8 @@
 #include "Fixtures.hpp"
 #include "Test.hpp"
 
+#include <chrono>
+
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/RecorderLog.hpp"
@@ -524,6 +526,55 @@ TEST(startup_check_reads_quests_popups_and_mcm_menus)
     CHECK(text.find("ModB.esp, not compiled") != std::string::npos);
     CHECK(text.find("its script registered for setting changes") != std::string::npos);
 
+    // The console quest check: the batch asks the game about every start-game quest, by source plugin and
+    // Editor ID; its output file says which run.
+    CHECK_EQ(c.allQuests.size(), size_t(3));
+    CHECK(text.find("Console quest check") != std::string::npos);
+    CHECK(text.find("bat Multiplexer_QuestCheck\n") != std::string::npos); // not run yet: how to
+    CHECK_EQ(questCheckBatch(c.allQuests),
+             std::string("GetQuestRunning ModA_Broken\r\nGetStage ModA_Broken\r\nGetQuestRunning ModA_Running\r\n"
+                         "GetStage ModA_Running\r\nGetQuestRunning ModA_Start\r\nGetStage ModA_Start\r\n"));
+    {
+        auto withConsole = in;
+        withConsole.consoleResult = "GetQuestRunning >> 0.00\nGetStage >> 0.00\nGetQuestRunning >> 1.00\n"
+                                    "GetStage >> 10.00\nGetQuestRunning >> 0.00\nGetStage >> 20.00\n";
+        const auto k = checkStartup(withConsole);
+        CHECK(k.consoleRead);
+        CHECK_EQ(k.consoleResults, size_t(6));
+        CHECK_EQ(k.consoleRunning, size_t(1));
+        CHECK_EQ(k.consoleRan, size_t(1));
+        CHECK_EQ(k.consoleNotRunning, size_t(1));
+        CHECK(k.allQuests[0].console == StartupQuest::Console::NotRunning); // ModA_Broken
+        CHECK(k.allQuests[1].console == StartupQuest::Console::Running);
+        CHECK_EQ(k.allQuests[1].stage, 10);
+        CHECK(k.allQuests[2].console == StartupQuest::Console::Ran);
+        const auto t = formatStartupCheck(k);
+        CHECK(t.find("Not running, by mod (1 mod(s)):\n  ModA.esp\n") != std::string::npos);
+        CHECK(t.find("ModA_Broken  not running, no stage (its script could not attach: see below)") !=
+              std::string::npos);
+        CHECK(t.find("answers were found") == std::string::npos); // all six read
+    }
+    {
+        // Written into the game folder (rewritten only when it changes), and a result older than the build left out.
+        const auto game = tempDir("startup_check_game");
+        std::string note;
+        CHECK(writeQuestCheckBatch(game / kQuestCheckBatch, c, note));
+        CHECK(note.find("written") != std::string::npos);
+        CHECK(writeQuestCheckBatch(game / kQuestCheckBatch, c, note));
+        CHECK(note.find("written") == std::string::npos); // unchanged: left alone
+        writeFile(game / kQuestCheckResult, "GetQuestRunning >> 1.00\n");
+        std::filesystem::last_write_time(game / kQuestCheckResult,
+                                         std::filesystem::last_write_time(data / "Multiplexer_FormMap.tsv") -
+                                             std::chrono::hours(1));
+        CHECK(loadQuestCheckResult(game / kQuestCheckResult, root, note).empty());
+        CHECK(note.find("older than this build") != std::string::npos);
+        std::filesystem::last_write_time(game / kQuestCheckResult,
+                                         std::filesystem::last_write_time(data / "Multiplexer_FormMap.tsv") +
+                                             std::chrono::hours(1));
+        CHECK_EQ(loadQuestCheckResult(game / kQuestCheckResult, root, note), std::string("GetQuestRunning >> 1.00\n"));
+        CHECK(loadQuestCheckResult(game / "none.txt", root, note).empty());
+    }
+
     // Without the outputs in the load order the log cannot name their records, and the check says so.
     in.loadOrder = {};
     const auto noOrder = checkStartup(in);
@@ -754,4 +805,50 @@ TEST(large_logs_are_read_in_part_on_whole_lines)
     CHECK(head.rfind("[time] error: line 0\n", 0) == 0);
     CHECK(head.back() == '\n'); // ends on a whole line
     std::filesystem::remove(f);
+}
+
+// The console's output for a quest check batch: answers in batch order, put back in step by an echoed command
+// or an error that names an ID.
+TEST(startup_quest_check_reads_the_console_output)
+{
+    const std::vector<std::string> ids = {"ModA_One", "ModA_Two", "ModA_Three"};
+    size_t matched = 0;
+    // Plain answers.
+    auto a = readQuestCheckOutput(ids, "GetQuestRunning >> 1.00\r\nGetStage >> 5.00\r\nGetQuestRunning >> 0.00\r\n"
+                                       "GetStage >> 0.00\r\nGetQuestRunning >> 1.00\r\nGetStage >> 0.00\r\n", matched);
+    CHECK_EQ(matched, size_t(6));
+    CHECK(a[0].running == 1 && a[0].stage == 5);
+    CHECK(a[1].running == 0 && a[1].stage == 0);
+    CHECK(a[2].running == 1 && a[2].stage == 0);
+
+    // An unknown ID: the console's error names it and gives no answer for its two commands; the next answers
+    // go to the quests after it.
+    a = readQuestCheckOutput(ids,
+                             "GetQuestRunning >> 1.00\nGetStage >> 5.00\n"
+                             "Script command \"GetQuestRunning\" error: 'ModA_Two' not found for parameter Quest.\n"
+                             "Script command \"GetStage\" error: 'ModA_Two' not found for parameter Quest.\n"
+                             "GetQuestRunning >> 0.00\nGetStage >> 30.00\n",
+                             matched);
+    CHECK_EQ(matched, size_t(4));
+    CHECK(a[1].notFound);
+    CHECK(a[1].running == -1);
+    CHECK(a[2].running == 0 && a[2].stage == 30);
+
+    // Echoed commands: each answer goes to the quest its command named, whatever came before.
+    a = readQuestCheckOutput(ids, "getquestrunning ModA_Three\nGetQuestRunning >> 1.00\nGetStage ModA_Three\n"
+                                  "GetStage >> 7.00\n", matched);
+    CHECK_EQ(matched, size_t(2));
+    CHECK(a[0].running == -1);
+    CHECK(a[2].running == 1 && a[2].stage == 7);
+
+    // Other console output in between is ignored; an Editor ID the console cannot take uses the FormID.
+    a = readQuestCheckOutput(ids, "Some other line\nGetPos >> 12.00\nGetQuestRunning >> 1.00\n", matched);
+    CHECK_EQ(matched, size_t(1));
+    CHECK(a[0].running == 1);
+    StartupQuest q;
+    q.editorId = "Bad Name";
+    q.formId = 0x02000801;
+    CHECK_EQ(questConsoleId(q), std::string("02000801"));
+    q.editorId = "Good_Name";
+    CHECK_EQ(questConsoleId(q), std::string("Good_Name"));
 }

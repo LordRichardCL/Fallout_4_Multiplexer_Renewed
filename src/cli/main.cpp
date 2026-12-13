@@ -110,6 +110,7 @@ Usage:
                                             whose versions of its records leave out its changes
                                             (and its patches'), from the conflict analysis
   fo4mx startup-check <install> [Papyrus.0.log] [--mcm-log MCM.log] [--build <export>] [--f4se-log f4se.log]
+                      [--console Multiplexer_QuestCheck_Result.txt] [--write-batch Multiplexer_QuestCheck.txt]
                                             startup popups and MCM menus: which start-game quests of
                                             the latest build started or could not, popups that found
                                             no message, and the MCM menus whose requirement was
@@ -786,11 +787,13 @@ int cmdStartupCheck(const Args& a)
         in.exportRoot = utf8ToPath(a.get("--build"));
     if (a.has("--f4se-log"))
         in.loadOrder = diagnostics::loadOrderFromF4seLog(slurp(utf8ToPath(a.get("--f4se-log"))));
+    std::filesystem::path gameDir;
     if (in.exportRoot.empty() || !a.has("--f4se-log")) {
         auto cfg = makeConfig(a);
         Pipeline p(cfg);
         p.scan();
         const auto& install = p.session().install;
+        gameDir = install.gamePath;
         if (in.exportRoot.empty()) {
             const auto loc = output::locate(cfg.exportOptions.outputDirectory, install.gamePath, install.dataPath,
                                             install.modsPath);
@@ -799,8 +802,27 @@ int cmdStartupCheck(const Args& a)
         if (!a.has("--f4se-log"))
             in.loadOrder = diagnostics::runtimeLoadOrder(p.session());
     }
-    std::printf("%s\nRead against the build in %s\n\n", pathToUtf8(papyrus).c_str(), pathToUtf8(in.exportRoot).c_str());
-    std::fputs(diagnostics::formatStartupCheck(diagnostics::checkStartup(in)).c_str(), stdout);
+    std::printf("%s\nRead against the build in %s\n", pathToUtf8(papyrus).c_str(), pathToUtf8(in.exportRoot).c_str());
+    // The console quest check: --console names its result file, --write-batch where its batch goes; by default
+    // both are in the game folder (when the install is scanned).
+    const auto resultFile = a.has("--console") ? utf8ToPath(a.get("--console"))
+                            : gameDir.empty()  ? std::filesystem::path()
+                                               : gameDir / diagnostics::kQuestCheckResult;
+    std::string note;
+    if (!resultFile.empty()) {
+        in.consoleResult = diagnostics::loadQuestCheckResult(resultFile, in.exportRoot, note);
+        std::printf("%s\n", note.c_str());
+    }
+    const auto check = diagnostics::checkStartup(in);
+    const auto batchFile = a.has("--write-batch") ? utf8ToPath(a.get("--write-batch"))
+                           : gameDir.empty()      ? std::filesystem::path()
+                                                  : gameDir / diagnostics::kQuestCheckBatch;
+    if (!batchFile.empty()) {
+        diagnostics::writeQuestCheckBatch(batchFile, check, note);
+        std::printf("%s\n", note.c_str());
+    }
+    std::printf("\n");
+    std::fputs(diagnostics::formatStartupCheck(check).c_str(), stdout);
     return 0;
 }
 

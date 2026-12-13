@@ -7,6 +7,7 @@
 #include "util/Text.hpp"
 
 #include <algorithm>
+#include <optional>
 #include <cctype>
 #include <cstdio>
 #include <fstream>
@@ -343,8 +344,44 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
         }
     }
 
+    // Batch order: by source plugin, then Editor ID (questCheckBatch writes allQuests in this order).
+    std::sort(quests.begin(), quests.end(), [](const auto& a, const auto& b) {
+        return std::make_tuple(lower(a.first.source.empty() ? a.first.outputPlugin : a.first.source),
+                               lower(a.first.editorId), a.first.formId) <
+               std::make_tuple(lower(b.first.source.empty() ? b.first.outputPlugin : b.first.source),
+                               lower(b.first.editorId), b.first.formId);
+    });
+    std::vector<ConsoleQuestAnswer> answers;
+    if (!in.consoleResult.empty()) {
+        std::vector<std::string> ids;
+        for (const auto& [q, objects] : quests)
+            ids.push_back(questConsoleId(q));
+        answers = readQuestCheckOutput(ids, in.consoleResult, out.consoleResults);
+        out.consoleExpected = ids.size() * 2;
+        out.consoleRead = out.consoleResults > 0 ||
+                          std::any_of(answers.begin(), answers.end(), [](const auto& a) { return a.notFound; });
+    }
+    size_t qi = 0;
     for (auto& [q, objects] : quests) {
         ++out.startupQuests;
+        if (out.consoleRead) {
+            const auto& a = answers[qi];
+            q.stage = a.stage;
+            if (a.notFound) {
+                q.console = StartupQuest::Console::NotFound;
+                ++out.consoleNotFound;
+            } else if (a.running == 1) {
+                q.console = StartupQuest::Console::Running;
+                ++out.consoleRunning;
+            } else if (a.running == 0 && a.stage > 0) {
+                q.console = StartupQuest::Console::Ran;
+                ++out.consoleRan;
+            } else if (a.running == 0) {
+                q.console = StartupQuest::Console::NotRunning;
+                ++out.consoleNotRunning;
+            }
+        }
+        ++qi;
         std::set<ObjectKey> added;
         for (const auto& o : objects)
             if (auto b = boxes.find(o); b != boxes.end() && added.insert(o).second)
@@ -360,6 +397,7 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
         }
         if (!q.messageBoxes.empty())
             ++out.withMessageBoxes;
+        out.allQuests.push_back(q);
         if (q.state != StartupQuest::State::NoTrace || !q.messageBoxes.empty())
             out.quests.push_back(std::move(q));
     }
@@ -446,6 +484,156 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
     return out;
 }
 
+std::string questConsoleId(const StartupQuest& q)
+{
+    // An Editor ID with a space or a quote would not survive the console's parsing: the FormID then.
+    const bool plain = !q.editorId.empty() && std::all_of(q.editorId.begin(), q.editorId.end(), [](char ch) {
+        return std::isalnum(static_cast<unsigned char>(ch)) || ch == '_' || ch == '-' || ch == ':';
+    });
+    return plain ? q.editorId : hex8(q.formId);
+}
+
+std::string questCheckBatch(const std::vector<StartupQuest>& quests)
+{
+    std::string out;
+    for (const auto& q : quests) {
+        const std::string id = questConsoleId(q);
+        out += "GetQuestRunning " + id + "\r\nGetStage " + id + "\r\n";
+    }
+    return out;
+}
+
+std::vector<ConsoleQuestAnswer> readQuestCheckOutput(const std::vector<std::string>& ids, std::string_view text,
+                                                     size_t& matched)
+{
+    matched = 0;
+    std::vector<ConsoleQuestAnswer> out(ids.size());
+    std::unordered_map<std::string, size_t> index;
+    for (size_t i = 0; i < ids.size(); ++i)
+        index.emplace(lower(ids[i]), i);
+    // The batch: for quest i, item 2i asks GetQuestRunning and item 2i + 1 GetStage.
+    size_t next = 0;
+    auto idIn = [&](const std::string& lowLine) -> std::optional<size_t> {
+        // A token of the line (between spaces, quotes or brackets) that is one of the IDs.
+        size_t i = 0;
+        while (i < lowLine.size()) {
+            while (i < lowLine.size() && std::string_view(" \t'\"()[],.").find(lowLine[i]) != std::string_view::npos)
+                ++i;
+            size_t j = i;
+            while (j < lowLine.size() && std::string_view(" \t'\"()[],").find(lowLine[j]) == std::string_view::npos)
+                ++j;
+            std::string token = lowLine.substr(i, j - i);
+            while (!token.empty() && token.back() == '.')
+                token.pop_back();
+            if (auto f = index.find(token); f != index.end())
+                return f->second;
+            i = j;
+        }
+        return std::nullopt;
+    };
+    for (std::string line : splitLines(std::string(text))) {
+        while (!line.empty() && (line.back() == ' ' || line.back() == '\t'))
+            line.pop_back();
+        const std::string low = lower(line);
+        const size_t arrow = low.find(">>");
+        if (arrow == std::string::npos) {
+            const bool echoRunning = low.rfind("getquestrunning ", 0) == 0, echoStage = low.rfind("getstage ", 0) == 0;
+            if (echoRunning || echoStage) { // the command itself, echoed: back in step at it
+                if (const auto q = idIn(low.substr(low.find(' ') + 1)))
+                    next = *q * 2 + (echoStage ? 1 : 0);
+                continue;
+            }
+            if (low.find("not found") != std::string::npos || low.find("error") != std::string::npos ||
+                low.find("unknown") != std::string::npos)
+                if (const auto q = idIn(low)) { // an ID the console does not know: both its commands fail
+                    out[*q].notFound = true;
+                    next = std::max(next, *q * 2 + 2);
+                }
+            continue;
+        }
+        std::string name = low.substr(0, arrow);
+        while (!name.empty() && name.back() == ' ')
+            name.pop_back();
+        if (const size_t sp = name.rfind(' '); sp != std::string::npos) // "<ref>.GetStage" or a prefix
+            name = name.substr(sp + 1);
+        if (const size_t dot = name.rfind('.'); dot != std::string::npos)
+            name = name.substr(dot + 1);
+        const bool isRunning = name == "getquestrunning" || name == "getqr";
+        const bool isStage = name == "getstage";
+        if (!isRunning && !isStage)
+            continue;
+        const double value = std::strtod(line.c_str() + arrow + 2, nullptr);
+        size_t item = next;
+        while (item < ids.size() * 2 && (item % 2 == 1) != isStage)
+            ++item;
+        if (item >= ids.size() * 2)
+            continue;
+        auto& a = out[item / 2];
+        if (isRunning)
+            a.running = value != 0.0 ? 1 : 0;
+        else
+            a.stage = static_cast<int>(value);
+        ++matched;
+        next = item + 1;
+    }
+    return out;
+}
+
+std::string loadQuestCheckResult(const std::filesystem::path& file, const std::filesystem::path& exportRoot,
+                                 std::string& note)
+{
+    std::error_code ec;
+    if (file.empty() || !std::filesystem::exists(file, ec)) {
+        note = "No console quest check result yet (" + pathToUtf8(file.filename()) + ").";
+        return {};
+    }
+    // The build's time: its FormID map, written with the outputs.
+    for (const auto& d : {exportRoot / "Data", exportRoot}) {
+        const auto map = d / "Multiplexer_FormMap.tsv";
+        if (!exportRoot.empty() && std::filesystem::exists(map, ec)) {
+            const auto built = std::filesystem::last_write_time(map, ec);
+            const auto ran = std::filesystem::last_write_time(file, ec);
+            if (!ec && ran < built) {
+                note = "The console quest check result (" + pathToUtf8(file) +
+                       ") is older than this build: run the batch again.";
+                return {};
+            }
+            break;
+        }
+    }
+    std::ifstream in(file, std::ios::binary);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    note = "Console quest check result read from " + pathToUtf8(file) + ".";
+    return text;
+}
+
+bool writeQuestCheckBatch(const std::filesystem::path& file, const StartupCheck& check, std::string& note)
+{
+    if (check.allQuests.empty()) {
+        note = "No start-game quests in the build: no console quest check to write.";
+        return false;
+    }
+    const std::string batch = questCheckBatch(check.allQuests);
+    {
+        std::ifstream in(file, std::ios::binary);
+        const std::string old((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        if (in && old == batch) {
+            note = "Console quest check: " + pathToUtf8(file) + " (" + std::to_string(check.allQuests.size()) +
+                   " quests).";
+            return true;
+        }
+    }
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << batch;
+    if (!out) {
+        note = "The console quest check could not be written to " + pathToUtf8(file) + ".";
+        return false;
+    }
+    note = "Console quest check written: " + pathToUtf8(file) + " (" + std::to_string(check.allQuests.size()) +
+           " quests).";
+    return true;
+}
+
 std::string formatStartupCheck(const StartupCheck& c)
 {
     std::ostringstream o;
@@ -464,6 +652,53 @@ std::string formatStartupCheck(const StartupCheck& c)
       << "  could not start:              " << c.notStarted << "\n"
       << "  holding message boxes:        " << c.withMessageBoxes << "\n"
       << "A quest that starts without problems leaves no trace in a Papyrus log, so \"no trace\" is normal.\n";
+
+    // The console quest check: what the game said of each quest.
+    o << "\nConsole quest check\n-------------------\n";
+    if (!c.consoleRead) {
+        o << "Not run yet. It asks the game itself whether each start-game quest is running: the Papyrus log "
+             "only shows problems. In game (after leaving Vault 111, where many mods start), open the console "
+             "and type:\n"
+          << "    scof \"" << kQuestCheckResult << "\"\n"
+          << "    bat " << std::string(kQuestCheckBatch).substr(0, std::string(kQuestCheckBatch).size() - 4) << "\n"
+          << "then close the console and check again. " << kQuestCheckBatch << " is in the game folder (beside "
+          << "Fallout4.exe); the result file is written there.\n";
+    } else {
+        o << "Running:             " << c.consoleRunning << "\n"
+          << "Ran and stopped:     " << c.consoleRan << "  (not running, a stage was set: it started)\n"
+          << "Not running:         " << c.consoleNotRunning
+          << "  (no stage set: it never started, or ran and stopped itself without setting one)\n"
+          << "Unknown to the game: " << c.consoleNotFound << "\n";
+        if (c.consoleResults < c.consoleExpected - 2 * c.consoleNotFound)
+            o << "Only " << c.consoleResults << " of the " << c.consoleExpected
+              << " answers were found in the result file: it may be from another build, or cut short. Run the "
+                 "batch again after this check wrote it.\n";
+        auto from2 = [](const StartupQuest& q) {
+            return q.source.empty() ? "override in " + q.outputPlugin : q.source;
+        };
+        std::map<std::string, std::vector<const StartupQuest*>> notRunning;
+        for (const auto& q : c.allQuests)
+            if (q.console == StartupQuest::Console::NotRunning || q.console == StartupQuest::Console::NotFound)
+                notRunning[from2(q)].push_back(&q);
+        o << "\nNot running, by mod (" << notRunning.size() << " mod(s)):\n";
+        if (notRunning.empty())
+            o << "  none: every start-game quest the console was asked about has started\n";
+        for (const auto& [mod, qs] : notRunning) {
+            o << "  " << mod << "\n";
+            for (const auto* q : qs)
+                o << "      " << hex8(q->formId) << "  " << q->editorId << "  "
+                  << (q->console == StartupQuest::Console::NotFound ? "UNKNOWN TO THE GAME: its plugin is not loaded"
+                                                                    : "not running, no stage")
+                  << (q->state == StartupQuest::State::ScriptMissing ||
+                              q->state == StartupQuest::State::ScriptWrongType
+                          ? " (its script could not attach: see below)"
+                          : "")
+                  << "\n";
+        }
+        o << "A quest that is not running may be waiting for something (a level, a location, a quest stage of the "
+             "main story) or may run once and stop. Look at the mods listed here first; check them in game, or "
+             "run the same check without the build to compare.\n";
+    }
 
     auto label = [](StartupQuest::State s) {
         switch (s) {
