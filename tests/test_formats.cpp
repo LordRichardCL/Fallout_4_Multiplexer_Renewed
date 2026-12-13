@@ -5,6 +5,7 @@
 #include "engine/EngineFiles.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/SaveGame.hpp"
+#include "diagnostics/StartupCheck.hpp"
 #include <algorithm>
 #include <fstream>
 #include "esp/RecordDefinitions.hpp"
@@ -1140,6 +1141,24 @@ TEST(crash_log_names_the_original_mods)
     CHECK(text.find("compiled from LaserMod.esp 001234 (LaserMusketMk2) [WEAP]") != std::string::npos);
     CHECK(text.find("changed by the compiled outputs") != std::string::npos);
     CHECK(!diagnostics::translateCrashLog("just some text", map, {}, {}).recognised);
+    CHECK(text.find("memory was almost full") == std::string::npos);
+    CHECK(text.find("loading a save") == std::string::npos);
+
+    // A crash while loading a save, with the PC's memory almost full (from a real Buffout 4 log).
+    const std::string log2 = std::string("Fallout 4 v1.10.163\nBuffout 4 v1.28.6\n\n"
+                                         "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF677C7FD33\n"
+                                         "SYSTEM SPECS:\n\tPHYSICAL MEMORY: 30.81 GB/31.17 GB\n\nSTACK:\n"
+                                         "\t[RSP+38  ] 0x26F1F5D8E00      (char*) \"Exitsave0_C1AAEA28_6673667366_"
+                                         "Commonwealth_000121_20261212234640_4_2\"\n"
+                                         "\t[RSP+F8  ] 0x41CE9AEF10       (BGSLoadFormBuffer*)\n\nPLUGINS:\n"
+                                         "\t[00]     Fallout4.esm\n");
+    const auto r2 = diagnostics::translateCrashLog(log2, map, {}, {});
+    CHECK(r2.loadingSave);
+    CHECK_EQ(r2.saveName, std::string("Exitsave0_C1AAEA28_6673667366_Commonwealth_000121_20261212234640_4_2"));
+    CHECK(r2.memoryTotalGb > 31 && r2.memoryUsedGb > 30);
+    const std::string text2 = diagnostics::formatCrashReport(r2);
+    CHECK(text2.find("while the game was loading a save (Exitsave0_") != std::string::npos);
+    CHECK(text2.find("memory was almost full when it crashed (30.8 of 31.2 GB in use)") != std::string::npos);
 }
 
 namespace {
@@ -1502,6 +1521,62 @@ TEST(papyrus_log_names_the_original_mods)
     const auto text2 = diagnostics::formatPapyrusReport(r2);
     CHECK(text2.find("W_Script  Weapons Pack") != std::string::npos);
     CHECK(text2.find("the game could not load it") != std::string::npos);
+
+    // Names from a real log: the timestamp's bracket is not the object's, "<nullptr form>" is an object that is
+    // gone, and a stack line's .psc file (no namespace) does not list the script a second time.
+    const std::string log3 =
+        "[12/13/2026 - 07:48:53PM] warning: Property BoltPush3rd on script mosin_x attached to Mosin_BCRQuest "
+        "(420E26BF) cannot be initialized because the script no longer contains that property\n"
+        "[12/13/2026 - 07:48:50PM] error: Property K on script DefaultAliasOnDeath attached to alias Sandra on quest "
+        "AGNISMQ1 (53002E91) cannot be bound\n"
+        "\t[<nullptr form> (FE2D7C11)].ghul:eventhandler.RegisterEvents() - \"GHUL\\EventHandler.psc\" Line 109\n"
+        "\t[WSFW_PersistenceManager (10006415)].workshopframework:persistencemanager.Update() - "
+        "\"WorkshopFramework\\PersistenceManager.psc\" Line 188\n"
+        "\t[ActiveMagicEffect <None> (FE000801)].Foo.Bar() - \"<native>\" Line ?\n";
+    const auto r3 = diagnostics::translatePapyrusLog(log3, lo, {}, {});
+    auto refName = [&](const std::string& id) {
+        for (const auto& ref : r3.refs)
+            if (ref.formId == id)
+                return ref.name;
+        return std::string("?");
+    };
+    CHECK_EQ(refName("420E26BF"), std::string("Mosin_BCRQuest"));
+    CHECK_EQ(refName("53002E91"), std::string("AGNISMQ1"));
+    CHECK_EQ(refName("FE2D7C11"), std::string("<nullptr form>: the object no longer exists"));
+    CHECK_EQ(refName("10006415"), std::string("WSFW_PersistenceManager"));
+    CHECK_EQ(refName("FE000801"), std::string("ActiveMagicEffect <None>"));
+    bool shortName = false, full = false;
+    for (const auto& sc : r3.scripts) {
+        shortName |= sc.name == "PersistenceManager" || sc.name == "EventHandler";
+        full |= sc.name == "workshopframework:persistencemanager";
+    }
+    CHECK(!shortName);
+    CHECK(full);
+}
+
+// The load order a log's FormIDs are read with: f4se.log's (the game's) for the latest session's log.
+TEST(papyrus_log_uses_the_load_order_the_game_had)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "fo4mx_test_log_load_order";
+    std::filesystem::create_directories(dir);
+    const auto f4se = dir / "f4se.log";
+    {
+        std::ofstream out(f4se, std::ios::binary);
+        out << "Saving plugin list:\n\t[0]\tFallout4.esm\n\t[1]\tDummy_Plugin_01.esp\nSaving key input event\n";
+    }
+    diagnostics::RuntimeLoadOrder scanned;
+    scanned.full = {"Fallout4.esm", "ModA.esp", "ModB.esp"};
+    std::string source;
+    auto lo = diagnostics::loadOrderForLog(dir / "Papyrus.0.log", f4se, scanned, source);
+    CHECK_EQ(lo.full.size(), size_t(2));
+    CHECK(source.find("the load order the game had") != std::string::npos);
+    lo = diagnostics::loadOrderForLog(dir / "Papyrus.2.log", f4se, scanned, source); // an older session
+    CHECK_EQ(lo.full.size(), size_t(3));
+    CHECK(source.find("older session") != std::string::npos);
+    lo = diagnostics::loadOrderForLog(dir / "Papyrus.0.log", dir / "none.log", scanned, source);
+    CHECK_EQ(lo.full.size(), size_t(3));
+    CHECK(source.find("f4se.log lists none") != std::string::npos);
+    std::filesystem::remove_all(dir);
 }
 
 namespace {

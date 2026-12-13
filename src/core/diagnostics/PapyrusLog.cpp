@@ -77,7 +77,11 @@ std::vector<std::pair<std::string, bool>> scriptsIn(const std::string& line) // 
         if (e != std::string::npos && e > b)
             out.push_back({line.substr(b, e - b), true});
     }
-    for (size_t p = lower.find(".psc\""); p != std::string::npos; p = lower.find(".psc\"", p + 5)) {
+    // A stack line names the script twice: "].ns:Script.Func() - "ns\Script.psc"". The file name loses the
+    // namespace, so it is read only when the line names no script in a stack.
+    const bool stackNamed = !out.empty();
+    for (size_t p = stackNamed ? std::string::npos : lower.find(".psc\""); p != std::string::npos;
+         p = lower.find(".psc\"", p + 5)) {
         size_t b = p;
         while (b > 0 && line[b - 1] != '"' && line[b - 1] != '\\' && line[b - 1] != '/')
             --b;
@@ -194,13 +198,31 @@ PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder&
                         t.erase(t.begin());
                     return t;
                 };
-                const size_t lt = line.rfind('<', p);
-                const size_t lb = line.rfind('[', p);
+                // A bracket closed before the FormID (the line's "[12/13/2026 - 07:48:53PM]") is not its own.
+                auto openBefore = [&](char ch) {
+                    const size_t at = line.rfind(ch, p);
+                    const char close = ch == '[' ? ']' : '>';
+                    if (at == std::string::npos)
+                        return at;
+                    const size_t closed = line.find(close, at);
+                    return closed != std::string::npos && closed < p && line.substr(at, closed - at + 1) != "<nullptr form>"
+                               ? std::string::npos
+                               : at;
+                };
+                const size_t lt = openBefore('<');
+                const size_t lb = openBefore('[');
                 const size_t open = lt == std::string::npos ? lb : lb == std::string::npos ? lt : std::max(lt, lb);
-                if (open != std::string::npos) {
+                if (line.compare(open == std::string::npos ? line.size() : open, 14, "<nullptr form>") == 0) {
+                    ref.name = "<nullptr form>: the object no longer exists";
+                } else if (open != std::string::npos) {
                     ref.name = trimmed(line.substr(open + 1, p - open - 1));
                     if (ref.name.empty() && open == lt && lb != std::string::npos && lb < lt)
                         ref.name = trimmed(line.substr(lb + 1, lt - lb - 1));
+                } else if (const size_t to = line.rfind(" to ", p); to != std::string::npos && p - to < 120) {
+                    // "... attached to Mosin_BCRQuest (420E26BF)", "Unable to bind script X to Name (ID)"
+                    ref.name = trimmed(line.substr(to + 4, p - to - 4));
+                    if (const size_t alias = ref.name.rfind(" on quest "); alias != std::string::npos)
+                        ref.name = trimmed(ref.name.substr(alias + 10));
                 }
                 ref.firstLine = line;
                 const auto [plugin, object] = lo.resolve(id);
@@ -257,8 +279,7 @@ std::string formatPapyrusReport(const PapyrusReport& r, size_t limit)
                     (r.untranslated ? " (" + std::to_string(r.untranslated) +
                                           " in an output but not in this build's map: another build?)"
                                     : std::string()) +
-                    ".\nFormIDs are read with the current load order: if it changed since the log was written, "
-                    "rebuild the reading after switching back to that load order.\n";
+                    ".\n";
     if (!r.topErrors.empty()) {
         o += "\nMost frequent errors:\n";
         for (size_t i = 0; i < r.topErrors.size() && i < 20; ++i)

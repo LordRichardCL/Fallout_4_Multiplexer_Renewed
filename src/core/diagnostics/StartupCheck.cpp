@@ -1048,6 +1048,32 @@ std::vector<std::string> archivesOpened(std::string_view log)
     return out;
 }
 
+RuntimeLoadOrder loadOrderForLog(const std::filesystem::path& log, const std::filesystem::path& f4seLog,
+                                 RuntimeLoadOrder fallback, std::string& source)
+{
+    const std::string name = lower(pathToUtf8(log.filename()));
+    const bool older = name.size() > 12 && name.rfind("papyrus.", 0) == 0 && name.substr(name.size() - 4) == ".log" &&
+                       name.substr(8, name.size() - 12) != "0" &&
+                       std::all_of(name.begin() + 8, name.end() - 4, [](char c) { return std::isdigit(static_cast<unsigned char>(c)); });
+    if (!older) {
+        std::ifstream in(f4seLog, std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        auto lo = loadOrderFromF4seLog(text);
+        if (!lo.full.empty()) {
+            source = "the load order the game had (" + pathToUtf8(f4seLog) + ")";
+            return lo;
+        }
+    }
+    source = older ? "the scanned load order (an older session's log: f4se.log holds only the latest session's)"
+                   : "the scanned load order (f4se.log lists none: make or load a save to have F4SE write it)";
+    return fallback;
+}
+
+std::filesystem::path defaultF4seLog()
+{
+    return platform::fallout4DocumentsDir() / "F4SE" / "f4se.log";
+}
+
 std::filesystem::path defaultArchiveLoaderLog()
 {
     return platform::fallout4DocumentsDir() / "F4SE" / "MultiplexerArchiveLoader.log";

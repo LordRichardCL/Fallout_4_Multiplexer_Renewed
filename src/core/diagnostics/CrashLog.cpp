@@ -74,6 +74,29 @@ CrashReport translateCrashLog(std::string_view text, const std::vector<FormMappi
             r.game = l;
         if (l.rfind("Unhandled exception", 0) == 0 && r.exception.empty())
             r.exception = l;
+        // "PHYSICAL MEMORY: 30.81 GB/31.17 GB"
+        if (l.rfind("PHYSICAL MEMORY:", 0) == 0) {
+            double used = 0, total = 0;
+            if (std::sscanf(l.c_str() + 16, " %lf GB/%lf GB", &used, &total) == 2 && total > 0) {
+                r.memoryUsedGb = used;
+                r.memoryTotalGb = total;
+            }
+        }
+        if (l.find("(BGSLoadFormBuffer*)") != std::string::npos || l.find("(BGSLoadGameBuffer*)") != std::string::npos)
+            r.loadingSave = true;
+        // A save's name in a char* slot: "Exitsave0_C1AAEA28_..._2", "Quicksave0_...", "Autosave2_...", "Save12_..."
+        if (r.saveName.empty())
+            if (const size_t q = l.find("(char*) \""); q != std::string::npos) {
+                const size_t b = q + 9, e = l.find('"', b);
+                const std::string v = e == std::string::npos ? std::string() : l.substr(b, e - b);
+                const std::string lv = toLower(v);
+                for (const char* prefix : {"exitsave", "quicksave", "autosave", "save"})
+                    if (lv.rfind(prefix, 0) == 0 && lv.size() > 12 && lv.find('_') != std::string::npos &&
+                        lv.find(' ') == std::string::npos) {
+                        r.saveName = v;
+                        break;
+                    }
+            }
         if (l == "PLUGINS:") {
             inPlugins = true;
             r.recognised = true;
@@ -196,6 +219,19 @@ std::string formatCrashReport(const CrashReport& r)
     out += std::to_string(r.pluginsListed) + " plugins in the log's load order; " +
            std::to_string(r.outputsLoaded.size()) + " Multiplexer output plugin(s) among them" +
            (r.outputsLoaded.empty() ? std::string() : " (" + join(r.outputsLoaded, ", ") + ")") + ".\n";
+    if (r.loadingSave || !r.saveName.empty())
+        out += "\nThe crash happened while the game was loading a save" +
+               (r.saveName.empty() ? std::string() : " (" + r.saveName + ")") +
+               ". A save made with another load order (or before a rebuild) can hold objects the plugins no longer "
+               "have: try a save made with this build or a new game, and use Diagnostics → Check a Save… on the one that crashed.\n";
+    if (r.memoryTotalGb > 0 && r.memoryUsedGb >= r.memoryTotalGb * 0.95) {
+        char buf[160];
+        std::snprintf(buf, sizeof buf, "%.1f of %.1f GB", r.memoryUsedGb, r.memoryTotalGb);
+        out += std::string("\nThe PC's memory was almost full when it crashed (") + buf +
+               " in use). When RAM runs out, Windows pages to disk and the game can fail anywhere: close other "
+               "programs, check the page file is on and large (or system managed), and see how much the game uses "
+               "with the Load Monitor's Memory edition.\n";
+    }
     if (r.refs.empty()) {
         out += "\nThe log names no FormIDs: the crash is not tied to a record it could name. Its call stack (which "
                "module crashed) is the place to look.\n";

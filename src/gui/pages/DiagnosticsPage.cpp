@@ -408,8 +408,12 @@ bool DiagnosticsPage::papyrusReading(const QString& file, QString* text) const
         if (const auto warn = dg::logBuildWarning(toPath(file), root); !warn.empty())
             buildNote += "\n" + warn;
     }
-    const auto report = dg::translatePapyrusLog(std::string_view(bytes),
-                                                dg::runtimeLoadOrder(p->session()), map, redirected,
+    // FormIDs are numbered by the load order the game had when it wrote the log: f4se.log's, for the latest
+    // session (the scanned one differs once you switch back to your original load order).
+    std::string loSource;
+    const auto lo = dg::loadOrderForLog(toPath(file), dg::defaultF4seLog(), dg::runtimeLoadOrder(p->session()), loSource);
+    buildNote += "\nFormIDs are read with " + loSource + ".";
+    const auto report = dg::translatePapyrusLog(std::string_view(bytes), lo, map, redirected,
                                                 dg::scriptOwnerOf(p->session()));
     *text = QFileInfo(file).fileName() + "\n" + qs(buildNote) + "\n\n" + qs(dg::formatPapyrusReport(report));
     return true;
@@ -426,7 +430,7 @@ QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
     in.papyrusLog = dg::readLogPart(toPath(papyrusFile), false); // the start of the session: its start-up quests
     in.mcmLog = slurp(dg::defaultMcmLog());
     // The load order the game had in that session: F4SE writes it to f4se.log with every save.
-    const auto f4seLog = dg::defaultRecorderFolder().parent_path() / "f4se.log";
+    const auto f4seLog = dg::defaultF4seLog();
     in.loadOrder = dg::loadOrderFromF4seLog(slurp(f4seLog));
     QString source = "the load order in " + toQString(f4seLog);
     if (in.loadOrder.full.empty()) {

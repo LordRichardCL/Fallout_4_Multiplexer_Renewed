@@ -45,6 +45,10 @@ struct CrashReport {
     std::vector<CrashFormRef> refs;          // every FormID named, first mention first
     size_t translated = 0;
     size_t untranslated = 0; // in an output, but not in this build's FormID map (another build?)
+    // Context the log gives beside FormIDs.
+    double memoryUsedGb = 0, memoryTotalGb = 0; // PHYSICAL MEMORY: used/total
+    bool loadingSave = false;                   // a save-loading buffer (BGSLoadFormBuffer) on the stack
+    std::string saveName;                       // the save named on the stack, when one is
 };
 
 // `outputs`: the build's output plugin names (lowercase or not); `redirected`: its redirected copies.

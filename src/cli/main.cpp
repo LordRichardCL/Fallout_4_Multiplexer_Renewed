@@ -102,7 +102,7 @@ Usage:
                                             whether a save would lose anything: its plugins against
                                             the load order now, or with --next after compiling the
                                             next build (analyses and compiles; nothing is written)
-  fo4mx papyrus-log <install> [Papyrus.0.log] [--limit N]
+  fo4mx papyrus-log <install> [Papyrus.0.log] [--limit N] [--f4se-log f4se.log]
                                             the Papyrus log read with the current load order: the
                                             original mod behind every compiled record it names
   fo4mx overwritten <install> <plugin> [--examples N]
@@ -744,10 +744,15 @@ int cmdPapyrusLog(const Args& a)
         if (const auto warn = diagnostics::logBuildWarning(file, root); !warn.empty())
             note += "\n" + warn;
     }
+    // FormIDs are numbered by the load order the game had (f4se.log, for the latest session), else the scanned one.
+    std::string loSource;
+    const auto lo = diagnostics::loadOrderForLog(
+        file, a.has("--f4se-log") ? utf8ToPath(a.get("--f4se-log")) : diagnostics::defaultF4seLog(),
+        diagnostics::runtimeLoadOrder(p.session()), loSource);
+    note += "\nFormIDs are read with " + loSource + ".";
     std::printf("%s\n%s\n\n", pathToUtf8(file).c_str(), note.c_str());
     std::fputs(diagnostics::formatPapyrusReport(
-                   diagnostics::translatePapyrusLog(text, diagnostics::runtimeLoadOrder(p.session()), map, redirected,
-                                                   diagnostics::scriptOwnerOf(p.session())),
+                   diagnostics::translatePapyrusLog(text, lo, map, redirected, diagnostics::scriptOwnerOf(p.session())),
                    a.has("--limit") ? std::stoul(a.get("--limit")) : 100)
                    .c_str(),
                stdout);
