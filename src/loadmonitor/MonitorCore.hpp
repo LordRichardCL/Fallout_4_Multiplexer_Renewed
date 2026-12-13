@@ -643,8 +643,10 @@ inline std::string memoryOverlayLine(const MemorySample& m)
 }
 
 // Memory growth by what was being worked on: each sample's change in committed memory is put against the
-// file last read (or, with none, the stage) at that time, and against the stage. It shows where memory
-// grew, by time; like the rest of the monitor, it is not proof of what used it.
+// plugin or archive being read at that time (the caller passes "" when none was read in the last few
+// seconds: the growth then goes under the stage), and against the stage. It shows where memory grew, by
+// time; like the rest of the monitor, it is not proof of what used it. Each report covers the time since
+// the previous one (mark()): start-up, then each save load.
 class MemoryTracker {
 public:
     struct Growth {
@@ -668,7 +670,7 @@ public:
         if (have_) {
             const long long delta = static_cast<long long>(m.commit) - static_cast<long long>(last_.commit);
             const long long secs = (now - lastAt_) / 1000;
-            const std::string key = item.empty() ? "(no file being read: " + stage + ")" : item;
+            const std::string key = item.empty() ? "(no plugin or archive being read: " + stage + ")" : item;
             auto it = index_.find(key);
             if (it == index_.end()) {
                 index_.emplace(key, growth_.size());
@@ -682,28 +684,71 @@ public:
         last_ = m;
         lastAt_ = now;
         have_ = true;
+        history_.push_back({now, m.commit});
+        while (history_.size() > 3600) // an hour at one sample a second
+            history_.pop_front();
 
+        // Each warning is given when its limit is crossed, and again only after the value has gone well back
+        // (a value hovering at the limit gives one warning, not one each time it crosses).
         std::vector<std::string> out;
         // The system's commit charge near its limit: allocations start failing there (a page file too
         // small for the load order is a common cause of crashes while loading).
-        const bool commitLow = m.commitLimit && (m.commitLimit - std::min(m.commitUsed, m.commitLimit) <
-                                                 std::max<std::uint64_t>(m.commitLimit / 10, 2ull << 30));
-        if (commitLow && !commitWarned_)
-            out.push_back("Warning: the system's commit charge is near its limit (" + gigabytes(m.commitUsed) + " of " +
-                          gigabytes(m.commitLimit) +
-                          "): Windows can refuse memory to the game soon. A larger page file raises the limit");
-        commitWarned_ = commitLow;
-        const bool ramLow = m.ramTotal && m.ramFree < std::max<std::uint64_t>(m.ramTotal / 20, 512ull << 20);
-        if (ramLow && !ramWarned_)
-            out.push_back("Warning: free RAM is low (" + gigabytes(m.ramFree) + " of " + gigabytes(m.ramTotal) +
-                          "): Windows is moving memory to the page file, which slows loading");
-        ramWarned_ = ramLow;
-        const bool vramHigh = m.vramBudget && m.vramUsed > m.vramBudget / 100 * 95;
-        if (vramHigh && !vramWarned_)
-            out.push_back("Warning: video memory use is at its budget (" + gigabytes(m.vramUsed) + " of " +
-                          gigabytes(m.vramBudget) + "): textures may be moved to system memory, which stutters");
-        vramWarned_ = vramHigh;
+        if (m.commitLimit) {
+            const std::uint64_t left = m.commitLimit - std::min(m.commitUsed, m.commitLimit);
+            const std::uint64_t limit = std::max<std::uint64_t>(m.commitLimit / 10, 2ull << 30);
+            if (!commitWarned_ && left < limit) {
+                commitWarned_ = true;
+                out.push_back("Warning: the system's commit charge is near its limit (" + gigabytes(m.commitUsed) +
+                              " of " + gigabytes(m.commitLimit) +
+                              "): Windows can refuse memory to the game soon. A larger page file raises the limit");
+            } else if (commitWarned_ && left > limit + limit / 2) {
+                commitWarned_ = false;
+            }
+        }
+        if (m.ramTotal) {
+            const std::uint64_t limit = std::max<std::uint64_t>(m.ramTotal / 20, 512ull << 20);
+            if (!ramWarned_ && m.ramFree < limit) {
+                ramWarned_ = true;
+                out.push_back("Warning: free RAM is low (" + gigabytes(m.ramFree) + " of " + gigabytes(m.ramTotal) +
+                              "): Windows is moving memory to the page file, which slows loading");
+            } else if (ramWarned_ && m.ramFree > limit * 2) {
+                ramWarned_ = false;
+            }
+        }
+        if (m.vramBudget) {
+            if (!vramWarned_ && m.vramUsed > m.vramBudget / 100 * 95) {
+                vramWarned_ = true;
+                out.push_back("Warning: video memory use is at its budget (" + gigabytes(m.vramUsed) + " of " +
+                              gigabytes(m.vramBudget) + "): textures may be moved to system memory, which stutters");
+            } else if (vramWarned_ && m.vramUsed < m.vramBudget / 100 * 85) {
+                vramWarned_ = false;
+            }
+        }
         return out;
+    }
+
+    // Committed memory at (or just after) time `t`, from the last hour's samples; -1 when unknown.
+    long long commitAt(long long t) const
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        for (const auto& [at, commit] : history_)
+            if (at >= t)
+                return static_cast<long long>(commit);
+        return have_ ? static_cast<long long>(last_.commit) : -1;
+    }
+
+    // A report was written: the next one covers what happens from here (the stage in progress included).
+    void mark()
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        growth_.clear();
+        index_.clear();
+        stagesFrom_ = stages_.empty() ? 0 : stages_.size() - 1;
+        if (!stages_.empty()) {
+            auto& s = stages_.back();
+            s.atStart = s.last;
+            s.peak = s.last;
+        }
     }
 
     // A stage began (an observed event): its memory is counted from the last sample.
@@ -730,10 +775,11 @@ public:
         return g;
     }
 
+    // The stages since the last report.
     std::vector<StageMemory> stages() const
     {
         std::lock_guard<std::mutex> lock(mu_);
-        return stages_;
+        return {stages_.begin() + static_cast<std::ptrdiff_t>(std::min(stagesFrom_, stages_.size())), stages_.end()};
     }
 
     bool last(MemorySample& out) const
@@ -760,15 +806,18 @@ private:
     std::vector<Growth> growth_;
     std::unordered_map<std::string, size_t> index_;
     std::vector<StageMemory> stages_;
+    size_t stagesFrom_ = 0;
+    std::deque<std::pair<long long, std::uint64_t>> history_;
     bool commitWarned_ = false, ramWarned_ = false, vramWarned_ = false;
 };
 
-// "Memory growth by last file read: A.esp +1.2 GB (40 s), B.ba2 +300 MB (5 s)". Empty without any.
+// "Memory growth by what was being read ...: A.esp +1.2 GB (40 s), B.ba2 +300 MB (5 s)". Empty without any.
 inline std::string growthLine(const std::vector<MemoryTracker::Growth>& g)
 {
     if (g.empty())
         return {};
-    std::string s = "Memory growth by what was being read at the time (time-based, not proof of what used it): ";
+    std::string s = "Memory growth since the last report, by the plugin or archive being read at the time "
+                    "(time-based, not proof of what used it): ";
     for (size_t i = 0; i < g.size(); ++i) {
         if (i)
             s += ", ";
@@ -777,14 +826,15 @@ inline std::string growthLine(const std::vector<MemoryTracker::Growth>& g)
     return s;
 }
 
-// For a silence note: what committed memory did while no file activity was seen. Growth means the game
-// is still working in memory (building forms, cells, scripts); no change means it may be waiting.
+// For a silence note: what committed memory did since the silence began (no file activity seen). Growth
+// means the game is still working in memory (building forms, cells, scripts); no change means it is not
+// allocating: it may be computing (see the thread line that follows) or waiting.
 inline std::string memoryDuringSilence(long long delta)
 {
     const long long mb = (delta < 0 ? -delta : delta) / (1024 * 1024);
     if (mb < 16)
         return "Committed memory did not change during this silence (" + memoryDelta(delta) +
-               "): the game is not building anything in memory either; it may be waiting";
+               "): the game is not allocating; it is computing or waiting (thread samples, when on, tell which)";
     if (delta > 0)
         return "Committed memory grew " + memoryDelta(delta) +
                " during this silence: the game is still working in memory (building forms, cells, scripts)";
@@ -796,7 +846,7 @@ inline std::string stagesLine(const std::vector<MemoryTracker::StageMemory>& st)
 {
     if (st.empty())
         return {};
-    std::string s = "Memory by stage (committed at its start -> at its end, peak): ";
+    std::string s = "Memory by stage since the last report (committed at its start -> at its end, peak): ";
     for (size_t i = 0; i < st.size(); ++i) {
         if (i)
             s += "; ";

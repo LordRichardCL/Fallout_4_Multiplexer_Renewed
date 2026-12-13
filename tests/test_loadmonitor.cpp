@@ -225,8 +225,8 @@ TEST(load_monitor_memory_growth_is_put_against_what_was_being_read)
     CHECK_EQ(top[1].bytes, static_cast<long long>(400 * MB));
     CHECK_EQ(top[1].seconds, 2LL);
     CHECK_EQ(growthLine(t.top(1, 1)),
-             std::string("Memory growth by what was being read at the time (time-based, not proof of what used it): "
-                         "B.esp +1.0 GB (2 s)"));
+             std::string("Memory growth since the last report, by the plugin or archive being read at the time "
+                         "(time-based, not proof of what used it): B.esp +1.0 GB (2 s)"));
     CHECK(growthLine({}).empty());
 
     const auto st = t.stages();
@@ -289,4 +289,52 @@ TEST(load_monitor_memory_text)
     const auto lines = overlayLines(s, 1000, "Memory: 6.0 GB");
     CHECK_EQ(lines[lines.size() - 2], std::string("Memory: 6.0 GB"));
     CHECK_EQ(lines.back(), std::string("Last observed is not a confirmed cause"));
+}
+
+TEST(load_monitor_memory_reports_cover_the_time_since_the_last_one)
+{
+    MemoryTracker t;
+    t.sample(mem(1 * GB), 0, "", "Opening plugin files");
+    t.sample(mem(3 * GB), 1000, "A.esp", "Opening plugin files");
+    t.stage("Main menu reached");
+    t.sample(mem(3 * GB), 2000, "", "Main menu reached");
+    t.mark(); // the start-up report was written
+    CHECK(t.top(10, 1).empty());
+    CHECK_EQ(t.stages().size(), size_t(1)); // the stage in progress, from now
+    t.stage("Loading a save");
+    t.sample(mem(5 * GB), 3000, "Big - Textures.ba2", "Loading a save");
+    t.sample(mem(5 * GB + 512 * MB), 4000, "", "Loading a save");
+    const auto top = t.top(10, 1);
+    CHECK_EQ(top.size(), size_t(2));
+    CHECK_EQ(top[0].what, std::string("Big - Textures.ba2"));
+    CHECK_EQ(top[1].what, std::string("(no plugin or archive being read: Loading a save)"));
+    const auto st = t.stages();
+    CHECK_EQ(st.size(), size_t(2));
+    CHECK_EQ(st[0].stage, std::string("Main menu reached"));
+    CHECK_EQ(st[0].atStart, 3 * GB);
+    CHECK_EQ(st[1].stage, std::string("Loading a save"));
+    CHECK_EQ(st[1].atStart, 3 * GB);
+    CHECK_EQ(st[1].last, 5 * GB + 512 * MB);
+
+    // Committed memory at a past time, for a silence note: the first sample at or after it.
+    CHECK_EQ(t.commitAt(2500), static_cast<long long>(5 * GB));
+    CHECK_EQ(t.commitAt(0), static_cast<long long>(1 * GB));
+    CHECK_EQ(t.commitAt(99999), static_cast<long long>(5 * GB + 512 * MB));
+    CHECK_EQ(MemoryTracker().commitAt(0), -1LL);
+}
+
+TEST(load_monitor_memory_warning_does_not_repeat_while_hovering_at_its_limit)
+{
+    MemoryTracker t;
+    MemorySample m = mem(4 * GB); // 32 GB RAM: the low-RAM limit is 1.6 GB
+    m.ramFree = 1 * GB;
+    CHECK_EQ(t.sample(m, 0, "", "Loading a save").size(), size_t(1));
+    m.ramFree = 2 * GB; // back over the limit, but not well over it
+    CHECK(t.sample(m, 1000, "", "Loading a save").empty());
+    m.ramFree = 1 * GB;
+    CHECK(t.sample(m, 2000, "", "Loading a save").empty()); // the same low spell: no second warning
+    m.ramFree = 8 * GB; // well clear
+    CHECK(t.sample(m, 3000, "", "Loading a save").empty());
+    m.ramFree = 1 * GB;
+    CHECK_EQ(t.sample(m, 4000, "", "Loading a save").size(), size_t(1)); // a new low spell
 }

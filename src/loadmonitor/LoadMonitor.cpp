@@ -133,6 +133,12 @@ State g_state;
 FileTable g_files;
 std::atomic<TrackedFile*> g_lastRead{nullptr};
 std::atomic<long long> g_lastReadAt{-1};
+#if FO4MX_LOADMON_MEMORY
+// The last plugin or archive read, and when: memory growth is put against it (loose files such as music,
+// which the game reads now and then for minutes, are left out).
+std::atomic<TrackedFile*> g_lastBulk{nullptr};
+std::atomic<long long> g_lastBulkAt{-1};
+#endif
 std::atomic<long long> g_lastRefresh{0};
 std::atomic<bool> g_loading{true};   // inside start-up or a load: quiet notes and read summaries are on
 std::atomic<bool> g_dataReady{false};
@@ -373,6 +379,12 @@ BOOL WINAPI onRead(HANDLE h, LPVOID buffer, DWORD wanted, LPDWORD got, LPOVERLAP
             f->reads.fetch_add(1, std::memory_order_relaxed);
             const long long t = now();
             g_lastReadAt.store(t, std::memory_order_relaxed);
+#if FO4MX_LOADMON_MEMORY
+            if (f->kind == FileKind::Plugin || f->kind == FileKind::Archive) {
+                g_lastBulk.store(f, std::memory_order_relaxed);
+                g_lastBulkAt.store(t, std::memory_order_relaxed);
+            }
+#endif
             if (g_lastRead.exchange(f) != f) {
                 g_state.current(readingText(*f), t);
                 g_lastRefresh.store(t, std::memory_order_relaxed);
@@ -743,9 +755,6 @@ DWORD WINAPI watchdog(LPVOID)
     long long reportedFor = -1; // the activity time the current quiet note is about
     long long nextNote = 0;
     long long lastSummary = 0;
-#if FO4MX_LOADMON_MEMORY
-    long long silenceCommit = 0; // committed memory when the silence the notes are about began
-#endif
     while (!g_stop.load()) {
         Sleep(1000);
         try {
@@ -765,14 +774,13 @@ DWORD WINAPI watchdog(LPVOID)
                 if (reportedFor != s.lastActivity) {
                     reportedFor = s.lastActivity;
                     nextNote = s.lastActivity + g_cfg.quietMs;
-#if FO4MX_LOADMON_MEMORY
-                    silenceCommit = g_commitNow.load();
-#endif
                 }
                 if (t >= nextNote) {
                     log(quietLine(s, t), true);
 #if FO4MX_LOADMON_MEMORY
-                    log(memoryDuringSilence(g_commitNow.load() - silenceCommit) + ". " + memoryOverlayText(), true);
+                    // Since the silence began: the sample at its last observed activity.
+                    if (const long long before = g_mem.commitAt(s.lastActivity); before >= 0)
+                        log(memoryDuringSilence(g_commitNow.load() - before) + ". " + memoryOverlayText(), true);
 #endif
                     if (g_cfg.threads)
                         sampleThreads();

@@ -8,7 +8,7 @@
 //   - the system: free and total RAM, commit charge and its limit (GlobalMemoryStatusEx);
 //   - video memory: the game's use of the graphics card's own memory against the budget Windows gives it
 //     (IDXGIAdapter3::QueryVideoMemoryInfo, Windows 10 and later), from game data ready on.
-// Each change in committed memory is put against the file the game was last seen reading (MemoryTracker),
+// Each change in committed memory is put against the plugin or archive read in the last 3 s (MemoryTracker),
 // so the log can say where memory grew. That is by time, not proof of what used it.
 
 MemoryTracker g_mem;
@@ -108,8 +108,10 @@ void memoryTick(long long t, const Snapshot& s)
     MemorySample m;
     if (!readMemory(m, t))
         return;
-    const TrackedFile* f = g_lastRead.load();
-    for (const auto& w : g_mem.sample(m, t, f ? f->name : std::string(), s.stage))
+    // The plugin or archive read in the last 3 s, if any.
+    const TrackedFile* f = g_lastBulk.load(std::memory_order_relaxed);
+    const bool recent = f && t - g_lastBulkAt.load(std::memory_order_relaxed) <= 3000;
+    for (const auto& w : g_mem.sample(m, t, recent ? f->name : std::string(), s.stage))
         log(w, true);
     g_commitNow.store(static_cast<long long>(m.commit));
     std::lock_guard<std::mutex> lock(g_memTextLock);
@@ -136,14 +138,15 @@ void memoryAtStage(const std::string& stageName)
     logMemoryNow();
 }
 
-// At game data ready, the main menu and a loaded save: where memory grew, and by stage.
+// At game data ready, the main menu and a loaded save: where memory grew, and by stage, since the last
+// report (the stage's own Memory line is just above).
 void memoryReport()
 {
-    logMemoryNow();
     const std::string growth = growthLine(g_mem.top(15, 16ll * 1024 * 1024));
     if (!growth.empty())
         log(growth);
     const std::string st = stagesLine(g_mem.stages());
     if (!st.empty())
         log(st, true);
+    g_mem.mark();
 }
