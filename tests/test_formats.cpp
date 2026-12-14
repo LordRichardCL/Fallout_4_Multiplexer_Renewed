@@ -1159,6 +1159,35 @@ TEST(crash_log_names_the_original_mods)
     const std::string text2 = diagnostics::formatCrashReport(r2);
     CHECK(text2.find("while the game was loading a save (Exitsave0_") != std::string::npos);
     CHECK(text2.find("memory was almost full when it crashed (30.8 of 31.2 GB in use)") != std::string::npos);
+
+    // Another Buffout 4 layout (from a real log): "Form ID:", "Form Type:", "File:" (the last plugin to change it).
+    const std::string log3 = std::string("Fallout 4 v1.10.163\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" "
+                                         "at 0x7FF6F7BE447C Fallout4.exe+1CC447C\n\nSTACK:\n"
+                                         "\t[RSP+B0 ] 0x163CD6AA600      (TESObjectCELL*)\n"
+                                         "\t\tFile: \"Dummy_Plugin_18.esp\"\n\t\tFlags: 0x0000000B\n"
+                                         "\t\tForm ID: 0x0000DCFE\n\t\tForm Type: 63\n\t\tFull Name: \"\"\n"
+                                         "\t[RSP+138] 0x1636A4C5700      (TESObjectCELL*)\n"
+                                         "\t\tFile: \"Dummy_Plugin_18.esp\"\n\t\tForm ID: 0x0A0036EA\n"
+                                         "\t\tForm Type: 63\n\t\tFull Name: \"Root Cellar\"\n\nPLUGINS:\n"
+                                         "\t[00]     Fallout4.esm\n\t[0A]     Dummy_Plugin_18.esp\n");
+    std::vector<FormMapping> map3(1);
+    map3[0].sourcePlugin = "Cellar.esp";
+    map3[0].sourceObjectId = 0x801;
+    map3[0].outputPlugin = "Dummy_Plugin_18.esp";
+    map3[0].objectId = 0x36EA;
+    map3[0].sig = Signature("CELL");
+    const auto r3 = diagnostics::translateCrashLog(log3, map3, {}, {});
+    CHECK_EQ(r3.refs.size(), size_t(2));
+    if (r3.refs.size() == 2) {
+        CHECK_EQ(r3.refs[0].plugin, std::string("Fallout4.esm"));
+        CHECK_EQ(r3.refs[0].type, std::string("CELL (63)"));
+        CHECK(r3.refs[0].changedByOutput);
+        CHECK_EQ(r3.refs[1].name, std::string("Root Cellar"));
+        CHECK_EQ(r3.refs[1].source, std::string("Cellar.esp"));
+    }
+    const std::string text3 = diagnostics::formatCrashReport(r3);
+    CHECK(text3.find("changed by the compiled outputs (Dummy_Plugin_18.esp)") != std::string::npos);
+    CHECK(text3.find("Check Cells shows its precombines and previs") != std::string::npos);
 }
 
 namespace {

@@ -45,6 +45,19 @@ std::string hex6(uint32_t v)
 
 } // namespace
 
+namespace {
+// "63" -> "CELL (63)": the form types a crash log names most (Fallout 4's numbering).
+std::string formTypeName(const std::string& number)
+{
+    static const std::map<std::string, const char*> names = {
+        {"4", "KYWD"},  {"21", "ACTI"}, {"25", "CONT"}, {"31", "STAT"}, {"36", "MSTT"}, {"39", "TREE"},
+        {"40", "FLOR"}, {"41", "FURN"}, {"43", "WEAP"}, {"45", "NPC_"}, {"62", "WRLD"}, {"63", "CELL"},
+        {"64", "REFR"}, {"65", "ACHR"}, {"67", "PGRE"}, {"72", "NAVM"}, {"81", "QUST"}};
+    const auto it = names.find(number);
+    return it == names.end() ? number : std::string(it->second) + " (" + number + ")";
+}
+} // namespace
+
 CrashReport translateCrashLog(std::string_view text, const std::vector<FormMapping>& formMap,
                               const std::set<std::string>& outputsIn, const std::set<std::string>& redirectedIn)
 {
@@ -137,9 +150,11 @@ CrashReport translateCrashLog(std::string_view text, const std::vector<FormMappi
         const std::string l = trim(raw);
         if (!raw.empty() && raw[0] == '\t' && (raw.size() < 2 || raw[1] != '\t'))
             where = l; // "[RSP+38 ] 0x... (TESObjectREFR*)" or "RAX 0x... (...)"
-        if (l.rfind("FormID:", 0) != 0)
+        // "FormID: 0x..." or, in other Buffout 4 versions, "Form ID: 0x..."
+        const size_t label = l.rfind("FormID:", 0) == 0 ? 7 : l.rfind("Form ID:", 0) == 0 ? 8 : 0;
+        if (!label)
             continue;
-        const std::string value = trim(std::string_view(l).substr(7));
+        const std::string value = trim(std::string_view(l).substr(label));
         uint32_t id = 0;
         try {
             id = static_cast<uint32_t>(std::stoul(value, nullptr, 16));
@@ -159,10 +174,16 @@ CrashReport translateCrashLog(std::string_view text, const std::vector<FormMappi
         auto take = [&](const std::string& t) {
             if (t.rfind("Name:", 0) == 0)
                 ref.name = unquote(trim(std::string_view(t).substr(5)));
+            else if (t.rfind("Full Name:", 0) == 0 && ref.name.empty())
+                ref.name = unquote(trim(std::string_view(t).substr(10)));
             else if (t.rfind("FormType:", 0) == 0)
                 ref.type = trim(std::string_view(t).substr(9));
+            else if (t.rfind("Form Type:", 0) == 0)
+                ref.type = formTypeName(trim(std::string_view(t).substr(10)));
             else if (t.rfind("Modified by:", 0) == 0)
                 ref.modifiedBy = trim(std::string_view(t).substr(12));
+            else if (t.rfind("File:", 0) == 0 && ref.modifiedBy.empty())
+                ref.modifiedBy = unquote(trim(std::string_view(t).substr(5))); // the last plugin that changed it
         };
         for (size_t j = i; j-- > 0 && sameBlock(j);)
             take(trim(lines[j]));
@@ -257,8 +278,12 @@ std::string formatCrashReport(const CrashReport& r)
             out += "      in an output plugin, but not in this build's FormID map: the log may come from another "
                    "build, or the record is an override (its FormID is not new)\n";
         if (ref.changedByOutput)
-            out += "      changed by the compiled outputs (Modified by: " + ref.modifiedBy +
-                   "): Compilation page → Generated Records shows which mods the compiled version comes from\n";
+            out += "      changed by the compiled outputs (" + ref.modifiedBy +
+                   "): Compilation page → Generated Records shows which mods the compiled version comes from" +
+                   (ref.type.rfind("CELL", 0) == 0
+                        ? std::string("; for a cell, Diagnostics → Check Cells shows its precombines and previs")
+                        : std::string()) +
+                   "\n";
         if (ref.redirected)
             out += "      " + ref.plugin + " is a redirected copy (Master Redirection): its records are the original "
                    "plugin's, with masters pointing at the outputs\n";
