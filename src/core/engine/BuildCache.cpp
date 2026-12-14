@@ -335,6 +335,8 @@ uint64_t chainSignature(const Session& session, const FormGroup& group)
 BuildCache::BuildCache(const std::filesystem::path& file, const CacheVersions& versions)
 {
     db_.open(file);
+    // A larger page cache (128 MB): the tables hold millions of rows on a large load order.
+    db_.exec("PRAGMA cache_size=-131072");
     db_.exec(kCacheSchema);
     // One transaction: a component is emptied and stamped with its new version together, so an interrupted
     // run never leaves old entries under a new version (or new entries under the old one).
@@ -531,13 +533,48 @@ void BuildCache::put(const char* table, uint64_t key, std::span<const uint8_t> b
         .run();
 }
 
+// Positions of the keys in the order of the table's key (SQLite orders INTEGER PRIMARY KEY as signed).
+static std::vector<size_t> keyOrder(const std::vector<uint64_t>& keys, size_t count)
+{
+    std::vector<size_t> order(count);
+    for (size_t i = 0; i < count; ++i)
+        order[i] = i;
+    std::sort(order.begin(), order.end(), [&](size_t a, size_t b) {
+        return static_cast<int64_t>(keys[a]) < static_cast<int64_t>(keys[b]);
+    });
+    return order;
+}
+
+std::vector<std::optional<std::vector<uint8_t>>> BuildCache::getMany(const char* table,
+                                                                     const std::vector<uint64_t>& keys)
+{
+    std::vector<std::optional<std::vector<uint8_t>>> out(keys.size());
+    const auto order = keyOrder(keys, keys.size());
+    std::lock_guard lock(mutex_);
+    auto& st = statement(std::string("SELECT data FROM ") + table + " WHERE key = ?");
+    for (size_t i : order) {
+        if (keys[i] == 0)
+            continue;
+        st.bind(1, static_cast<int64_t>(keys[i]));
+        if (st.step())
+            out[i] = st.columnBlob(0);
+        st.reset();
+    }
+    return out;
+}
+
 void BuildCache::putMany(const char* table, const std::vector<uint64_t>& keys,
                          const std::vector<std::vector<uint8_t>>& blobs)
 {
-    begin();
-    for (size_t i = 0; i < keys.size() && i < blobs.size(); ++i)
-        put(table, keys[i], blobs[i]);
-    commit();
+    // In key order: each row goes after the last, instead of into a random page of a table that does not fit
+    // in memory (on a large load order, millions of rows: the difference between seconds and many minutes).
+    const auto order = keyOrder(keys, std::min(keys.size(), blobs.size()));
+    std::lock_guard lock(mutex_);
+    db_.begin();
+    auto& st = statement(std::string("INSERT OR REPLACE INTO ") + table + "(key, data) VALUES(?, ?)");
+    for (size_t i : order)
+        st.bind(1, static_cast<int64_t>(keys[i])).bindBlob(2, blobs[i].data(), blobs[i].size()).run();
+    db_.commit();
 }
 
 void BuildCache::begin()

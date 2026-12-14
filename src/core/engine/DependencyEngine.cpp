@@ -841,13 +841,21 @@ DependencyReport DependencyEngine::analyse(Session& session, const AnalysisOptio
         for (size_t i = 0; i < targets.size(); ++i) {
             const auto& g = session.groups[targets[i]];
             keys[i] = chainSignature(session, FormGroup{g.end - 1, g.end}) ^ 0xED6E5ULL;
-            if (auto blob = cache->get("edges", keys[i])) {
-                refs[i] = deserializeEdges(session, *blob);
-                if (!refs[i])
-                    cache->edges.unreadable++;
-            }
-            (refs[i] ? cache->edges.hits : cache->edges.misses)++;
         }
+        // Read in the cache's own order, then decoded in parallel.
+        auto blobs = cache->getMany("edges", keys);
+        parallelFor(
+            targets.size(),
+            [&](size_t i) {
+                if (blobs[i]) {
+                    refs[i] = deserializeEdges(session, *blobs[i]);
+                    if (!refs[i])
+                        cache->edges.unreadable++;
+                    blobs[i].reset();
+                }
+                (refs[i] ? cache->edges.hits : cache->edges.misses)++;
+            },
+            nullProgress(), options.threads);
     }
     const double restoreSeconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - restoreStart).count();

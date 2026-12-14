@@ -66,7 +66,10 @@ public:
     // Generic content-addressed blobs: table is one of "conflicts", "merges", "edges".
     std::optional<std::vector<uint8_t>> get(const char* table, uint64_t key);
     void put(const char* table, uint64_t key, std::span<const uint8_t> blob);
-    // Many entries in one transaction (blobs encoded beforehand, e.g. in parallel).
+    // Many entries at once, read in key order (the table's own order, so the reads walk it front to back
+    // rather than jumping about it). A key of 0 is not looked up. Results are in the order of keys.
+    std::vector<std::optional<std::vector<uint8_t>>> getMany(const char* table, const std::vector<uint64_t>& keys);
+    // Many entries in one transaction, stored in key order (blobs encoded beforehand, e.g. in parallel).
     void putMany(const char* table, const std::vector<uint64_t>& keys, const std::vector<std::vector<uint8_t>>& blobs);
 
     void begin();

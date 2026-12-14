@@ -546,16 +546,26 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         for (size_t ci = 0; ci < candidates.size(); ++ci) {
             const auto& c = candidates[ci];
             if (c.combine)
-                continue; // built from the compiled plugins' versions every time
+                continue; // built from the compiled plugins' versions every time (key 0: not looked up)
             uint64_t opts = (options.mergeCompatible ? 1ull : 0ull) | (static_cast<uint64_t>(c.forced + 1) << 8);
             keys[ci] = chainSignature(session, session.groups[c.group]) ^ ((opts + 1) * 0xC2B2AE3D27D4EB4FULL);
-            if (auto blob = cache->get("merges", keys[ci])) {
-                merges[ci] = deserializeMerge(session, *blob);
-                if (!merges[ci])
-                    cache->merges.unreadable++;
-            }
-            (merges[ci] ? cache->merges.hits : cache->merges.misses)++;
         }
+        // Read in the cache's own order, then decoded in parallel.
+        auto blobs = cache->getMany("merges", keys);
+        parallelFor(
+            candidates.size(),
+            [&](size_t ci) {
+                if (candidates[ci].combine)
+                    return;
+                if (blobs[ci]) {
+                    merges[ci] = deserializeMerge(session, *blobs[ci]);
+                    if (!merges[ci])
+                        cache->merges.unreadable++;
+                    blobs[ci].reset();
+                }
+                (merges[ci] ? cache->merges.hits : cache->merges.misses)++;
+            },
+            nullProgress(), options.threads);
     }
     const double restoreSeconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - restoreStart).count();
@@ -2000,6 +2010,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     progress.stage("Compile");
     // Allocation, FormIDs and master lists for N output plugins. Automatic: the fewest outputs whose
     // master lists all fit (tried from 1 up, doubling, then narrowed down); each try starts over.
+    // The previous compilation's FormIDs, read once for every try (a large build has over a million).
+    std::map<std::pair<std::string, uint32_t>, FormMapping> previous;
+    if (!options.previousFormMap.empty() && std::filesystem::exists(options.previousFormMap)) {
+        for (auto& m : readFormMap(options.previousFormMap))
+            previous[{toLower(m.sourcePlugin), m.sourceObjectId}] = std::move(m);
+        spdlog::info("Loaded {} FormID mappings from the previous compilation", previous.size());
+    }
     const size_t issuesBeforeAllocation = out.issues.size();
     auto allocate = [&](const int N) -> bool {
     out.issues.resize(issuesBeforeAllocation);
@@ -2233,13 +2250,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             pref[v] = std::clamp(pref[v], lo, hi - 1);
         }
 
-    // Previous compilation: keep records where they were (save compatibility).
-    std::map<std::pair<std::string, uint32_t>, FormMapping> previous;
-    if (!options.previousFormMap.empty() && std::filesystem::exists(options.previousFormMap)) {
-        for (auto& m : readFormMap(options.previousFormMap))
-            previous[{toLower(m.sourcePlugin), m.sourceObjectId}] = m;
-        spdlog::info("Loaded {} FormID mappings from the previous compilation", previous.size());
-    }
+    // Previous compilation (read once, before the tries): keep records where they were (save compatibility).
     auto previousFor = [&](const EmittedRecord& e) -> const FormMapping* {
         if (!e.isNew)
             return nullptr;

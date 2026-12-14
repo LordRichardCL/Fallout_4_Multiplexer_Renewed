@@ -360,34 +360,41 @@ ConflictReport ConflictEngine::analyse(Session& session, const ConflictOptions& 
     const auto restoreStart = std::chrono::steady_clock::now();
     if (cache) {
         const uint64_t optionBits = (options.analyseAllRecordTypes ? 1 : 0) | (options.keepFieldDetails ? 2 : 0);
-        for (size_t i = 0; i < overridden.size(); ++i) {
+        for (size_t i = 0; i < overridden.size(); ++i)
             keys[i] = chainSignature(session, session.groups[overridden[i]]) ^ (optionBits * 0x9E3779B97F4A7C15ULL);
-            auto blob = cache->get("conflicts", keys[i]);
-            auto entry = blob ? deserializeConflict(session, *blob) : std::nullopt;
-            if (!entry) {
-                cache->conflicts.misses++;
-                if (blob)
-                    cache->conflicts.unreadable++;
-                continue;
-            }
-            cache->conflicts.hits++;
-            const auto& g = session.groups[overridden[i]];
-            auto inst = session.instances(g);
-            entry->group = overridden[i];
-            entry->key = inst[0].key;
-            entry->sig = inst[0].signature;
-            entry->handling = handlingFor(session.defs, entry->sig);
-            entry->winner = inst.back().plugin;
-            for (const auto& r : inst)
-                entry->chain.push_back(r.plugin);
-            for (size_t k = inst.size(); k-- > 0;)
-                if (inst[k].editorId) {
-                    entry->editorId = session.strings.get(inst[k].editorId);
-                    break;
+        // Read in the cache's own order, then decoded in parallel.
+        auto blobs = cache->getMany("conflicts", keys);
+        parallelFor(
+            overridden.size(),
+            [&](size_t i) {
+                auto entry = blobs[i] ? deserializeConflict(session, *blobs[i]) : std::nullopt;
+                const bool hadBlob = blobs[i].has_value();
+                blobs[i].reset();
+                if (!entry) {
+                    cache->conflicts.misses++;
+                    if (hadBlob)
+                        cache->conflicts.unreadable++;
+                    return;
                 }
-            results[i] = std::move(*entry);
-            reused[i] = 1;
-        }
+                cache->conflicts.hits++;
+                const auto& g = session.groups[overridden[i]];
+                auto inst = session.instances(g);
+                entry->group = overridden[i];
+                entry->key = inst[0].key;
+                entry->sig = inst[0].signature;
+                entry->handling = handlingFor(session.defs, entry->sig);
+                entry->winner = inst.back().plugin;
+                for (const auto& r : inst)
+                    entry->chain.push_back(r.plugin);
+                for (size_t k = inst.size(); k-- > 0;)
+                    if (inst[k].editorId) {
+                        entry->editorId = session.strings.get(inst[k].editorId);
+                        break;
+                    }
+                results[i] = std::move(*entry);
+                reused[i] = 1;
+            },
+            nullProgress(), options.threads);
     }
 
     const double restoreSeconds =

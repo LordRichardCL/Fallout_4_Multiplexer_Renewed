@@ -540,7 +540,7 @@ When you start a **new build** of the app for the first time, it clears the prev
 - **Recomputed**: any part whose code changed, any entry whose plugins, records, masters, load order, options or record definitions changed, and any entry that turns out damaged.
 - **Never cached**: which output each record goes to, its new FormID, reference rewriting, validation and export run in full every time. Your FormID maps and exports are never part of the cache.
 
-The log says, when the cache opens, which parts were kept and which emptied (and why), and for each step how much was reused and roughly how much time that saved. To compare times yourself, `tools/cache-bench.sh` runs the same build with a given `fo4mx` and prints what was reused.
+The first build after a part was emptied computes that part in full and stores it, so it is the slowest; the builds after it reuse it. The log says, when the cache opens, which parts were kept and which emptied (and why), and for each step how much was reused and roughly how much time that saved. To compare times yourself, `tools/cache-bench.sh` runs the same build with a given `fo4mx` and prints what was reused.
 
 ## Keeping the build up to date
 
