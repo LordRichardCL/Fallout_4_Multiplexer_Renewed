@@ -11323,6 +11323,34 @@ TEST(decisions_export_and_import)
 
 // A damaged results database is set aside and made anew at the next open, with the user's conflict winner
 // choices put back from the decisions backup; a sound one is left alone.
+// The results database's large tables are written with their indexes dropped and built again at the end:
+// after each step (and after doing it again) every index is there and the rows are readable through them.
+TEST(results_database_indexes_are_rebuilt_after_bulk_writes)
+{
+    auto root = buildInstall("dbbulk");
+    const auto dbFile = root / "test.sqlite";
+    const char* expected[] = {"idx_assets_path", "idx_assets_type", "idx_asset_sources", "idx_conflicts_type",
+                              "idx_conflicts_key", "idx_conflict_fields", "idx_conflict_plugins", "idx_dep_from",
+                              "idx_dep_to", "idx_mappings_src", "idx_mappings_plugin", "idx_generated_output",
+                              "idx_generated_key", "idx_record_assets", "idx_record_assets_path"};
+    for (int round = 0; round < 2; ++round) {
+        Pipeline p(configFor(root));
+        p.scan();
+        p.analyse();
+        p.compile();
+        db::Database d(dbFile);
+        for (const char* name : expected)
+            CHECK_EQ(d.scalar(std::string("SELECT COUNT(*) FROM sqlite_master WHERE type = 'index' AND name = '") +
+                              name + "'")
+                         .value_or(0),
+                     int64_t(1));
+        CHECK(d.scalar("SELECT COUNT(*) FROM Conflicts").value_or(0) > 0);
+        CHECK(d.scalar("SELECT COUNT(*) FROM FormMappings").value_or(0) > 0);
+        CHECK(d.scalar("SELECT COUNT(*) FROM Conflicts INDEXED BY idx_conflicts_key WHERE origin_plugin_id >= 0")
+                  .value_or(0) > 0);
+    }
+}
+
 TEST(damaged_results_database_is_recreated_with_the_choices)
 {
     auto root = buildInstall("dbrecovery");

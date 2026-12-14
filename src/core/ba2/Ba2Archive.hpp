@@ -66,7 +66,6 @@ private:
     uint32_t version_ = 0;
     std::vector<Ba2Entry> entries_;
     bool hasNames_ = true;
-    mutable std::mutex mutex_;
 };
 
 // The hashes the game uses to find a file in a BA2 (xEdit TwbHash.FO4 over a normalised path).

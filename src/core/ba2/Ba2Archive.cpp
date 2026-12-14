@@ -226,7 +226,6 @@ std::string unnamedBa2Path(const Ba2Entry& e)
 std::vector<uint8_t> Ba2Archive::extract(size_t index) const
 {
     const auto& e = entries_.at(index);
-    std::lock_guard lock(mutex_);
     std::ifstream in(path_, std::ios::binary);
     if (!in)
         throw FormatError("cannot open archive " + pathToUtf8(path_));
@@ -252,7 +251,6 @@ std::vector<uint8_t> Ba2Archive::extractHead(size_t index, size_t maxBytes) cons
             all.resize(maxBytes);
         return all;
     }
-    std::lock_guard lock(mutex_);
     std::ifstream in(path_, std::ios::binary);
     if (!in)
         throw FormatError("cannot open archive " + pathToUtf8(path_));

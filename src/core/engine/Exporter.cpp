@@ -3,6 +3,7 @@
 #include "engine/Redirection.hpp"
 #include "engine/PluginIni.hpp"
 
+#include "engine/ParallelFor.hpp"
 #include "engine/ValidationEngine.hpp"
 #include "esp/PluginFile.hpp"
 #include "esp/PluginWriter.hpp"
@@ -58,6 +59,37 @@ void writeBinary(const fs::path& path, const std::vector<uint8_t>& image)
         out.write(reinterpret_cast<const char*>(image.data()), static_cast<std::streamsize>(image.size()));
     }
     fs::rename(tmp, path);
+}
+
+// A file copied out of the mods into the output folder (a relocated voice or FaceGen file, an archive winner).
+struct CopyJob {
+    const AssetEntry* entry = nullptr;
+    size_t slot = 0;
+    fs::path target;
+    uint64_t hash = 0; // of the content, when asked for
+    std::string error; // empty when copied
+};
+
+// Reads and writes the copies in parallel (thousands of them, mostly from archives: one at a time took
+// minutes). An unchanged file is left as it is.
+void runCopies(const AssetIndex& idx, const VirtualFileSystem& vfs, std::vector<CopyJob>& jobs, bool hash)
+{
+    parallelFor(jobs.size(), [&](size_t i) {
+        auto& j = jobs[i];
+        try {
+            auto bytes = idx.read(*j.entry, j.slot, vfs);
+            std::error_code ec;
+            fs::create_directories(j.target.parent_path(), ec);
+            if (!sameContent(j.target, bytes))
+                writeBinary(j.target, bytes);
+            if (hash)
+                j.hash = fnv1a64(bytes.data(), bytes.size());
+        } catch (const std::exception& ex) {
+            j.error = ex.what();
+            if (j.error.empty())
+                j.error = "unknown error";
+        }
+    });
 }
 
 } // namespace
@@ -441,6 +473,15 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
             if (m.sig == Signature("INFO") || m.sig == Signature("NPC_"))
                 moved[{m.sig, toLower(m.sourcePlugin), m.sourceObjectId}] = &m;
         const auto& idx = session.assets;
+        // Collected first, copied in parallel, then listed in this order.
+        struct Done {
+            const char* manifest;
+            size_t* counter;
+            std::string dest;
+            const std::string* path;
+        };
+        std::vector<CopyJob> jobs;
+        std::vector<Done> done;
         const char* lastManifest = nullptr;
         for (const auto& rel : relocations) {
             const char* manifest = rel.manifest ? rel.manifest : lastManifest;
@@ -479,20 +520,20 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
                                          path.substr(pluginEnd, fileStart - pluginEnd) + id + path.substr(fileStart + 8);
                 std::string destFs = dest;
                 std::replace(destFs.begin(), destFs.end(), '\\', '/');
-                const auto target = r.directory / utf8ToPath(destFs);
-                try {
-                    auto bytes = idx.read(e, e.sources.size() - 1, session.vfs);
-                    std::error_code ec;
-                    fs::create_directories(target.parent_path(), ec);
-                    if (!sameContent(target, bytes))
-                        writeBinary(target, bytes);
-                    ++*rel.counter;
-                    currentCopies[manifest].insert(dest);
-                    manifests[manifest] += dest + "\t" + path + "\n";
-                } catch (const std::exception& ex) {
-                    spdlog::error("Could not copy {}: {}", path, ex.what());
-                }
+                jobs.push_back({&e, e.sources.size() - 1, r.directory / utf8ToPath(destFs)});
+                done.push_back({manifest, rel.counter, dest, &path});
             }
+        }
+        runCopies(idx, session.vfs, jobs, false);
+        for (size_t k = 0; k < jobs.size(); ++k) {
+            const auto& d = done[k];
+            if (!jobs[k].error.empty()) {
+                spdlog::error("Could not copy {}: {}", *d.path, jobs[k].error);
+                continue;
+            }
+            ++*d.counter;
+            currentCopies[d.manifest].insert(d.dest);
+            manifests[d.manifest] += d.dest + "\t" + *d.path + "\n";
         }
     }
     // LOD billboards (textures\terrain\lodgen\<plugin>\), named by the base record's FormID: copied under
@@ -583,7 +624,8 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
         std::set<std::string> translated; // previs files written translated below, not as winners
         for (const auto& pf : c.previsFiles)
             translated.insert(pf.path);
-        if (options.archiveWinnerCopies)
+        if (options.archiveWinnerCopies) {
+            std::vector<CopyJob> jobs;
             for (const auto& [entry, slot] : ValidationEngine::archiveWinners(session, c)) {
                 const auto& e = idx.entries[entry];
                 const auto& path = idx.path(e);
@@ -591,23 +633,22 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
                     continue;
                 std::string relFs = path;
                 std::replace(relFs.begin(), relFs.end(), '\\', '/');
-                const auto dest = r.directory / utf8ToPath(relFs);
-                try {
-                    auto bytes = idx.read(e, slot, session.vfs);
-                    std::error_code ec;
-                    fs::create_directories(dest.parent_path(), ec);
-                    if (!sameContent(dest, bytes))
-                        writeBinary(dest, bytes);
-                    char hash[24];
-                    std::snprintf(hash, sizeof(hash), "%016llx",
-                                  static_cast<unsigned long long>(fnv1a64(bytes.data(), bytes.size())));
-                    manifest += path + "\t" + hash + "\t" + idx.archives[e.sources[slot].archive].name + "\n";
-                    current.insert(path);
-                    ++r.archiveWinnerFiles;
-                } catch (const std::exception& ex) {
-                    spdlog::error("Could not keep {} as a loose copy: {}", path, ex.what());
-                }
+                jobs.push_back({&e, slot, r.directory / utf8ToPath(relFs)});
             }
+            runCopies(idx, session.vfs, jobs, true);
+            for (const auto& j : jobs) {
+                const auto& path = idx.path(*j.entry);
+                if (!j.error.empty()) {
+                    spdlog::error("Could not keep {} as a loose copy: {}", path, j.error);
+                    continue;
+                }
+                char hash[24];
+                std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(j.hash));
+                manifest += path + "\t" + hash + "\t" + idx.archives[j.entry->sources[j.slot].archive].name + "\n";
+                current.insert(path);
+                ++r.archiveWinnerFiles;
+            }
+        }
         for (const auto& [old, hash] : previous)
             if (!current.count(old)) {
                 std::string relFs = old;

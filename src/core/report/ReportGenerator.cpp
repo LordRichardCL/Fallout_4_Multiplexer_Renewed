@@ -1,10 +1,12 @@
 #include "report/ReportGenerator.hpp"
 
 #include "engine/Diagnosis.hpp"
+#include "engine/ParallelFor.hpp"
 
 #include "util/Json.hpp"
 #include "util/Text.hpp"
 
+#include <iterator>
 #include <chrono>
 #include <algorithm>
 #include <cctype>
@@ -1532,21 +1534,40 @@ std::vector<std::filesystem::path> ReportGenerator::writeAll(const ReportContext
     // One file per format with every report in it (in this order), instead of a file per report and format.
     // The per-report files earlier versions wrote here are removed, so a folder never mixes the two.
     std::string nav, sections, text, json;
-    for (auto kind : {ReportKind::Validation, ReportKind::Compilation, ReportKind::Conflict, ReportKind::Dependency,
-                      ReportKind::Asset, ReportKind::AutoMerger}) {
+    const ReportKind kinds[] = {ReportKind::Validation, ReportKind::Compilation, ReportKind::Conflict,
+                                ReportKind::Dependency, ReportKind::Asset,      ReportKind::AutoMerger};
+    constexpr size_t kKinds = std::size(kinds);
+    // Each report in each format is made on its own thread (on a large load order the conflict, dependency and
+    // asset reports take minutes one after another), then put together in this order.
+    std::string made[kKinds][3];
+    parallelFor(kKinds * 3, [&](size_t i) {
+        const ReportKind kind = kinds[i / 3];
+        switch (i % 3) {
+        case 0:
+            made[i / 3][0] = html(kind, ctx);
+            break;
+        case 1:
+            made[i / 3][1] = ReportGenerator::text(kind, ctx);
+            break;
+        default:
+            made[i / 3][2] = ReportGenerator::json(kind, ctx);
+        }
+    });
+    for (size_t k = 0; k < kKinds; ++k) {
+        const ReportKind kind = kinds[k];
         const std::string base = std::string(reportKindName(kind)) + "Report";
         for (const char* ext : {".html", ".json", ".txt"}) {
             std::error_code ec;
             std::filesystem::remove(dir / (base + ext), ec);
         }
-        auto h = html(kind, ctx);
+        const auto& h = made[k][0];
         if (h.empty())
             continue;
         const std::string title = std::string(reportKindName(kind)) + " Report";
         nav += "<a href=\"#" + anchorFor(kind) + "\">" + htmlEscape(title) + "</a> ";
         sections += "<section id=\"" + anchorFor(kind) + "\">" + reportSection(h) + "</section>";
-        text += (text.empty() ? "" : "\n\n" + std::string(78, '#') + "\n\n") + ReportGenerator::text(kind, ctx);
-        json += (json.empty() ? "\n" : ",\n") + ReportGenerator::json(kind, ctx);
+        text += (text.empty() ? "" : "\n\n" + std::string(78, '#') + "\n\n") + made[k][1];
+        json += (json.empty() ? "\n" : ",\n") + made[k][2];
     }
     std::vector<std::filesystem::path> written;
     if (sections.empty())

@@ -12,6 +12,7 @@
 #include <cctype>
 #include <tuple>
 #include <mutex>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 
@@ -190,6 +191,41 @@ void AssetScanner::scan(Session& session, const AssetScanOptions& options, Progr
 
     // 3. Loose files override every archive.
     const uint32_t looseBase = 1'000'000;
+    // Loose copies an earlier export wrote to keep archive winners: each is read to tell the export's own copy
+    // (same content) from a file a mod put there since. Thousands of files, mostly textures: read in parallel.
+    std::set<std::pair<uint32_t, uint32_t>> ownCopies; // (file, slot)
+    if (!session.archiveWinnerCopies.empty()) {
+        std::vector<std::pair<uint32_t, uint32_t>> candidates;
+        std::vector<uint64_t> expected;
+        for (uint32_t fi = 0; fi < vfs.files().size(); ++fi) {
+            const auto& f = vfs.files()[fi];
+            if (f.relativePath.find('\\') == std::string::npos)
+                continue;
+            const auto copy = session.archiveWinnerCopies.find(normalizeAssetPath(f.relativePath));
+            if (copy == session.archiveWinnerCopies.end())
+                continue;
+            for (uint32_t slot = 0; slot < f.sources.size(); ++slot) {
+                candidates.emplace_back(fi, slot);
+                expected.push_back(copy->second);
+            }
+        }
+        std::vector<uint8_t> same(candidates.size(), 0);
+        parallelFor(candidates.size(), [&](size_t i) {
+            const auto& f = vfs.files()[candidates[i].first];
+            std::ifstream in(vfs.physicalPath(f, candidates[i].second), std::ios::binary | std::ios::ate);
+            if (!in)
+                return;
+            const auto size = static_cast<size_t>(in.tellg());
+            std::vector<char> bytes(size);
+            in.seekg(0);
+            if (size && !in.read(bytes.data(), static_cast<std::streamsize>(size)))
+                return;
+            same[i] = fnv1a64(bytes.data(), bytes.size()) == expected[i];
+        });
+        for (size_t i = 0; i < candidates.size(); ++i)
+            if (same[i])
+                ownCopies.insert(candidates[i]);
+    }
     for (uint32_t fi = 0; fi < vfs.files().size(); ++fi) {
         const auto& f = vfs.files()[fi];
         if (f.relativePath.find('\\') == std::string::npos && !isDataRootToolConfig(f.relativePath))
@@ -198,17 +234,10 @@ void AssetScanner::scan(Session& session, const AssetScanOptions& options, Progr
         if (istartsWith(key, "fomod\\"))
             continue;
         // A loose copy an earlier export wrote to keep an archive winner is not a source: the archive is.
-        const auto copy = session.archiveWinnerCopies.find(key);
         std::vector<uint32_t> slots;
-        for (uint32_t slot = 0; slot < f.sources.size(); ++slot) {
-            if (copy != session.archiveWinnerCopies.end()) {
-                std::ifstream in(vfs.physicalPath(f, slot), std::ios::binary);
-                std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-                if (fnv1a64(bytes.data(), bytes.size()) == copy->second)
-                    continue;
-            }
-            slots.push_back(slot);
-        }
+        for (uint32_t slot = 0; slot < f.sources.size(); ++slot)
+            if (!ownCopies.count({fi, slot}))
+                slots.push_back(slot);
         if (slots.empty())
             continue; // only our copy: the archive version is the source
         auto& entry = idx.getOrAdd(key);

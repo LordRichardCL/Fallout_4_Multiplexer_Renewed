@@ -14,6 +14,44 @@ namespace fo4mx::db {
 
 namespace {
 
+// A bulk write of millions of rows: the tables' indexes are dropped first and built once at the end (keeping
+// them up to date row by row, in a page cache too small for them, takes minutes on a large load order), with a
+// larger page cache for the duration. Inside the caller's transaction, so a failed write leaves them as they were.
+class BulkWrite {
+public:
+    BulkWrite(Database& db, std::initializer_list<const char*> tables) : db_(db)
+    {
+        db_.exec("PRAGMA cache_size=-131072");
+        for (const char* t : tables) {
+            auto q = db_.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND "
+                                 "sql IS NOT NULL");
+            q.bind(1, t);
+            while (q.step())
+                indexes_.emplace_back(q.columnText(0), q.columnText(1));
+        }
+        for (const auto& [name, sql] : indexes_)
+            db_.exec("DROP INDEX IF EXISTS " + name);
+    }
+    ~BulkWrite()
+    {
+        try {
+            db_.exec("PRAGMA cache_size=-2000");
+        } catch (...) {
+        }
+    }
+    // Builds the indexes again; call before the transaction commits.
+    void finish()
+    {
+        for (const auto& [name, sql] : indexes_)
+            db_.exec(sql);
+        indexes_.clear();
+    }
+
+private:
+    Database& db_;
+    std::vector<std::pair<std::string, std::string>> indexes_;
+};
+
 std::string recordTypesSummary(const PluginInfo& p)
 {
     std::vector<std::pair<uint32_t, std::string>> types;
@@ -189,6 +227,8 @@ void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress)
     db_.exec("DROP INDEX IF EXISTS idx_records_key; DROP INDEX IF EXISTS idx_records_plugin; "
              "DROP INDEX IF EXISTS idx_records_edid; DROP INDEX IF EXISTS idx_chains_key; "
              "DROP INDEX IF EXISTS idx_forms_edid;");
+    // Assets: over a million files and their sources on a large install.
+    BulkWrite bulk(db_, {"Assets", "AssetSources"});
     writePlugins(session);
 
     // Records: everything compilable plus every instance in an override chain.
@@ -344,6 +384,7 @@ void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress)
     db_.exec("CREATE INDEX IF NOT EXISTS idx_records_key ON Records(origin_plugin_id, object_id); "
              "CREATE INDEX IF NOT EXISTS idx_records_plugin ON Records(plugin_id); "
              "CREATE INDEX IF NOT EXISTS idx_chains_key ON OverrideChains(origin_plugin_id, object_id);");
+    bulk.finish();
     tx.commit();
     setMeta("game_path", pathToUtf8(session.install.gamePath));
     {
@@ -371,6 +412,8 @@ void DatabaseWriter::writeAnalysis(const Session& session, const ConflictReport&
 {
     progress.stage("Writing analysis results");
     Transaction tx(db_);
+    // Millions of rows on a large load order (a dependency for each record reference).
+    BulkWrite bulk(db_, {"Conflicts", "ConflictFields", "ConflictPlugins", "Dependencies"});
     db_.exec("DELETE FROM Conflicts; DELETE FROM ConflictFields; DELETE FROM ConflictPlugins; "
              "DELETE FROM Dependencies; DELETE FROM DependencyIssues;");
     writePlugins(session);
@@ -465,6 +508,7 @@ void DatabaseWriter::writeAnalysis(const Session& session, const ConflictReport&
             .bind(7, b.category)
             .bind(8, b.support)
             .run();
+    bulk.finish();
     tx.commit();
     setMeta("blocked_by_types", std::to_string(deps.blockedByTypes));
     setMeta("unlocked_by_all_types", std::to_string(deps.unlockedByAll));
@@ -481,6 +525,7 @@ void DatabaseWriter::writeAnalysis(const Session& session, const ConflictReport&
 void DatabaseWriter::writeCompilation(const Session& session, const CompiledOutput& compiled)
 {
     Transaction tx(db_);
+    BulkWrite bulk(db_, {"FormMappings", "GeneratedRecords"});
     db_.exec("DELETE FROM CompilationGroups; DELETE FROM FormMappings; DELETE FROM GeneratedRecords;");
     auto g = db_.prepare("INSERT INTO CompilationGroups(output_index, output_name, record_count, new_records, overrides, "
                          "size_bytes, light, strategy, masters) VALUES(?,?,?,?,?,?,?,?,?)");
@@ -530,6 +575,7 @@ void DatabaseWriter::writeCompilation(const Session& session, const CompiledOutp
             .bind(12, e.size);
         r.run();
     }
+    bulk.finish();
     tx.commit();
     size_t used = 0;
     for (const auto& op : compiled.outputs)
@@ -613,6 +659,7 @@ std::optional<ValidationReport> DatabaseWriter::loadValidation(const std::string
 void DatabaseWriter::writeAssetTrace(const CompiledOutput& compiled, const AssetTrace& trace)
 {
     Transaction tx(db_);
+    BulkWrite bulk(db_, {"RecordAssets"});
     db_.exec("DELETE FROM RecordAssets;");
     auto st = db_.prepare("INSERT INTO RecordAssets(output_plugin, form_id, editor_id, asset_path, role, via, found, "
                           "source_kind, origin_mod, archive, archive_owner, physical, needs_registration) "
@@ -634,6 +681,7 @@ void DatabaseWriter::writeAssetTrace(const CompiledOutput& compiled, const Asset
             .bind(13, a.needsRegistration ? 1 : 0);
         st.run();
     }
+    bulk.finish();
     tx.commit();
     setMeta("traced_assets", std::to_string(trace.assets.size()));
     setMeta("missing_assets", std::to_string(trace.missing));

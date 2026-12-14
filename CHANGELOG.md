@@ -22,6 +22,13 @@ Release policy (alpha):
 
 - **Faster rebuilds: build cache read and written in order.** The build cache stored its entries in random order, so on a large load order saving them took minutes (a build with 5.5 million record references spent 715 s saving them after the references part had been emptied), and restoring them read the file in random order one entry at a time (about a minute for each compile round, three rounds when validation sets plugins aside). Entries are now stored and read in the cache's own order with a larger page cache, and decoded in parallel. The previous build's FormID map (1.4 million entries) is read once per compile instead of once for each output count tried (9 times per round in the same build, about 6 s each). Nothing about what is reused or the FormIDs kept changes. Tested: unit tests; a benchmark of 2 million rows stores 6x faster in order; not yet timed on a real load order.
 
+- **Faster rebuilds: results database, export and scan.** Measured on the same build's log, and each fixed where the time went:
+  - Writing the analysis into the results database (16 million record references) took 274 s with the tables' indexes kept up to date row by row; the large tables (conflicts, dependencies, FormID mappings, generated records, the asset trace, and the scan's assets) are now written with their indexes dropped and built once at the end, with a larger page cache. About 3x faster on 3 million rows.
+  - Export copied the relocated voice and FaceGen files (37,000; 2 min) and the archive winners' loose copies (8,569; 5 min) one at a time; they are now read and written in parallel, and an archive no longer lets only one read through at a time.
+  - The three report files (4 min) are made with each report in each format on its own thread.
+  - A scan after installing a build read each archive-winner copy byte by byte, one at a time, to tell the build's own copy from a mod's (the asset scan went from 2 s to almost 4 minutes); they are now read whole, in parallel.
+  Tested: unit tests (a new one checks every index is back after each write, twice over); not yet timed on a real load order.
+
 ## 0.5.3-alpha (13 Dec 2026)
 
 Includes 0.5.2-alpha, which was not released separately.
