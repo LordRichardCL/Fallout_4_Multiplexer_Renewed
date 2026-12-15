@@ -267,6 +267,10 @@ private:
 
     void openDatabase();
     void openCache();
+    // Hands the session and every result made from it to a background thread to free, leaving a new empty
+    // session (a large load order holds millions of records: freeing them took a noticeable time at the
+    // start of each scan and when the app replaced its pipeline).
+    void releaseResults();
     ChangeReport finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,
                                     uint64_t settings);
 

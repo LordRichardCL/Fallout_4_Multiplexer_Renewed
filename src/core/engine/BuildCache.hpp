@@ -10,6 +10,7 @@
 #include <atomic>
 #include <filesystem>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <optional>
 #include <span>
@@ -90,7 +91,7 @@ public:
         std::string table;
         bool reset = false;
         std::string reason; // why it was emptied
-        uint64_t entries = 0; // kept entries
+        std::optional<uint64_t> entries; // kept entries, when known
     };
     const std::vector<ComponentState>& components() const { return components_; }
 
@@ -101,6 +102,9 @@ private:
     // Prepared statements, by SQL text (a lookup or store per record otherwise prepares one each time).
     std::unordered_map<std::string, db::Statement> statements_;
     db::Statement& statement(const std::string& sql);
+    // Entries in a table, kept in Info as they are stored (callers hold mutex_ or run before any other use).
+    std::optional<uint64_t> storedCount(const char* table);
+    void setStoredCount(const char* table, uint64_t n);
 };
 
 // Logs one component's use of the cache in a stage: reused, computed, unreadable, and an estimate of the time

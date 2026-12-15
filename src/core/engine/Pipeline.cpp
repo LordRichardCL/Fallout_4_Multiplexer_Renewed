@@ -1,4 +1,6 @@
 #include "engine/Pipeline.hpp"
+#include "util/BackgroundFree.hpp"
+#include "util/Log.hpp"
 #include "engine/CacheVersions.hpp"
 #include "engine/SlotUsage.hpp"
 
@@ -51,7 +53,38 @@ Pipeline::Pipeline(PipelineConfig config)
 {
 }
 
-Pipeline::~Pipeline() = default;
+Pipeline::~Pipeline()
+{
+    try {
+        releaseResults();
+    } catch (...) {
+        // freed here instead, as members
+    }
+}
+
+void Pipeline::releaseResults()
+{
+    struct Held {
+        std::unique_ptr<Session> session;
+        std::optional<ConflictReport> conflicts;
+        std::optional<PatchPlan> plan;
+        std::optional<DependencyReport> dependencies;
+        std::optional<CompiledOutput> compiled;
+        std::optional<ValidationReport> validation;
+        std::optional<AutoMergeReport> autoMerge;
+        AssetTrace assetTrace;
+    };
+    auto held = std::make_unique<Held>();
+    held->session = std::exchange(session_, std::make_unique<Session>(definitions(config_)));
+    held->plan = std::exchange(plan_, std::nullopt); // points into the conflicts: they go together
+    held->conflicts = std::exchange(conflicts_, std::nullopt);
+    held->dependencies = std::exchange(dependencies_, std::nullopt);
+    held->compiled = std::exchange(compiled_, std::nullopt);
+    held->validation = std::exchange(validation_, std::nullopt);
+    held->autoMerge = std::exchange(autoMerge_, std::nullopt);
+    held->assetTrace = std::exchange(assetTrace_, AssetTrace{});
+    freeInBackground(std::move(held));
+}
 
 void Pipeline::openDatabase()
 {
@@ -119,6 +152,8 @@ ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& 
 
 ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
 {
+    log::StepTimer whole("Pre-Check");
+    log::StepTimer reading("Pre-Check: opening the results database and reading the last build and scan");
     openDatabase();
     std::optional<InstallSnapshot> build;
     std::vector<std::string> resolutions;
@@ -130,7 +165,11 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
     std::optional<InstallSnapshot> scanned;
     if (db_)
         scanned = db::DatabaseWriter(*db_).loadSnapshot("scan");
+    reading.stop();
+    log::StepTimer capturing("Pre-Check: reading the mods, plugins and archives as they are now");
     auto current = ChangeDetector::captureQuick(config_.install, build ? &*build : scanned ? &*scanned : nullptr, progress);
+    capturing.stop();
+    log::StepTimer comparing("Pre-Check: comparing with the last build and scan");
     // The earlier session's results: still valid while nothing they were made from changed.
     workspace_ = WorkspaceStatus{};
     workspace_.checked = true;
@@ -175,6 +214,7 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
     changes_ = finishChangeReport(build, std::move(current), settings);
     if (db_)
         db::DatabaseWriter(*db_).writeChanges(changes_);
+    comparing.stop();
     spdlog::info("Build status: {} ({} changes)", buildStatusName(changes_.status), changes_.items.size());
     return changes_;
 }
@@ -182,8 +222,14 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
 void Pipeline::scan(ProgressSink& progress)
 {
     lastCompileInputs_.reset();
-    session_ = std::make_unique<Session>(definitions(config_));
-    openCache();
+    {
+        log::StepTimer t("scan start: handing the previous results over to be freed");
+        releaseResults();
+    }
+    {
+        log::StepTimer t("scan start: opening the build cache");
+        openCache();
+    }
     session_->cache = cache_.get();
     if (cache_)
         cache_->resetCounters();
@@ -198,6 +244,7 @@ void Pipeline::scan(ProgressSink& progress)
     restoreDetails_.clear();
 
     progress.stage("Scan");
+    log::StepTimer openingDb("scan start: opening the results database and reading the last build");
     openDatabase();
     std::optional<BuildRecord> fromDatabase;
     if (db_)
@@ -213,12 +260,19 @@ void Pipeline::scan(ProgressSink& progress)
             if (!r.outputs.empty())
                 fromDatabase = std::move(r);
         }
+    openingDb.stop();
     spdlog::info("Reading {} configuration", installKindName(config_.install.kind));
-    session_->install = resolveInstall(config_.install);
+    {
+        log::StepTimer t("scan: reading the mod manager's configuration and the Data folder");
+        session_->install = resolveInstall(config_.install);
+    }
     // What earlier builds compiled, so their outputs in the load order can be matched with it: every
     // finished export (newest first), then the database. The list installed with the outputs is read
     // by the scan and comes before these.
-    session_->buildRecords = earlier::recordsFromExports(outputLocation());
+    {
+        log::StepTimer t("scan: reading the records of earlier exports");
+        session_->buildRecords = earlier::recordsFromExports(outputLocation());
+    }
     if (fromDatabase)
         session_->buildRecords.push_back(std::move(*fromDatabase));
     for (const auto& name : config_.analysis.excludedPlugins)

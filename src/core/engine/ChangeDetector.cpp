@@ -261,6 +261,8 @@ void ChangeDetector::addBuild(InstallSnapshot& s, const Session& session, const 
         f.name = pathToUtf8(path.filename());
         std::error_code ec;
         f.size = std::filesystem::file_size(path, ec);
+        const auto written = std::filesystem::last_write_time(path, ec);
+        f.modified = ec ? 0 : toUnixTime(written);
         f.hash = fullFileHash(path);
         s.outputs.push_back(std::move(f));
     }
@@ -331,7 +333,16 @@ void ChangeDetector::fingerprintOutputs(const InstallSnapshot& reference, Instal
         std::error_code ec;
         if (std::filesystem::exists(path, ec)) {
             f.size = std::filesystem::file_size(path, ec);
-            f.hash = f.size == o.size ? fullFileHash(path) : 1;
+            const auto written = std::filesystem::last_write_time(path, ec);
+            f.modified = ec ? 0 : toUnixTime(written);
+            // Same size and date as when it was exported: taken as unchanged, as plugins are (reading every
+            // output in full took a while on each Pre-Check). Builds recorded without dates are read in full.
+            if (f.size != o.size)
+                f.hash = 1;
+            else if (o.modified != 0 && f.modified == o.modified)
+                f.hash = o.hash;
+            else
+                f.hash = fullFileHash(path);
         }
         current.outputs.push_back(std::move(f));
     }

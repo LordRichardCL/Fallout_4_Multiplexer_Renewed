@@ -29,6 +29,10 @@ Release policy (alpha):
   - A scan after installing a build read each archive-winner copy byte by byte, one at a time, to tell the build's own copy from a mod's (the asset scan went from 2 s to almost 4 minutes); they are now read whole, in parallel.
   Tested: unit tests (a new one checks every index is back after each write, twice over); not yet timed on a real load order.
 
+- **Faster rebuild start and Pre-Check, with timings in the log.** A rebuild spent 2 to 4 minutes before its scan began. Opening the build cache counted the rows of each part for the log ("merges kept (1653493 entries)"), which reads the whole table, gigabytes on a large load order. The counts are now kept as entries are stored. A cache written by an earlier version says "kept" without a number until that part is next emptied. The previous scan's results (millions of records and analysis entries) are now freed on a background thread instead of before the scan starts, and before the app's window responds again. Pre-Check no longer reads every output plugin in full when its size and date are those it was exported with (builds made from now on record the date). The steps at the start of a scan or rebuild and in Pre-Check now log "Took N s: <step>" when they take a second or more, so a slow start shows where it went. Tested: unit tests, including the stored counts and reading many entries in order; not yet timed on a real load order.
+
+- **Compilation, Last build card: output list fixed in a small window.** With the app in a window rather than full screen, the rows of output plugins were squeezed on top of each other (names and sizes unreadable). The list now keeps each row's height and scrolls (about six rows at least) when the window is short, and shows every row when there is room, as before. In a narrow window a long name gives way (in full in its tooltip) rather than the records and size. Tested: a GUI test with 20 outputs at 1000x620 (rows keep their height, the list scrolls) and 1600x1400 (all shown, no scrolling), and screenshots of both.
+
 ## 0.5.3-alpha (13 Dec 2026)
 
 Includes 0.5.2-alpha, which was not released separately.

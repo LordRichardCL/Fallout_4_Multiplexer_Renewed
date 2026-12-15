@@ -35,6 +35,7 @@ add_library(fo4mx_core STATIC
     util/IniFile.cpp
     util/Json.cpp
     util/Log.cpp
+    util/BackgroundFree.cpp
     util/Platform.cpp
     util/Text.cpp
     util/FileTransaction.cpp

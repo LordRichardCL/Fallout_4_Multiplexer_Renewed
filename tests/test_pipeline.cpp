@@ -873,6 +873,41 @@ TEST(build_cache_survives_damage_and_interrupted_writes)
     }
 }
 
+// Opening the cache reports how many entries each part keeps from a count stored as they are written,
+// not by counting the rows (which reads the whole table). Writes and getMany read back in the keys' order.
+TEST(build_cache_keeps_entry_counts_and_reads_many)
+{
+    const auto path = tempDir("cachecounts") / "counts.cache.sqlite";
+    const std::vector<uint64_t> keys = {0x8000000000000001ULL, 5, 0x7FFFFFFFFFFFFFFFULL};
+    const std::vector<std::vector<uint8_t>> blobs = {{1}, {2, 2}, {3, 3, 3}};
+    auto entries = [](const BuildCache& c, const char* table) -> std::optional<uint64_t> {
+        for (const auto& comp : c.components())
+            if (comp.table == table)
+                return comp.entries;
+        return std::nullopt;
+    };
+    {
+        BuildCache c(path);
+        for (const auto& comp : c.components())
+            CHECK(comp.reset); // new: every part starts emptied, its count from 0
+        c.putMany("merges", keys, blobs);
+        auto got = c.getMany("merges", {5, 0, 0x8000000000000001ULL, 77, 0x7FFFFFFFFFFFFFFFULL});
+        CHECK(got[0] == blobs[1]);
+        CHECK(!got[1].has_value()); // key 0: not looked up
+        CHECK(got[2] == blobs[0]);
+        CHECK(!got[3].has_value());
+        CHECK(got[4] == blobs[2]);
+    }
+    {
+        BuildCache c(path);
+        CHECK(entries(c, "merges") == std::optional<uint64_t>(3));
+        CHECK(entries(c, "conflicts") == std::optional<uint64_t>(0));
+        c.clear();
+    }
+    BuildCache c(path);
+    CHECK(entries(c, "merges") == std::optional<uint64_t>(0));
+}
+
 TEST(incremental_rebuild_reuses_unchanged_work)
 {
     auto root = buildInstall("incremental");

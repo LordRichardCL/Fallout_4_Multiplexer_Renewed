@@ -371,8 +371,15 @@ BuildCache::BuildCache(const std::filesystem::path& file, const CacheVersions& v
                 .bind(1, std::string("component:") + table)
                 .bind(2, *version)
                 .run();
+            setStoredCount(table, 0);
         } else {
-            st.entries = static_cast<uint64_t>(db_.scalar(std::string("SELECT COUNT(*) FROM ") + table).value_or(0));
+            // The count kept as entries are stored: counting the rows would read the whole table (on a large
+            // load order, gigabytes and minutes before a build can start). None stored (older caches): unknown.
+            st.entries = std::string_view(table) == "PluginIndex"
+                             // a few thousand rows, their data in overflow pages a count does not read
+                             ? std::optional<uint64_t>(static_cast<uint64_t>(
+                                   db_.scalar("SELECT COUNT(*) FROM PluginIndex").value_or(0)))
+                             : storedCount(table);
         }
         components_.push_back(std::move(st));
     }
@@ -382,8 +389,10 @@ BuildCache::BuildCache(const std::filesystem::path& file, const CacheVersions& v
     for (const auto& c : components_)
         if (c.reset)
             spdlog::info("Build cache: {} emptied: {}", c.name, c.reason);
+        else if (c.entries)
+            spdlog::info("Build cache: {} kept ({} entries)", c.name, *c.entries);
         else
-            spdlog::info("Build cache: {} kept ({} entries)", c.name, c.entries);
+            spdlog::info("Build cache: {} kept", c.name);
 }
 
 void logCacheUse(const char* what, const char* unit, const BuildCache::Counters& c, uint64_t computeNanos,
@@ -574,6 +583,10 @@ void BuildCache::putMany(const char* table, const std::vector<uint64_t>& keys,
     auto& st = statement(std::string("INSERT OR REPLACE INTO ") + table + "(key, data) VALUES(?, ?)");
     for (size_t i : order)
         st.bind(1, static_cast<int64_t>(keys[i])).bindBlob(2, blobs[i].data(), blobs[i].size()).run();
+    // Entries are stored only for what the cache did not have, so the count grows by as many (an entry that
+    // was there but unreadable is replaced, and counted twice: the count is for the log, not exact).
+    if (auto n = storedCount(table))
+        setStoredCount(table, *n + order.size());
     db_.commit();
 }
 
@@ -593,6 +606,27 @@ void BuildCache::clear()
 {
     std::lock_guard lock(mutex_);
     db_.exec("DELETE FROM PluginIndex; DELETE FROM conflicts; DELETE FROM merges; DELETE FROM edges;");
+    for (const char* t : {"PluginIndex", "conflicts", "merges", "edges"})
+        setStoredCount(t, 0);
+}
+
+std::optional<uint64_t> BuildCache::storedCount(const char* table)
+{
+    auto& q = statement("SELECT value FROM Info WHERE key = ?");
+    q.bind(1, std::string("count:") + table);
+    std::optional<uint64_t> out;
+    if (q.step())
+        out = std::strtoull(q.columnText(0).c_str(), nullptr, 10);
+    q.reset();
+    return out;
+}
+
+void BuildCache::setStoredCount(const char* table, uint64_t n)
+{
+    statement("INSERT OR REPLACE INTO Info(key, value) VALUES(?, ?)")
+        .bind(1, std::string("count:") + table)
+        .bind(2, std::to_string(n))
+        .run();
 }
 
 // ---------------------------------------------------------------------------

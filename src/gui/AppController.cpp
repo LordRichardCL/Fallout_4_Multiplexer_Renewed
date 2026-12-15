@@ -719,8 +719,12 @@ void AppController::clearResolution(const QString& originPlugin, quint32 objectI
 void AppController::ensurePipeline(bool fresh)
 {
     // Tasks use the settings state as shown, saved or not (saving is the user's choice).
+    fo4mx::log::StepTimer settings("task start: reading the settings");
     const PipelineConfig cfg = pipelineConfig();
+    settings.stop();
     if (fresh || !pipeline_) {
+        // The old pipeline's results are freed in the background; closing its database and cache is timed.
+        fo4mx::log::StepTimer t("task start: replacing the previous pipeline (closing its database and build cache)");
         pipeline_ = std::make_unique<Pipeline>(cfg);
     } else {
         auto& pc = pipeline_->config();
@@ -949,6 +953,7 @@ void AppController::runCheck()
 
 void AppController::runRebuild()
 {
+    spdlog::info("Rebuild started");
     ensurePipeline(true);
     runTask("Rebuild", [this](ProgressSink& p) {
         pipeline_->scan(p);
