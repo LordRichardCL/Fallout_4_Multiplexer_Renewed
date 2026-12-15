@@ -55,6 +55,22 @@ public:
             s.setHeight(widget()->sizeHint().height() + 2 * frameWidth());
         return s;
     }
+    // At least about six rows (or all of them, when fewer), measured as the rows are now (the theme sets
+    // their padding).
+    QSize minimumSizeHint() const override
+    {
+        QSize s = QScrollArea::minimumSizeHint();
+        int shown = 0, rows = 0;
+        if (widget())
+            for (auto* row : widget()->findChildren<QWidget*>("AttentionRow", Qt::FindDirectChildrenOnly)) {
+                if (rows < 6)
+                    shown += row->sizeHint().height();
+                ++rows;
+            }
+        if (rows)
+            s.setHeight(std::min(shown, widget()->sizeHint().height()) + 2 * frameWidth());
+        return s;
+    }
 };
 
 } // namespace
@@ -1609,12 +1625,7 @@ void CompilationPage::fillResults()
     list->addStretch();
     const int rowsShown = list->count() - 1;
     outputsScroll_->setVisible(rowsShown > 0);
-    // Up to every row's height (so a large window shows them all, unscrolled), down to about six rows.
-    outputsList_->adjustSize();
-    const int full = outputsList_->sizeHint().height();
-    const int row = rowsShown > 0 ? full / rowsShown : 0;
-    outputsScroll_->setMaximumHeight(std::max(0, full));
-    outputsScroll_->setMinimumHeight(std::min(full, row * 6));
+    outputsScroll_->updateGeometry(); // its preferred and minimum heights follow the rows
 
     const QString errors = meta("validation_pre-export_errors");
     errorsN_->setText(errors.isEmpty() ? QString("—") : formatCount(errors.toLongLong()));

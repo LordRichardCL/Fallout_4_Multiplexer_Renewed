@@ -18,6 +18,7 @@
 #include "db/Database.hpp"
 #include "db/Schema.hpp"
 #include "models/SqlModel.hpp"
+#include "Theme.hpp"
 #include "pages/CompilationPage.hpp"
 #include "pages/PluginsPage.hpp"
 #include "pages/AssetsPage.hpp"
@@ -589,6 +590,8 @@ private slots:
             return true;
         };
         const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        if (!shots.isEmpty()) // screenshots in the app's own theme, as main() applies it
+            gui::theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance()));
         window_->resize(1000, 620);
         window_->show();
         QCoreApplication::processEvents();
