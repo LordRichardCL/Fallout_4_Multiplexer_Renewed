@@ -360,6 +360,41 @@ inline std::string quietLine(const Snapshot& s, long long now)
     return line + kNotACause;
 }
 
+// After a load, the heartbeat: a short line every HeartbeatSeconds that says the game is still running and
+// whether its window answers Windows. A log that ends in heartbeats marked NOT RESPONDING is a hang; one that
+// ends without the closing line ("Monitor unloading") after an ordinary heartbeat is a crash or a forced
+// close. windowState: 1 responding, 0 not responding (for hungMs), -1 no game window found.
+inline std::string heartbeatLine(const Snapshot& s, long long now, int windowState, long long hungMs)
+{
+    std::string line = "Still running. Game window: ";
+    if (windowState > 0)
+        line += "responding";
+    else if (windowState == 0)
+        line += "NOT RESPONDING for " + duration(hungMs);
+    else
+        line += "not found (minimised or not shown)";
+    line += ". Stage: " + s.stage + " (for " + duration(now - s.stageSince) + ")";
+    if (s.lastActivity >= 0)
+        line += ". Last observed " + duration(now - s.lastActivity) + " ago: " +
+                (s.current.empty() ? std::string("(nothing yet)") : s.current);
+    return line;
+}
+
+// The game window stopped answering Windows (its main thread handles no messages): a hang or a long freeze.
+inline std::string notRespondingLine(const Snapshot& s, long long now, long long hungMs)
+{
+    return "Game window NOT RESPONDING for " + duration(hungMs) +
+           " (the game's main thread is not handling window messages: a hang or a long freeze). Stage: " + s.stage +
+           " (for " + duration(now - s.stageSince) + "). Last observed " +
+           (s.lastActivity >= 0 ? duration(now - s.lastActivity) + " ago" : std::string("never")) + ": " +
+           (s.current.empty() ? std::string("(nothing yet)") : s.current) + ". " + kNotACause;
+}
+
+inline std::string respondingAgainLine(long long hungMs)
+{
+    return "Game window responding again after " + duration(hungMs) + " without answering";
+}
+
 // The overlay's bar: how much of the file the game is reading has been read. A real measurement for that
 // one file (what the game asked for, against the file's size), not progress of the whole load: nothing
 // tells how much of a load is left. Without a file being read there is nothing to measure, and the bar

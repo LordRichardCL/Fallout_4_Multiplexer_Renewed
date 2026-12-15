@@ -72,8 +72,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 6, 0);
-constexpr const char* kVersionText = "0.6.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 7, 0);
+constexpr const char* kVersionText = "0.7.0";
 #if FO4MX_LOADMON_MEMORY && FO4MX_LOADMON_IN_GAME
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorMemoryExclusiveFS"
 constexpr bool kInGame = true;
@@ -112,6 +112,7 @@ struct Config {
     bool menus = true;         // register the Scaleform callback to see menu movies being created
     long long quietMs = 15000; // no observed activity for this long while loading: a log note
     long long summaryMs = 5000;
+    long long heartbeatMs = 60000; // after a load: a "still running" line this often (0: off)
     bool threads = true;       // sample the game's threads during a silence
     int fontSize = 14;         // overlay text height in pixels (10 to 48); the overlay scales with it
     HotKey toggleKey;          // shows or hides the overlay (default F10; "none": no key)
@@ -287,6 +288,10 @@ void readConfig()
     }
     g_cfg.fontSize = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"FontSize", 14, file.c_str())), 10, 48);
     g_cfg.summaryMs = 1000LL * std::max(1, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"SummarySeconds", 5, file.c_str())));
+    {
+        const int beat = static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"HeartbeatSeconds", 60, file.c_str()));
+        g_cfg.heartbeatMs = beat <= 0 ? 0 : 1000LL * std::clamp(beat, 10, 3600);
+    }
 }
 
 // ---- observed file activity -------------------------------------------------------------------------
@@ -748,13 +753,79 @@ void sampleThreads()
 #include "MemoryMonitor.inl"
 #endif
 
-// ---- watchdog: quiet notes and read summaries -------------------------------------------------------
+// ---- watchdog: quiet notes, read summaries and the heartbeat ----------------------------------------
+
+HWND heartbeatWindow(); // the game's main window (with the overlay)
+
+// After a load (not while loading, where the quiet notes cover it): whether the game window answers
+// Windows, a note when it stops for long enough and when it answers again, and the heartbeat.
+struct Heartbeat {
+    long long nextBeat = -1;  // -1: not running (loading, or off)
+    long long hungSince = -1; // when the window was first seen hung (Windows marks it after 5 s)
+    bool hungNoted = false;
+    long long nextHungSample = 0;
+    HWND window = nullptr;
+    long long lookedAt = -100000;
+
+    void tick(long long t, const Snapshot& s)
+    {
+        if (g_loading.load() || !g_dataReady.load()) {
+            nextBeat = -1;
+            hungSince = -1;
+            hungNoted = false;
+            return;
+        }
+        if (window && !IsWindow(window))
+            window = nullptr;
+        if (!window && t - lookedAt >= 10000) {
+            lookedAt = t;
+            window = heartbeatWindow();
+        }
+        const bool hung = window && IsHungAppWindow(window);
+        if (hung && hungSince < 0)
+            hungSince = t - 5000;
+        const long long hungMs = hungSince >= 0 ? t - hungSince : 0;
+        if (!hung && hungSince >= 0) {
+            if (hungNoted)
+                log(respondingAgainLine(hungMs), true);
+            hungSince = -1;
+            hungNoted = false;
+        }
+        if (hung && hungMs >= 10000 && !hungNoted) {
+            hungNoted = true;
+            log(notRespondingLine(s, t, hungMs), true);
+            if (g_cfg.threads)
+                sampleThreads();
+            nextHungSample = t + 30000;
+        } else if (hungNoted && t >= nextHungSample) {
+            // Still hung: where the threads are now, at a gap that grows to every 10 minutes.
+            log(notRespondingLine(s, t, hungMs), true);
+            if (g_cfg.threads)
+                sampleThreads();
+            nextHungSample = t + std::min<long long>(600000, std::max<long long>(30000, hungMs / 2));
+        }
+        if (!g_cfg.heartbeatMs)
+            return;
+        if (nextBeat < 0)
+            nextBeat = t + g_cfg.heartbeatMs;
+        if (t >= nextBeat) {
+            nextBeat = t + g_cfg.heartbeatMs;
+            std::string line = heartbeatLine(s, t, !window ? -1 : hung ? 0 : 1, hungMs);
+#if FO4MX_LOADMON_MEMORY
+            if (const std::string m = memoryOverlayText(); !m.empty())
+                line += ". " + m;
+#endif
+            log(line, true);
+        }
+    }
+};
 
 DWORD WINAPI watchdog(LPVOID)
 {
     long long reportedFor = -1; // the activity time the current quiet note is about
     long long nextNote = 0;
     long long lastSummary = 0;
+    Heartbeat heartbeat;
     while (!g_stop.load()) {
         Sleep(1000);
         try {
@@ -764,6 +835,7 @@ DWORD WINAPI watchdog(LPVOID)
 #if FO4MX_LOADMON_MEMORY
             memoryTick(t, s);
 #endif
+            heartbeat.tick(t, s);
             if (s.lastActivity < 0)
                 continue;
             if (reportedFor >= 0 && s.lastActivity > reportedFor) {
@@ -839,6 +911,32 @@ BOOL CALLBACK findGameWindow(HWND w, LPARAM p)
         f->best = w;
     }
     return TRUE;
+}
+
+// The game's main window for the heartbeat: its largest visible window, minimised or not.
+BOOL CALLBACK findAnyGameWindow(HWND w, LPARAM p)
+{
+    auto* f = reinterpret_cast<FindGame*>(p);
+    DWORD pid = 0;
+    GetWindowThreadProcessId(w, &pid);
+    if (pid != f->pid || w == g_overlay || !IsWindowVisible(w))
+        return TRUE;
+    RECT r;
+    if (!GetWindowRect(w, &r))
+        return TRUE;
+    const long long area = static_cast<long long>(r.right - r.left) * (r.bottom - r.top);
+    if (area > f->area) {
+        f->area = area;
+        f->best = w;
+    }
+    return TRUE;
+}
+
+HWND heartbeatWindow()
+{
+    FindGame f{GetCurrentProcessId()};
+    EnumWindows(findAnyGameWindow, reinterpret_cast<LPARAM>(&f));
+    return f.best;
 }
 
 // Whether Fallout4Prefs.ini asks for exclusive full screen, where a window on top of the game can make
@@ -1114,9 +1212,17 @@ BOOL WINAPI DllMain(HINSTANCE module, DWORD reason, LPVOID reserved)
             }
         // The other threads may have been ended holding a lock: write the last line without one.
         if (g_log != INVALID_HANDLE_VALUE) {
-            const char line[] = "Monitor unloading: the game is closing normally\r\n";
+            SYSTEMTIME t;
+            GetLocalTime(&t);
+            const long long ms = g_freq.QuadPart ? now() : 0;
+            char line[160];
+            const int len = std::snprintf(line, sizeof(line),
+                                          "[%02u:%02u:%02u.%03u +%4lld.%03llds] Monitor unloading: the game is closing "
+                                          "normally (not a crash)\r\n",
+                                          t.wHour, t.wMinute, t.wSecond, t.wMilliseconds, ms / 1000, ms % 1000);
             DWORD written = 0;
-            WriteFile(g_log, line, sizeof(line) - 1, &written, nullptr);
+            if (len > 0)
+                WriteFile(g_log, line, static_cast<DWORD>(std::min<int>(len, sizeof(line) - 1)), &written, nullptr);
             FlushFileBuffers(g_log);
             CloseHandle(g_log);
             g_log = INVALID_HANDLE_VALUE;
@@ -1197,7 +1303,9 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         log(std::string("Settings: overlay ") + (g_cfg.overlay < 0 ? "auto" : g_cfg.overlay ? "on" : "off") +
             ", loose files " + (g_cfg.looseFiles ? "tracked" : "counted only") + ", reads " +
             (g_cfg.trackReads ? "observed" : "not observed") + ", menu movies " + (g_cfg.menus ? "counted" : "not counted") +
-            ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s, thread samples " +
+            ", quiet note after " + std::to_string(g_cfg.quietMs / 1000) + " s, heartbeat " +
+            (g_cfg.heartbeatMs ? "every " + std::to_string(g_cfg.heartbeatMs / 1000) + " s" : std::string("off")) +
+            ", thread samples " +
             (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize) + ", position " + g_cfg.positionText +
             " (margin " + std::to_string(g_cfg.margin) + ")" + ", toggle key " +
             (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +

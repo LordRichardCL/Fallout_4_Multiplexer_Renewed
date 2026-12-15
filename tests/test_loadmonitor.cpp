@@ -100,6 +100,29 @@ TEST(load_monitor_text_never_presents_the_last_item_as_the_cause)
     CHECK_EQ(duration(3723000), std::string("1 h 02 min"));
 }
 
+TEST(load_monitor_heartbeat_tells_a_hang_from_a_crash)
+{
+    Snapshot s;
+    s.stage = "Save loaded";
+    s.stageSince = 10000;
+    s.current = "loose file MESHES\\Weapons\\mine\\fragmine.nif";
+    s.lastActivity = 40000;
+    const std::string ok = heartbeatLine(s, 100000, 1, 0);
+    CHECK(ok.find("Still running. Game window: responding. Stage: Save loaded (for 1 min 30 s)") == 0);
+    CHECK(ok.find("Last observed 1 min 00 s ago: loose file") != std::string::npos);
+    CHECK(heartbeatLine(s, 100000, 0, 25000).find("NOT RESPONDING for 25.0 s") != std::string::npos);
+    CHECK(heartbeatLine(s, 100000, -1, 0).find("not found") != std::string::npos);
+    s.lastActivity = -1;
+    CHECK(heartbeatLine(s, 100000, 1, 0).find("Last observed") == std::string::npos);
+
+    s.lastActivity = 40000;
+    const std::string hung = notRespondingLine(s, 100000, 12000);
+    CHECK(hung.find("Game window NOT RESPONDING for 12.0 s") == 0);
+    CHECK(hung.find("Last observed 1 min 00 s ago") != std::string::npos);
+    CHECK(hung.find(kNotACause) != std::string::npos);
+    CHECK_EQ(respondingAgainLine(31000), std::string("Game window responding again after 31.0 s without answering"));
+}
+
 TEST(load_monitor_bar_measures_only_the_file_being_read)
 {
     const auto none = fileBar("", 0, 0);

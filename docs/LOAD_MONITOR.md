@@ -139,6 +139,7 @@ MenuMovies=1        ; 0 = do not register the Scaleform callback
 QuietSeconds=15     ; no observed activity for this long while loading: a log note
 SummarySeconds=5    ; interval of the read summaries during loads
 ThreadSamples=1     ; with each silence note, log thread CPU use and where the main thread is
+HeartbeatSeconds=60 ; after a load, a "still running" line this often (10 to 3600; 0 = off)
 FontSize=14         ; overlay text size in pixels (10 to 48); the box and its bar scale with it
 ToggleKey=F10       ; shows or hides the overlay at any time (e.g. F10, Ctrl+X, Ctrl+Shift+M); none = no key
 Position=TopLeft    ; TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter or BottomRight
@@ -156,6 +157,18 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - `No observed activity for …` lines are the watchdog notes. Read them together with the warning at their end.
 - `Threads using CPU …` follows each note. One thread near 100% means it is computing. All threads near 0% means everything is waiting, which can be a deadlock.
 - `thread … (main) is at: A <- B <- C` is the main thread's call stack, innermost first. The same stack in note after note means the thread isn't moving on. A stack that changes each time while the thread uses 100% CPU means a long computation or a loop.
+- `Still running. Game window: responding …` (0.7) is the heartbeat, written every `HeartbeatSeconds` once the game has reached the main menu or loaded a save, with the stage and the last thing observed (the Memory editions add the memory line).
+- `Game window NOT RESPONDING for …` (0.7) means the game's main thread stopped handling window messages for 10 s or more after a load: a hang or a long freeze. Thread samples follow, as with the silence notes, and repeat while it lasts. `Game window responding again after …` ends it.
+- `Monitor unloading: the game is closing normally` is written when the game quits normally.
+
+How the log ends tells what happened after a load:
+
+| The log ends with | What happened |
+|---|---|
+| `Monitor unloading: the game is closing normally` | The game quit normally |
+| heartbeats or notes saying `NOT RESPONDING` | The game hung (frozen, ended from Task Manager or Alt+F4) |
+| an ordinary heartbeat, within a minute of the end | The game crashed (or was ended without hanging first): look for a crash log from Buffout 4 |
+
 - File counts are per file. v0.1 counted a file once for each spelling of its path the game used, which tripled them.
 
 ## Version 0.1 scope and next steps
