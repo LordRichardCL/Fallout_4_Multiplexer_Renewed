@@ -1,5 +1,6 @@
 #include "util/Zip.hpp"
 #include "diagnostics/CrashLog.hpp"
+#include "diagnostics/MemoryCheck.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
 #include "engine/EngineFiles.hpp"
@@ -1849,4 +1850,64 @@ TEST(log_older_than_the_build_is_flagged)
     CHECK(diagnostics::logBuildWarning(dir / "crash.log", dir).empty());
     CHECK(diagnostics::logBuildWarning(dir / "crash.log", dir / "nowhere").empty());
     fs::remove_all(dir);
+}
+
+// Memory and page file before playing: the page file setting as the registry has it, and what to warn about.
+// The numbers are two users' crash cases: 16 GB RAM with 21.9 GB committed before the game started, and a
+// system-managed page file; and 16 GB RAM with thousands of 4K textures.
+TEST(memory_check_reads_page_files_and_warns_before_playing)
+{
+    const auto p = diagnostics::parsePagingFiles({"C:\\pagefile.sys 16384 32768", "D:\\pagefile.sys 0 0", "?:\\pagefile.sys",
+                                                  "E:\\pagefile.sys", ""});
+    CHECK_EQ(p.size(), size_t(4));
+    if (p.size() == 4) {
+        CHECK(!p[0].systemManaged && p[0].initialMb == 16384 && p[0].maximumMb == 32768);
+        CHECK(p[1].systemManaged && p[2].systemManaged && p[3].systemManaged);
+    }
+    constexpr uint64_t G = 1024ull * 1024 * 1024;
+    diagnostics::MemoryFacts f;
+    f.known = f.pageFilesKnown = true;
+    f.ramTotal = 16 * G;
+    f.ramAvailable = 6 * G;
+    f.commitLimit = 43 * G;
+    f.commitUsed = 22 * G;
+    f.pageFiles = diagnostics::parsePagingFiles({"?:\\pagefile.sys"});
+    auto a = diagnostics::assessMemory(f, {});
+    CHECK(a.state == diagnostics::MemoryAssessment::State::Pass);
+    CHECK(a.detail.find("16.0 GB RAM (6.0 GB free now), page file 27.0 GB now; 21.0 GB of 43.0 GB commit free") == 0);
+    CHECK(a.detail.find("system managed") != std::string::npos);
+
+    // The first user: little commit free before starting.
+    f.commitUsed = 30 * G;
+    a = diagnostics::assessMemory(f, {});
+    CHECK(a.state == diagnostics::MemoryAssessment::State::Warn);
+    CHECK(a.detail.find("only 13.0 GB of commit is free before the game starts (30.0 GB already in use)") == 0);
+
+    // No page file; a small fixed one.
+    f.commitUsed = 10 * G;
+    f.pageFiles.clear();
+    a = diagnostics::assessMemory(f, {});
+    CHECK(a.state == diagnostics::MemoryAssessment::State::Warn && a.detail.find("no page file") == 0);
+    f.pageFiles = diagnostics::parsePagingFiles({"C:\\pagefile.sys 4096 8192"});
+    a = diagnostics::assessMemory(f, {});
+    CHECK(a.detail.find("page file fixed at 8 GB at most") == 0);
+    f.pageFiles = diagnostics::parsePagingFiles({"C:\\pagefile.sys 32768 32768"});
+    a = diagnostics::assessMemory(f, {});
+    CHECK(a.state == diagnostics::MemoryAssessment::State::Pass);
+    CHECK(a.detail.find("page file fixed at up to 32 GB") != std::string::npos);
+
+    // Many 4K textures with 16 GB of RAM.
+    a = diagnostics::assessMemory(f, {120 * G, 5000});
+    CHECK(a.state == diagnostics::MemoryAssessment::State::Warn);
+    CHECK(a.detail.find("5000 textures of 4K and up with 16.0 GB of RAM") == 0);
+    CHECK(a.detail.find("textures total 120.0 GB, 5000 of them 16 MB or more") != std::string::npos);
+    f.ramTotal = 32 * G;
+    CHECK(diagnostics::assessMemory(f, {120 * G, 5000}).state == diagnostics::MemoryAssessment::State::Pass);
+
+    // Less RAM than 16 GB; little free RAM.
+    f.ramTotal = 8 * G;
+    f.ramAvailable = 2 * G;
+    a = diagnostics::assessMemory(f, {});
+    CHECK(a.detail.find("less than 16 GB of RAM") == 0);
+    CHECK(a.detail.find("only 2.0 GB of RAM is free now") != std::string::npos);
 }

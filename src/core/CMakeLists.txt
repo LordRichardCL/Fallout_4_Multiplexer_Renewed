@@ -84,6 +84,7 @@ add_library(fo4mx_core STATIC
     diagnostics/StartupCheck.cpp
     diagnostics/StartupRefs.cpp
     diagnostics/HandleLimit.cpp
+    diagnostics/MemoryCheck.cpp
     assets/BcDecode.cpp
     engine/FieldModel.cpp
     engine/MergeEngine.cpp

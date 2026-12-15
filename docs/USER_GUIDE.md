@@ -248,6 +248,7 @@ Press **Compile**. Everything happens in memory and is then validated. The **Val
 - the build is exported (or the latest export still fits);
 - the plugin slots after switching over;
 - whether your newest save would lose anything;
+- **memory**: RAM, how much commit (RAM plus page file) is already in use before the game starts, the page file setting (none, system managed, or fixed and how large) and the load order's textures (total, and how many are 4K and up). A note, never a failure: no page file, a fixed one under 16 GB, less than 16 GB free commit (close other programs first), less than 16 GB of RAM, or thousands of 4K textures with under 24 GB of RAM. A large load order can use over 20 GB, and when RAM and the page file run out the game crashes or hangs wherever it is. Windows only; nothing is changed;
 - F4SE when the archive loader or the Diagnostic Recorder needs it;
 - a crash logger (Buffout 4).
 

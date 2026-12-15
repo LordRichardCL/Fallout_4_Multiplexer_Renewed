@@ -17,6 +17,7 @@
 
 #include "diagnostics/RecorderPackage.hpp"
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/MemoryCheck.hpp"
 
 #include "db/DatabaseWriter.hpp"
 #include "engine/CleaningEngine.hpp"
@@ -2161,6 +2162,18 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
         add(S::Warn, "Cells",
             "Not checked yet: Diagnostics → Check Cells finds what can crash a cell (deleted records, missing "
             "precombined meshes) before you play.");
+    }
+    // Memory and the page file: a large load order can need more than RAM, and the game crashes or hangs when
+    // RAM and the page file run out.
+    if (const auto mem = diagnostics::readMemoryFacts(); mem.known) {
+        diagnostics::TextureLoad load;
+        for (const auto& e : session_->assets.entries)
+            if (e.type == AssetType::Texture && !e.sources.empty()) {
+                load.textureBytes += e.winner().size;
+                load.largeTextures += e.winner().size >= 16ull * 1024 * 1024;
+            }
+        const auto a = diagnostics::assessMemory(mem, load);
+        add(a.state == diagnostics::MemoryAssessment::State::Pass ? S::Pass : S::Warn, "Memory", a.detail);
     }
     // 5. What the game needs for the switches that are on, and a crash logger for the test.
     const auto& install = session_->install;
