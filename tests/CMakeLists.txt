@@ -4,7 +4,13 @@ add_executable(fo4mx_tests
     test_diagnostics.cpp
     test_formats.cpp
     test_merge.cpp
-    test_pipeline.cpp
+    test_pipeline_core.cpp
+    test_pipeline_compile.cpp
+    test_pipeline_world.cpp
+    test_pipeline_references.cpp
+    test_pipeline_apply.cpp
+    test_pipeline_exports.cpp
+    test_pipeline_checks.cpp
     test_provenance.cpp
     test_loadmonitor.cpp
 )
