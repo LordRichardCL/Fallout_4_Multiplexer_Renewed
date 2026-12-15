@@ -713,9 +713,18 @@ Start a new game when using it, and keep backups of your mod setup.
 
 Logs are in `Documents\My Games\Fallout4\F4SE\MultiplexerDiagnosticRecorder` (the newest 10 sessions). Paths in your user folder are written as `%USERPROFILE%`, and saves by name only, so a log can be shared. `fo4mx diagnose` does the same from the command line. [Diagnostic Recorder](DIAGNOSTIC_RECORDER.md) has the details.
 
-### Crash logs (Buffout 4)
+### Crash logs (Buffout 4, Addictol Crash Logger)
 
 Once you play on compiled output, a crash log names the output plugins (`Dummy_Plugin_03.esp`) and their FormIDs, which say nothing about the mod behind them. **Diagnostics → Read Crash Log** reads the newest `Crash-*.log` from `Documents\My Games\Fallout4\F4SE` (or one you choose) against your latest build. Every FormID the log names is read with the log's own plugin list (the load order the game had). One that an output defines is translated through the build's FormID map to the original mod, object ID, Editor ID and type. A record of another plugin that the outputs change is marked, and so is a redirected copy. "Save…" keeps the reading as text, ready to send. Command line: `fo4mx crash-log [Crash-*.log] --formmap <export>\Data\Multiplexer_FormMap.tsv`.
+
+Logs from Buffout 4 and from Addictol Crash Logger are both read, with or without a Multiplexer build. The reading starts with the logger, the module the game crashed in and the first frames of the call stack (with function names where the logger gives them).
+
+**Precombine crashes.** When the log names a cell's precombined mesh (Addictol shows it as a node such as `0000E4CD_135B94FB_OC`: the cell's object ID, then the mesh), and especially when the game was loading combined geometry (`BGSCombinedCellGeometryDB` on the stack), the reading says so. These crashes usually mean the cell's record and its mesh files come from different mods. With the load order scanned, it goes further:
+- the cell whose winning record lists that mesh, and the plugin (and mod) that wins it;
+- every plugin that changes the cell, in load order, and whether its record lists that mesh;
+- the mod the mesh file comes from, and the copies it overwrites;
+- what that points to: the mesh made by one previs mod while another plugin wins the cell, a mesh from a mod with no plugin for the cell replacing the winner's, or the same mod for both (then a damaged file, or a reference changed by another plugin);
+- with Check Cells run, the cell's known problems.
 
 **Diagnostics → Read Papyrus Log** does the same for `Documents\My Games\Fallout4\Logs\Script\Papyrus.0.log`, where script errors are written. It shows:
 - the most frequent errors, counted once per message whatever object they name;

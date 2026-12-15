@@ -7651,6 +7651,80 @@ Mo2Setup buildMo2Install(const std::string& name, const std::string& modlist = "
 
 } // namespace
 
+// A crash in a cell's precombined meshes (an Addictol node name), against an MO2 load order: the cell whose
+// winning record lists the mesh, the plugins that change it, the mod the mesh file comes from, and what that
+// points to. Previs Pack makes the mesh for its version of the cell; Settlement, loading later, wins the cell.
+TEST(precombine_crash_names_the_cell_winner_and_mesh_mod)
+{
+    auto root = tempDir("precombinecrash");
+    auto data = root / "Game" / "Data";
+    auto inst = root / "MO2";
+    auto profile = inst / "profiles" / "Default";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    auto xcri = [](uint32_t mesh) {
+        std::vector<uint8_t> b;
+        auto put = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i))); };
+        put(1);
+        put(0);
+        put(mesh);
+        return raw("XCRI", b);
+    };
+    writePlugin(data / "Fallout4.esm", {}, {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x11110000)})}, ESM);
+    auto mod = [&](const std::string& name) {
+        std::filesystem::create_directories(inst / "mods" / name);
+        return inst / "mods" / name;
+    };
+    writePlugin(mod("Previs Pack") / "PrevisPack.esp", {"Fallout4.esm"},
+                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x135B94FB)})});
+    writeFile(mod("Previs Pack") / "Meshes" / "Precombined" / "0000E4CD_135B94FB_OC.nif", "nif");
+    writePlugin(mod("Settlement") / "Settlement.esp", {"Fallout4.esm"},
+                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x135B94FB)})});
+    writeFile(mod("Settlement") / "Meshes" / "Precombined" / "0000E4CD_135B94FB_OC.nif", "nif");
+    writeFile(inst / "ModOrganizer.ini", "[General]\ngamePath=@ByteArray(" + pathToUtf8(root / "Game") +
+                                             ")\nselected_profile=@ByteArray(Default)\n[Settings]\n");
+    // MO2: the first line wins, so Previs Pack's mesh overwrites Settlement's.
+    writeFile(profile / "modlist.txt", "+Previs Pack\n+Settlement\n");
+    writeFile(profile / "plugins.txt", "*PrevisPack.esp\n*Settlement.esp\n");
+    std::filesystem::create_directories(inst / "overwrite");
+    auto cfg = configFor(root);
+    cfg.install.kind = InstallKind::ModOrganizer2;
+    cfg.install.mo2Path = inst;
+    cfg.install.pluginsFile.clear();
+    Pipeline p(cfg);
+    p.scan();
+
+    diagnostics::CrashReport crash;
+    crash.precombines.push_back({"0000E4CD_135B94FB_OC", 0xE4CD, 0x135B94FB, {}});
+    const auto text = precombineCrashCheck(p.session(), crash);
+    CHECK(text.find("BigCell") != std::string::npos);
+    CHECK(text.find("winning record is from Settlement.esp (mod: Settlement)") != std::string::npos);
+    CHECK(text.find("Fallout4.esm") != std::string::npos && text.find("other meshes (1)") != std::string::npos);
+    CHECK(text.find("PrevisPack.esp [Previs Pack]: lists this mesh") != std::string::npos);
+    CHECK(text.find("comes from Previs Pack (loose); it overwrites the copies in Settlement (loose)") != std::string::npos);
+    CHECK(text.find("The mesh comes from Previs Pack, made for its own version of the cell, but Settlement.esp wins") !=
+          std::string::npos);
+    CHECK(text.find("Run Diagnostics -> Check Cells") != std::string::npos);
+
+    // The mesh in a mod with no plugin for the cell, overwriting the winner's.
+    writeFile(profile / "modlist.txt", "+Meshes Only\n+Previs Pack\n+Settlement\n");
+    writeFile(mod("Meshes Only") / "Meshes" / "Precombined" / "0000E4CD_135B94FB_OC.nif", "nif");
+    Pipeline p2(cfg);
+    p2.scan();
+    const auto text2 = precombineCrashCheck(p2.session(), crash, nullptr);
+    CHECK(text2.find("The mesh comes from Meshes Only, which has no plugin that changes this cell") != std::string::npos);
+
+    // A mesh no record lists, and a cell ID that is nowhere.
+    diagnostics::CrashReport other;
+    other.precombines.push_back({"0000E4CD_DEADBEEF_OC", 0xE4CD, 0xDEADBEEF, {}});
+    other.precombines.push_back({"00ABCDEF_00000001_OC", 0xABCDEF, 1, {}});
+    const auto text3 = precombineCrashCheck(p2.session(), other);
+    CHECK(text3.find("No cell's winning record in the scanned load order lists this mesh (cells with its object ID: ") !=
+          std::string::npos);
+    CHECK(text3.find("no cell has object ID ABCDEF") != std::string::npos);
+    CHECK(precombineCrashCheck(p2.session(), diagnostics::CrashReport{}).empty());
+}
+
 // What plugins that stay hold back. R (excluded) lists M1, which lists M2: R alone keeps both. R and R2
 // both list M3: shared. Y (excluded) lists X (excluded), which lists M4: X would stay anyway, so it holds
 // back nothing and is kept by Y; Y holds back nothing either (X stays for its own reason).

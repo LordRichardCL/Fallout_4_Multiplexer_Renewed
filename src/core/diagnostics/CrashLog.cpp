@@ -4,6 +4,8 @@
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
 
+#include <algorithm>
+#include <cctype>
 #include <cstdio>
 #include <map>
 
@@ -43,6 +45,62 @@ std::string hex6(uint32_t v)
     return buf;
 }
 
+bool isHex(std::string_view s)
+{
+    return !s.empty() && std::all_of(s.begin(), s.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)); });
+}
+
+// "Module.dll+00ABCDEF" in a line, or "".
+std::string moduleOffset(std::string_view l)
+{
+    for (size_t plus = l.find('+'); plus != std::string_view::npos; plus = l.find('+', plus + 1)) {
+        size_t b = plus;
+        while (b > 0 && !std::isspace(static_cast<unsigned char>(l[b - 1])))
+            --b;
+        size_t e = plus + 1;
+        while (e < l.size() && std::isxdigit(static_cast<unsigned char>(l[e])))
+            ++e;
+        const std::string mod = toLower(std::string(l.substr(b, plus - b)));
+        if (e > plus + 1 && (iendsWith(mod, ".exe") || iendsWith(mod, ".dll")))
+            return std::string(l.substr(b, e - b));
+    }
+    return {};
+}
+
+// Precombined meshes named in a line: "0000E4CD_135B94FB_OC" (a node, or a file under Meshes\Precombined, which
+// may have the cell's plugin as its folder).
+void findPrecombines(std::string_view l, std::vector<CrashPrecombine>& out)
+{
+    const std::string low = toLower(std::string(l));
+    for (size_t at = low.find("_oc"); at != std::string::npos; at = low.find("_oc", at + 3)) {
+        if (at < 17 || low[at - 9] != '_')
+            continue;
+        const std::string_view cell = std::string_view(l).substr(at - 17, 8), hash = std::string_view(l).substr(at - 8, 8);
+        if (!isHex(cell) || !isHex(hash))
+            continue;
+        if (at >= 18 && std::isalnum(static_cast<unsigned char>(l[at - 18])))
+            continue; // part of a longer name
+        if (at + 3 < l.size() && std::isalnum(static_cast<unsigned char>(l[at + 3])) &&
+            low.compare(at + 3, 4, ".nif") != 0)
+            continue;
+        CrashPrecombine p;
+        p.name = std::string(l.substr(at - 17, 20));
+        p.cellObjectId = static_cast<uint32_t>(std::stoul(std::string(cell), nullptr, 16)) & 0xFFFFFF;
+        p.meshHash = static_cast<uint32_t>(std::stoul(std::string(hash), nullptr, 16));
+        // "...\precombined\Plugin.esp\0000E4CD_..."
+        if (at >= 18 && (l[at - 18] == '\\' || l[at - 18] == '/')) {
+            const size_t dir = low.rfind("precombined", at - 18);
+            if (dir != std::string::npos && dir + 12 < at - 18)
+                p.plugin = std::string(l.substr(dir + 12, at - 18 - (dir + 12)));
+        }
+        const bool seen = std::any_of(out.begin(), out.end(), [&](const CrashPrecombine& o) {
+            return o.cellObjectId == p.cellObjectId && o.meshHash == p.meshHash;
+        });
+        if (!seen)
+            out.push_back(std::move(p));
+    }
+}
+
 } // namespace
 
 namespace {
@@ -80,13 +138,54 @@ CrashReport translateCrashLog(std::string_view text, const std::vector<FormMappi
     // The load order the game had: "[0A] Name.esp" and "[FE:001] Name.esl".
     std::map<uint32_t, std::string> full;
     std::map<uint32_t, std::string> light;
-    bool inPlugins = false;
-    for (const auto& raw : lines) {
+    bool inPlugins = false, inStack = false;
+    for (size_t li = 0; li < lines.size(); ++li) {
+        const std::string& raw = lines[li];
         const std::string l = trim(raw);
         if (l.rfind("Fallout 4 v", 0) == 0 && r.game.empty())
             r.game = l;
-        if (l.rfind("Unhandled exception", 0) == 0 && r.exception.empty())
+        // The logger's header: "Buffout 4 v1.28.6 ...", "Addictol Crash Logger v1.9.0 Dec 13 2026 ..."
+        if (r.logger.empty() && li < 10 &&
+            (l.rfind("Buffout 4", 0) == 0 || l.find("Crash Logger") != std::string::npos)) {
+            const size_t v = l.find(" v");
+            const size_t e = v == std::string::npos ? std::string::npos : l.find(' ', v + 2);
+            r.logger = l.substr(0, e);
+        }
+        if (l.rfind("Unhandled exception", 0) == 0 && r.exception.empty()) {
             r.exception = l;
+            if (const size_t at = l.find(" at 0x"); at != std::string::npos)
+                r.crashModule = moduleOffset(std::string_view(l).substr(at + 4));
+        }
+        if (l.find("CombinedCellGeometry") != std::string::npos || l.find("BSPackedCombined") != std::string::npos ||
+            l.find("BSCombinedTriShape") != std::string::npos)
+            r.inPrecombineLoad = true;
+        findPrecombines(l, r.precombines);
+        // "PROBABLE CALL STACK:" (Buffout 4), "CALL STACK ([P]robable / [S]tack scan):" (Addictol)
+        if (!l.empty() && l.back() == ':' && l.find("CALL STACK") != std::string::npos) {
+            inStack = true;
+            continue;
+        }
+        if (inStack) {
+            if (l.empty() || l.front() != '[') {
+                inStack = false; // the section ends at a blank line or the next heading
+            } else if (r.stack.size() < 12) {
+                if (std::string frame = moduleOffset(l); !frame.empty()) {
+                    // Addictol names the function after a "|": "| BSFoo::Bar(int)_2844AB4\tadd rdi, 0x18"
+                    if (const size_t bar = l.find('|'); bar != std::string::npos) {
+                        std::string fn = trim(std::string_view(l).substr(bar + 1));
+                        fn = fn.substr(0, fn.find('\t'));
+                        if (const size_t u = fn.rfind('_'); u != std::string::npos && isHex(fn.substr(u + 1)) &&
+                                                             fn.size() - u - 1 >= 5)
+                            fn.resize(u);
+                        if (fn.size() > 120)
+                            fn = fn.substr(0, 117) + "...";
+                        if (!fn.empty())
+                            frame += "  " + fn;
+                    }
+                    r.stack.push_back(std::move(frame));
+                }
+            }
+        }
         // "PHYSICAL MEMORY: 30.81 GB/31.17 GB"
         if (l.rfind("PHYSICAL MEMORY:", 0) == 0) {
             double used = 0, total = 0;
@@ -232,11 +331,18 @@ std::string formatCrashReport(const CrashReport& r)
 {
     std::string out;
     if (!r.recognised)
-        return "This does not look like a Buffout 4 crash log (no PLUGINS list or exception line).\n";
+        return "This does not look like a Buffout 4 or Addictol Crash Logger log (no PLUGINS list or exception line).\n";
     if (!r.game.empty())
-        out += r.game + "\n";
+        out += r.game + (r.logger.empty() ? std::string() : ", logged by " + r.logger) + "\n";
     if (!r.exception.empty())
         out += r.exception + "\n";
+    if (!r.crashModule.empty())
+        out += "Crashed in: " + r.crashModule + "\n";
+    if (!r.stack.empty()) {
+        out += "Call stack (innermost first):\n";
+        for (size_t i = 0; i < r.stack.size() && i < 8; ++i)
+            out += "  " + r.stack[i] + "\n";
+    }
     out += std::to_string(r.pluginsListed) + " plugins in the log's load order; " +
            std::to_string(r.outputsLoaded.size()) + " Multiplexer output plugin(s) among them" +
            (r.outputsLoaded.empty() ? std::string() : " (" + join(r.outputsLoaded, ", ") + ")") + ".\n";
@@ -253,7 +359,30 @@ std::string formatCrashReport(const CrashReport& r)
                "programs, check the page file is on and large (or system managed), and see how much the game uses "
                "with the Load Monitor's Memory edition.\n";
     }
+    if (!r.precombines.empty()) {
+        const auto& p = r.precombines.front();
+        out += std::string("\n") +
+               (r.inPrecombineLoad ? "The crash happened while the game was loading a cell's precombined meshes"
+                                   : "The log names a cell's precombined meshes") +
+               ": " + p.name + " is mesh " + hex8(p.meshHash) + " of the cell with object ID " + hex6(p.cellObjectId) +
+               (p.plugin.empty() ? " (Fallout4.esm's cell " + hex8(p.cellObjectId) +
+                                       ", unless a mod's own cell has the same object ID)"
+                                 : " in " + p.plugin) +
+               ".";
+        for (size_t i = 1; i < r.precombines.size() && i < 6; ++i)
+            out += (i == 1 ? " Also named: " : ", ") + r.precombines[i].name;
+        out += "\nThis usually means the cell's record and its precombined mesh files come from different mods: two "
+               "previs/precombine mods for the same cell, a mod's meshes overwritten by another's, or a plugin loading "
+               "after the previs mod that changes the cell without new meshes. A damaged mesh file is the other cause. "
+               "What to do: scan the load order and read this crash log again from Diagnostics, which names the plugin "
+               "that wins the cell and the mod the mesh comes from (Check Cells adds the cell's known problems). In "
+               "xEdit, look the cell up by its FormID and compare the plugins that change it with the mod that provides "
+               "Meshes\\Precombined\\" +
+               (p.plugin.empty() ? std::string() : p.plugin + "\\") + p.name + ".nif.\n";
+    }
     if (r.refs.empty()) {
+        if (!r.precombines.empty())
+            return out;
         out += "\nThe log names no FormIDs: the crash is not tied to a record it could name. Its call stack (which "
                "module crashed) is the place to look.\n";
         return out;

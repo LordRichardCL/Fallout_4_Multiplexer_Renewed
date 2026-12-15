@@ -846,6 +846,150 @@ std::string worldCheckForCrash(const WorldCheckResult& r, const Session& session
     return o;
 }
 
+std::string precombineCrashCheck(Session& session, const diagnostics::CrashReport& crash, const WorldCheckResult* checked)
+{
+    if (crash.precombines.empty())
+        return {};
+    const Signature cellSig("CELL");
+    std::string o = "The precombined mesh" + std::string(crash.precombines.size() > 1 ? "es" : "") +
+                    " in this crash, against the scanned load order:\n";
+    for (size_t pi = 0; pi < crash.precombines.size() && pi < 3; ++pi) {
+        const auto& p = crash.precombines[pi];
+        // The cells with this object ID (in the plugin the log's path names, if any), and those whose winning record
+        // lists the mesh.
+        std::vector<uint32_t> candidates, matches;
+        for (uint32_t gi = 0; gi < session.groups.size(); ++gi) {
+            const auto inst = session.instances(session.groups[gi]);
+            if (inst.empty())
+                continue;
+            const auto& w = inst.back();
+            if (w.signature != cellSig || w.key.objectId != p.cellObjectId)
+                continue;
+            if (!p.plugin.empty() && !iequals(session.pluginName(w.key.origin), p.plugin))
+                continue;
+            candidates.push_back(gi);
+            try {
+                const auto l = readCellLists(session, w, w.key);
+                if (std::find(l.meshes.begin(), l.meshes.end(), p.meshHash) != l.meshes.end())
+                    matches.push_back(gi);
+            } catch (const std::exception&) {
+            }
+        }
+        o += "\n  " + p.name + ":\n";
+        if (matches.empty()) {
+            o += "    No cell's winning record in the scanned load order lists this mesh";
+            if (candidates.empty())
+                o += ", and no cell has object ID " + hex8(p.cellObjectId).substr(2) +
+                     ": the crash log may come from another load order\n";
+            else {
+                o += " (cells with its object ID:";
+                for (size_t i = 0; i < candidates.size() && i < 5; ++i)
+                    o += (i ? ", " : " ") + session.formLabel(session.instances(session.groups[candidates[i]]).back().key);
+                o += "). The game had a record that lists it, so the load order differs from the one scanned (rescan "
+                     "the load order the game ran), or a plugin loaded by other means changed the cell\n";
+            }
+            continue;
+        }
+        for (uint32_t gi : matches) {
+            const auto inst = session.instances(session.groups[gi]);
+            const auto& w = inst.back();
+            const FormKey cell = w.key;
+            const std::string origin = session.pluginName(cell.origin);
+            const std::string path = normalizeAssetPath("meshes\\precombined\\" +
+                                                        (iequals(origin, "Fallout4.esm") ? std::string() : origin + "\\") +
+                                                        hex8(cell.objectId) + "_" + hex8(p.meshHash) + "_oc.nif");
+            const std::string winner = session.pluginName(w.plugin);
+            const std::string winnerMod = session.plugins[w.plugin].sourceMod;
+            o += "    Cell " + session.formLabel(cell) + ". Its winning record is from " + winner +
+                 (winnerMod.empty() ? std::string() : " (mod: " + winnerMod + ")") + ".\n";
+            // Every version of the cell: which lists this mesh.
+            o += "    Plugins that change the cell, in load order:\n";
+            std::vector<std::string> listing; // mods of the versions that list the mesh
+            for (const auto& i : inst) {
+                const auto& plugin = session.plugins[i.plugin];
+                std::string what;
+                try {
+                    const auto l = readCellLists(session, i, cell);
+                    const bool lists = std::find(l.meshes.begin(), l.meshes.end(), p.meshHash) != l.meshes.end();
+                    if (lists)
+                        listing.push_back(plugin.sourceMod);
+                    what = lists ? "lists this mesh (" + std::to_string(l.meshes.size()) + " meshes)"
+                         : l.meshes.empty() ? std::string("no precombined meshes")
+                                            : "other meshes (" + std::to_string(l.meshes.size()) + ")";
+                } catch (const std::exception&) {
+                    what = "could not be read";
+                }
+                o += "      " + plugin.name + (plugin.sourceMod.empty() ? std::string() : " [" + plugin.sourceMod + "]") +
+                     ": " + what + (&i == &w ? "  <- wins" : "") + "\n";
+            }
+            // Who provides the mesh file.
+            std::string provider;
+            if (const auto* a = session.assets.find(path)) {
+                provider = session.assets.modName(a->winner());
+                o += "    The mesh file " + path + " comes from " + session.assets.sourceLabel(a->winner());
+                if (a->sources.size() > 1) {
+                    o += "; it overwrites the copies in";
+                    for (size_t s = a->sources.size() - 1; s-- > 0;)
+                        o += " " + session.assets.sourceLabel(a->sources[s]) + (s ? "," : "");
+                }
+                o += ".\n";
+            } else if (const auto* f = session.vfs.find(path)) {
+                provider = session.vfs.winnerName(*f);
+                o += "    The mesh file " + path + " comes from " + provider + ".\n";
+            } else if (session.assetsScanned) {
+                o += "    The mesh file " + path + " is in no archive or loose file of the scanned load order.\n";
+            } else {
+                o += "    The asset scan did not run, so the mesh file's mod is not known: scan with assets.\n";
+            }
+            // What it points to.
+            bool sameModEverywhere = !provider.empty();
+            for (const auto& i : inst)
+                sameModEverywhere = sameModEverywhere && session.plugins[i.plugin].sourceMod == provider;
+            std::string verdict;
+            if (provider.empty())
+                verdict = session.assetsScanned ? "The mesh the game loaded is not installed now: the load order differs "
+                                                  "from the one the game ran"
+                                                : std::string();
+            else if (sameModEverywhere)
+                verdict = "Every plugin and the mesh come from " + provider +
+                          " (a plain Data folder does not tell mods apart): compare the plugins above with the mod that "
+                          "installed the mesh";
+            else if (provider == winnerMod)
+                verdict = "The winning record and the mesh come from the same mod (" + provider +
+                          "). If the crash repeats here, the mesh file may be damaged (reinstall " + provider +
+                          "), or a reference in its precombine was changed by another plugin: Check Cells lists those";
+            else if (std::find(listing.begin(), listing.end(), provider) != listing.end())
+                verdict = "The mesh comes from " + provider + ", made for its own version of the cell, but " + winner +
+                          " wins the cell. If " + winner + " changes the cell's references, the mesh no longer matches "
+                          "them: load " + provider + "'s plugin after " + winner +
+                          ", or use a previs patch made for both";
+            else
+                verdict = "The mesh comes from " + provider + ", which has no plugin that changes this cell: its file "
+                          "replaces the mesh made for " + winner + (winnerMod.empty() ? "" : " (" + winnerMod + ")") +
+                          ". Let " + (winnerMod.empty() ? winner : winnerMod) +
+                          "'s mesh win (mod manager order), or use a previs patch made for both";
+            if (!verdict.empty())
+                o += "    What it points to: " + verdict + ".\n";
+            if (checked) {
+                size_t n = 0;
+                for (const auto& f : checked->findings)
+                    if (f.cell == cell) {
+                        if (!n++)
+                            o += "    Check Cells for this cell:\n";
+                        o += "      [" + std::string(worldRiskName(f.risk)) + "] " + worldFindingKindName(f.kind) + ": " +
+                             f.problem + "\n";
+                    }
+                if (!n)
+                    o += "    Check Cells found no problem in this cell.\n";
+            } else {
+                o += "    Run Diagnostics -> Check Cells and read the crash log again to add this cell's known "
+                     "problems.\n";
+            }
+        }
+    }
+    return o;
+}
+
 std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings)
 {
     std::string o = "Previs and precombine check\n\n";

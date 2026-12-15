@@ -36,8 +36,23 @@ struct CrashFormRef {
     bool redirected = false;      // the plugin is a redirected copy (Master Redirection)
 };
 
+// A precombined mesh the crash log names (a node "0000E4CD_135B94FB_OC", or its file
+// Meshes\Precombined\[Plugin.esp\]0000E4CD_135B94FB_OC.nif): the cell's object ID and the mesh's hash, as
+// the cell record's XCRI lists them.
+struct CrashPrecombine {
+    std::string name;      // as the log writes it
+    uint32_t cellObjectId = 0;
+    uint32_t meshHash = 0;
+    std::string plugin;    // the folder under Precombined (the cell's plugin), when the log gives a path
+};
+
 struct CrashReport {
-    bool recognised = false; // a Buffout 4 crash log
+    bool recognised = false; // a Buffout 4 or Addictol Crash Logger log
+    std::string logger;      // "Buffout 4 ...", "Addictol Crash Logger v1.9.0", ... (the log's header line)
+    std::string crashModule; // where the exception happened: "MSVCR110.dll+003C3B9"
+    std::vector<std::string> stack; // the call stack's frames with a module (and the function, when named)
+    std::vector<CrashPrecombine> precombines; // precombined meshes the log names
+    bool inPrecombineLoad = false; // the game's precombined-geometry loader is on the stack or among the objects
     std::string exception;   // Unhandled exception ... line
     std::string game;        // Fallout 4 v...
     size_t pluginsListed = 0;

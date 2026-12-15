@@ -328,6 +328,9 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
             qs(dg::formatCrashReport(report));
     // The cells the crash names, against Check Cells (when it ran in this session).
     if (auto* p = app_->pipeline(); p && p->scanned()) {
+        // A crash in a cell's precombined meshes: the cell, who wins it, and the mod the mesh comes from.
+        if (!report.precombines.empty())
+            *text += "\n" + qs(fo4mx::precombineCrashCheck(p->session(), report, p->worldCheck()));
         if (const auto* wc = p->worldCheck()) {
             if (const auto cells = fo4mx::worldCheckForCrash(*wc, p->session(), report); !cells.empty())
                 *text += "\n" + qs(cells);

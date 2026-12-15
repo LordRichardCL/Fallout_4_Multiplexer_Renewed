@@ -98,6 +98,13 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress = nullProgr
 // names no cell. `session` gives the crash log's plugin names their place in the load order.
 std::string worldCheckForCrash(const WorldCheckResult& r, const Session& session, const diagnostics::CrashReport& crash);
 
+// The precombined meshes a crash log names (a node "0000E4CD_135B94FB_OC"), against the scanned load order: the
+// cell whose winning record lists that mesh, which plugin wins it and from which mod, which plugins change it and
+// which list the mesh, and which mods provide the mesh file, with what that points to. With `checked` (Check Cells
+// ran), the cell's findings are added. Empty when the log names no precombined mesh.
+std::string precombineCrashCheck(Session& session, const diagnostics::CrashReport& crash,
+                                 const WorldCheckResult* checked = nullptr);
+
 // The findings as text (a summary, then each finding), and as tab-separated rows for tools.
 std::string formatWorldCheck(const WorldCheckResult& r, size_t maxFindings = 500);
 std::string worldCheckTsv(const WorldCheckResult& r);

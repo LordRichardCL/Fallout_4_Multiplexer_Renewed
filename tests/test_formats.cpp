@@ -1262,6 +1262,69 @@ std::vector<uint8_t> readBytes(const std::filesystem::path& p)
 
 } // namespace
 
+// Addictol Crash Logger's layout: its header, the crashing module, a call stack with function names, and a
+// cell's precombined mesh named as a node while the game loads combined geometry.
+TEST(crash_log_reads_addictol_and_precombine_crashes)
+{
+    const std::string log =
+        "CRASH TIME: 2026-12-15 20:43:16\n"
+        "Fallout 4 v1.10.163\n"
+        "Addictol Crash Logger v1.9.0 Dec 13 2026 15:15:25\n"
+        "\n"
+        "Unhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FFD070FC3B9 MSVCR110.dll+003C3B9\trep movsb\n"
+        "\n"
+        "POSSIBLE RELEVANT OBJECTS:\n"
+        "\tRSP+298: (BGSCombinedCellGeometryDB::LoadTask*)\n"
+        "\tRSP+3B8: (NiNode*) \"0000E4CD_135B94FB_OC\"\n"
+        "\n"
+        "SYSTEM SPECS:\n"
+        "\tPHYSICAL MEMORY: 12.35 GB/15.93 GB\n"
+        "\n"
+        "CALL STACK ([P]robable / [S]tack scan):\n"
+        "\t[ 0][P] 0x7FFD070FC3B9   MSVCR110.dll+003C3B9\n"
+        "\t[ 1][P] 0x02CA455368DC               \n"
+        "\t[ 2][S] 0x7FF607F74AB4   Fallout4.exe+2844AB4\tadd rdi, 0x18 |  "
+        "BSPackedCombinedGeomDataExtra::BuildMergeInstancedTriShapeData(BSMergeInstancedTriShape&,BSFadeNode*)_2844AB4\tadd rdi, 0x18\n"
+        "\n"
+        "REGISTERS:\n"
+        "\tRAX 0x92A              (size_t) [2346]\n"
+        "\n"
+        "PLUGINS:\n"
+        "\tLight: 1\tRegular: 2\tTotal: 3\n"
+        "\t[ 0]     Fallout4.esm\n"
+        "\t[ A]     WorkshopFramework.esm\n"
+        "\t[FE:  0] Light.esl\n"
+        "\tRSP+0: (BSFadeNode*) \"Meshes\\Precombined\\SomeMod.esp\\0000F00D_0000BEEF_OC.nif\"\n";
+    const auto r = diagnostics::translateCrashLog(log, {}, {}, {});
+    CHECK(r.recognised);
+    CHECK_EQ(r.logger, std::string("Addictol Crash Logger v1.9.0"));
+    CHECK_EQ(r.crashModule, std::string("MSVCR110.dll+003C3B9"));
+    CHECK_EQ(r.pluginsListed, size_t(3));
+    CHECK_EQ(r.stack.size(), size_t(2)); // the frame without a module is left out
+    if (r.stack.size() == 2)
+        CHECK_EQ(r.stack[1], std::string("Fallout4.exe+2844AB4  BSPackedCombinedGeomDataExtra::BuildMergeInstancedTriShapeData("
+                                         "BSMergeInstancedTriShape&,BSFadeNode*)"));
+    CHECK(r.inPrecombineLoad);
+    CHECK_EQ(r.precombines.size(), size_t(2));
+    if (r.precombines.size() == 2) {
+        CHECK_EQ(r.precombines[0].cellObjectId, uint32_t(0xE4CD));
+        CHECK_EQ(r.precombines[0].meshHash, uint32_t(0x135B94FB));
+        CHECK(r.precombines[0].plugin.empty());
+        CHECK_EQ(r.precombines[1].plugin, std::string("SomeMod.esp"));
+        CHECK_EQ(r.precombines[1].meshHash, uint32_t(0xBEEF));
+    }
+    const std::string text = diagnostics::formatCrashReport(r);
+    CHECK(text.find("logged by Addictol Crash Logger v1.9.0") != std::string::npos);
+    CHECK(text.find("Crashed in: MSVCR110.dll+003C3B9") != std::string::npos);
+    CHECK(text.find("while the game was loading a cell's precombined meshes") != std::string::npos);
+    CHECK(text.find("Fallout4.esm's cell 0000E4CD") != std::string::npos);
+    CHECK(text.find("names no FormIDs") == std::string::npos);
+    // Not a precombine name: longer hex runs, or no _OC.
+    CHECK(diagnostics::translateCrashLog("PLUGINS:\n\"A0000E4CD_135B94FB_OC\" \"0000E4CD_135B94FB_OCX\" 0000E4CD_135B94FB\n",
+                                         {}, {}, {})
+              .precombines.empty());
+}
+
 // Every reader of mod files meets damaged input with an error, never a crash: plugins (records, compressed
 // records, subrecords, field layouts), BA2 archives, meshes, textures, materials, scripts, previs files,
 // string tables, crash logs and recorder logs. Hundreds of deterministic variants of a valid file each.
