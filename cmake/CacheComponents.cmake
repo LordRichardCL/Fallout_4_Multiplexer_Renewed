@@ -8,7 +8,7 @@
 
 # Every component: reading plugins and records, the record definitions, the session, the cache store itself.
 set(FO4MX_CACHE_COMMON
-    "esp/*.cpp" "esp/*.hpp" "esp/*.inc" "util/*.cpp" "util/*.hpp"
+    "esp/*.cpp" "esp/*.hpp" "esp/*.inc" "esp/*.inl" "util/*.cpp" "util/*.hpp"
     engine/Session.cpp engine/Session.hpp
     engine/BuildCache.cpp engine/BuildCache.hpp
     engine/CacheVersions.cpp engine/CacheVersions.hpp

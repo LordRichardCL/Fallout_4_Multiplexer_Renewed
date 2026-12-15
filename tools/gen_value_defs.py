@@ -339,6 +339,23 @@ def subrecord_defs(node, globals_, out, depth=0):
         subrecord_defs(x, globals_, out, depth + 1)
 
 
+VALUE_PARTS = 4  # src/core/esp/RecordValuesGenerated{1..4}.cpp: each compiles one part (smaller, in parallel)
+
+
+def split_into_parts(lines):
+    """Wraps the gen() lines in VALUE_PARTS equal, ordered #if FO4MX_VALUE_PART == n blocks."""
+    head = [l for l in lines if not l.startswith("gen(")]
+    gens = [l for l in lines if l.startswith("gen(")]
+    out = head + ["// Each part is compiled on its own (RecordValuesGenerated<n>.cpp sets FO4MX_VALUE_PART); "
+                  "applied in order."]
+    per = (len(gens) + VALUE_PARTS - 1) // VALUE_PARTS
+    for n in range(VALUE_PARTS):
+        out.append("#if FO4MX_VALUE_PART == %d" % (n + 1))
+        out += gens[n * per:(n + 1) * per]
+        out.append("#endif")
+    return out
+
+
 def main(src, dst):
     text = open(src, encoding="utf-8", errors="replace").read()
     toks = tokenize(text)
@@ -404,6 +421,7 @@ def main(src, dst):
         if emitted:
             total_records += 1
             total_fields += emitted
+    lines = split_into_parts(lines)
     with open(dst, "w", encoding="utf-8", newline="\n") as f:
         f.write("\n".join(lines) + "\n")
     print("%d record definitions read, %d record types with %d described fields written" %

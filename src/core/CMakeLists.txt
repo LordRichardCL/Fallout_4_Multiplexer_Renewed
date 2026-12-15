@@ -50,6 +50,13 @@ add_library(fo4mx_core STATIC
     esp/Record.cpp
     esp/RecordCatalogue.cpp
     esp/RecordDefinitions.cpp
+    esp/RecordLayoutsPart2.cpp
+    esp/RecordLayoutsPart3.cpp
+    esp/RecordValues.cpp
+    esp/RecordValuesGenerated1.cpp
+    esp/RecordValuesGenerated2.cpp
+    esp/RecordValuesGenerated3.cpp
+    esp/RecordValuesGenerated4.cpp
     esp/SubrecordOrder.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/generated/RecordCatalogueData.cpp
     esp/StringTables.cpp
