@@ -597,13 +597,21 @@ private slots:
         QCoreApplication::processEvents();
         QVERIFY(scroll->isVisible());
         QVERIFY(rowsKeepTheirHeight());
-        QVERIFY(scroll->verticalScrollBar()->maximum() > 0); // the rest scrolls
+        if (window_->height() <= 620) // the window may not go that small on every desktop
+            QVERIFY(scroll->verticalScrollBar()->maximum() > 0); // the rest scrolls
         if (!shots.isEmpty())
             window_->grab().save(shots + "/last-build-small.png");
+        // What the layout is asked for: every row where there is room, about six at least.
+        const int full = scroll->widget()->sizeHint().height();
+        const int rowHeight = scroll->widget()->findChildren<QWidget*>("AttentionRow").first()->sizeHint().height();
+        QVERIFY(scroll->sizeHint().height() >= full);
+        QVERIFY(scroll->minimumSizeHint().height() >= 6 * rowHeight);
+        QVERIFY(scroll->minimumSizeHint().height() < full);
         window_->resize(1600, 1400);
         QCoreApplication::processEvents();
         QVERIFY(rowsKeepTheirHeight());
-        QCOMPARE(scroll->verticalScrollBar()->maximum(), 0); // all shown
+        if (window_->height() >= 1400) // a desktop smaller than that keeps the window smaller (Windows CI)
+            QCOMPARE(scroll->verticalScrollBar()->maximum(), 0); // all shown
         if (!shots.isEmpty())
             window_->grab().save(shots + "/last-build-large.png");
         {
