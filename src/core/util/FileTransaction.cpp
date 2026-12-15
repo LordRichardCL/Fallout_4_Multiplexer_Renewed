@@ -8,8 +8,16 @@
 #include <iterator>
 #include <optional>
 #include <stdexcept>
+#include <thread>
 
 #include <spdlog/spdlog.h>
+
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <unistd.h>
+#endif
 
 namespace fo4mx {
 
@@ -35,6 +43,73 @@ fs::path tempBeside(const fs::path& file)
     return tmp;
 }
 
+// Writes a file's data to disk before it replaces anything, so a power cut cannot leave an empty file in its place.
+void flushToDisk(const fs::path& file)
+{
+#ifdef _WIN32
+    const HANDLE h = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return; // the data is written all the same: only the early flush is lost
+    FlushFileBuffers(h);
+    CloseHandle(h);
+#else
+    const int fd = ::open(file.c_str(), O_WRONLY);
+    if (fd < 0)
+        return;
+    ::fsync(fd);
+    ::close(fd);
+#endif
+}
+
+} // namespace
+
+// `tmp` takes the place of `target` (which may exist) in one step, written through to disk. Antivirus, a mod
+// manager or the search indexer can hold a file for a moment: the replace is tried again for about 1.5 s before
+// it fails.
+void replaceFile(const fs::path& tmp, const fs::path& target)
+{
+    for (int attempt = 0;; ++attempt) {
+#ifdef _WIN32
+        if (MoveFileExW(tmp.c_str(), target.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            return;
+        const DWORD err = GetLastError();
+        const bool busy = err == ERROR_SHARING_VIOLATION || err == ERROR_LOCK_VIOLATION || err == ERROR_ACCESS_DENIED;
+        if (!busy || attempt == 5)
+            throw fs::filesystem_error("cannot replace", tmp, target,
+                                       std::error_code(static_cast<int>(err), std::system_category()));
+#else
+        std::error_code ec;
+        fs::rename(tmp, target, ec);
+        if (!ec)
+            return;
+        if (attempt == 5)
+            throw fs::filesystem_error("cannot replace", tmp, target, ec);
+#endif
+        std::this_thread::sleep_for(std::chrono::milliseconds(50 << attempt));
+    }
+}
+
+namespace {
+
+// After a replace: the file now in place is the one written (every byte for small files such as INIs, the size
+// for large ones such as plugins and archives).
+void verifyReplaced(const fs::path& target, const fs::path& expectedFrom, std::string_view expectedText, bool text)
+{
+    std::error_code ec;
+    if (text) {
+        const auto now = readWhole(target);
+        if (!now || *now != expectedText)
+            throw std::runtime_error("read-back check failed: " + pathToUtf8(target) + " does not hold what was written");
+        return;
+    }
+    const auto want = fs::file_size(expectedFrom, ec);
+    const auto got = fs::file_size(target, ec);
+    if (ec || want != got)
+        throw std::runtime_error("read-back check failed: " + pathToUtf8(target) + " is not the size of " +
+                                 pathToUtf8(expectedFrom));
+}
+
 // Copies `from` over `to` through a temporary file beside `to`.
 void atomicCopy(const fs::path& from, const fs::path& to)
 {
@@ -43,11 +118,13 @@ void atomicCopy(const fs::path& from, const fs::path& to)
     fs::remove(tmp, ec);
     fs::copy_file(from, tmp);
     try {
-        fs::rename(tmp, to);
+        flushToDisk(tmp);
+        replaceFile(tmp, to);
     } catch (...) {
         fs::remove(tmp, ec);
         throw;
     }
+    verifyReplaced(to, from, {}, false);
 }
 
 void makeBackup(FileTransaction::Operation& op, const std::string& stamp, bool fileExists)
@@ -119,11 +196,13 @@ void atomicWriteText(const fs::path& file, std::string_view text)
         }
     }
     try {
-        fs::rename(tmp, file);
+        flushToDisk(tmp);
+        replaceFile(tmp, file);
     } catch (...) {
         fs::remove(tmp, ec);
         throw;
     }
+    verifyReplaced(file, {}, text, true);
 }
 
 FileTransaction::FileTransaction(std::string name) : name_(std::move(name)), stamp_(backupTimestamp()) {}
@@ -230,6 +309,7 @@ void FileTransaction::apply()
                 }
                 if (op.existedBefore || op.backupWhenMissing)
                     makeBackup(op, stamp_, op.existedBefore);
+                op.applied = true; // from here a failure (even the read-back check) restores the backup
                 atomicWriteText(op.target, op.content);
                 spdlog::info("{}: wrote {}", name_, pathToUtf8(op.target));
                 break;
@@ -247,6 +327,7 @@ void FileTransaction::apply()
                         throw std::runtime_error("already exists: " + pathToUtf8(op.target));
                     makeBackup(op, stamp_, true);
                 }
+                op.applied = true;
                 atomicCopy(op.source, op.target);
                 spdlog::info("{}: copied {} to {}", name_, pathToUtf8(op.source), pathToUtf8(op.target));
                 break;
@@ -256,7 +337,7 @@ void FileTransaction::apply()
         }
     } catch (const std::exception& e) {
         spdlog::error("{}: {}; undoing the {} completed operation(s)", name_, e.what(), done);
-        undo(done);
+        undo(ops_.size()); // every operation marked applied, including one that failed part-way
         throw;
     }
     applied_ = true;

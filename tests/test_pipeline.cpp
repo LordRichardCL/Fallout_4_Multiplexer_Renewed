@@ -6664,6 +6664,39 @@ TEST(atomic_write_replaces_the_whole_file_and_leaves_no_temporary)
     CHECK(!std::filesystem::exists(dir / "missing"));
 }
 
+// The replace behind every write and copy: over an existing file and where there is none, leaving only the
+// new file; a missing source throws and changes nothing.
+TEST(replace_file_overwrites_or_creates_the_target)
+{
+    auto dir = tempDir("replacefile");
+    writeFile(dir / "new1", "first");
+    writeFile(dir / "target.ini", "old content that is longer");
+    replaceFile(dir / "new1", dir / "target.ini");
+    CHECK_EQ(slurp(dir / "target.ini"), std::string("first"));
+    CHECK(!std::filesystem::exists(dir / "new1"));
+    writeFile(dir / "new2", "second");
+    replaceFile(dir / "new2", dir / "fresh.ini");
+    CHECK_EQ(slurp(dir / "fresh.ini"), std::string("second"));
+    bool threw = false;
+    try {
+        replaceFile(dir / "not-there", dir / "target.ini");
+    } catch (const std::exception&) {
+        threw = true;
+    }
+    CHECK(threw);
+    CHECK_EQ(slurp(dir / "target.ini"), std::string("first"));
+}
+
+// The version the README names is the one the programs are built as (CMakeLists.txt).
+TEST(readme_names_the_built_version)
+{
+    std::ifstream in(std::string(FO4MX_SOURCE_DIR) + "/README.md", std::ios::binary);
+    const std::string readme{std::istreambuf_iterator<char>(in), {}};
+    const std::string v = versionString();
+    const std::string number = v.substr(0, v.find(' ')); // "0.5.3"
+    CHECK(readme.find("**Version " + number + " alpha**") != std::string::npos);
+}
+
 TEST(file_transaction_applies_and_rolls_back_everything)
 {
     auto dir = tempDir("transaction");

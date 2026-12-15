@@ -18,6 +18,11 @@ std::filesystem::path uniqueBackupPath(const std::filesystem::path& file, const 
 // failure leaves either the old file or the new one, never a partial file. Throws on failure.
 void atomicWriteText(const std::filesystem::path& file, std::string_view text);
 
+// `tmp` takes the place of `target`, which may or may not exist, in one step (Windows: MoveFileExW with
+// MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH), tried again for about 1.5 s while another program holds
+// the file; throws when it cannot.
+void replaceFile(const std::filesystem::path& tmp, const std::filesystem::path& target);
+
 // A plan of file operations applied all or nothing.
 //
 // Nothing touches the disk until apply(). apply() checks every operation first (sources exist,
