@@ -148,6 +148,7 @@ std::atomic<unsigned> g_menus{0};
 std::atomic<unsigned> g_failedOpens{0};
 std::atomic<unsigned> g_looseOpens{0};
 std::atomic<bool> g_sawArchive{false}, g_sawPlugin{false};
+std::string g_editionNote; // set once at load, before the overlay starts: another edition installed too
 f4se_abi::PluginHandle g_handle = f4se_abi::kPluginHandleInvalid;
 DWORD g_mainThread = 0;   // the thread F4SE loads plugins on: the game's main thread
 DWORD g_dataThread = 0;   // the thread that sent GameDataReady (the game's data loader)
@@ -308,7 +309,7 @@ void afterOpen(const std::wstring& name, HANDLE h)
         return;
     if (kind == FileKind::Loose) {
         g_looseOpens.fetch_add(1, std::memory_order_relaxed);
-        if (!g_cfg.looseFiles)
+        if (!g_cfg.looseFiles && !isPrecombineOrPrevis(path, g_dataDir))
             return;
     }
     LARGE_INTEGER size{};
@@ -1130,7 +1131,7 @@ DWORD WINAPI overlayThread(LPVOID)
 #else
                 const std::string memoryText;
 #endif
-                for (const auto& l : overlayLines(s, t, memoryText))
+                for (const auto& l : overlayLines(s, t, memoryText, g_editionNote))
                     g_lines.push_back(wide(l));
                 if (const TrackedFile* rf = g_lastRead.load())
                     g_bar = fileBar(rf->name, rf->bytes.load(std::memory_order_relaxed),
@@ -1347,9 +1348,14 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             CloseHandle(t);
         const bool fullScreen = exclusiveFullScreen();
         for (int r = 0; r < kRank; ++r)
-            if (GetModuleHandleW(kEditions[r]))
+            if (GetModuleHandleW(kEditions[r])) {
                 log("Note: " + utf8(kEditions[r]) + " (another Load Monitor edition) is installed too and stays off; "
                     "remove it to keep one");
+                g_editionNote = (g_editionNote.empty() ? std::string("Also installed (off): ") : g_editionNote + ", ") +
+                                utf8(kEditions[r]);
+            }
+        if (!g_editionNote.empty())
+            g_editionNote += ". Keep one edition";
 #if FO4MX_LOADMON_MEMORY
         log("Memory: the game's and the system's memory are read about once a second (from Windows: nothing more "
             "is hooked); changes are put against the file being read, the stage and any silence");

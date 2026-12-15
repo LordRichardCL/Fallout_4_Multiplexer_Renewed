@@ -133,7 +133,7 @@ All settings are optional. They go in `MultiplexerLoadMonitor.ini`, next to the 
 ```ini
 [Monitor]
 Overlay=auto        ; auto (not over exclusive full screen), 1 = always (still hidden by exclusive full screen), 0 = never
-LooseFiles=0        ; 1 = also track and log loose files under Data (many lines)
+LooseFiles=0        ; 1 = also track and log loose files under Data (many lines); loose precombines and previs are always logged
 TrackReads=1        ; 0 = only opens, no read observation
 MenuMovies=1        ; 0 = do not register the Scaleform callback
 QuietSeconds=15     ; no observed activity for this long while loading: a log note
@@ -160,6 +160,8 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - `Still running. Game window: responding …` (0.7) is the heartbeat, written every `HeartbeatSeconds` once the game has reached the main menu or loaded a save, with the stage and the last thing observed (the Memory editions add the memory line).
 - `Game window NOT RESPONDING for …` (0.7) means the game's main thread stopped handling window messages for 10 s or more after a load: a hang or a long freeze. Thread samples follow, as with the silence notes, and repeat while it lasts. `Game window responding again after …` ends it.
 - `Monitor unloading: the game is closing normally` is written when the game quits normally.
+- `Opened loose file …\Meshes\Precombined\…` and `…\Vis\…` (0.7) are logged even with `LooseFiles=0`: a loose precombined mesh or previs file overrides the archives' copies, so it is the first thing to compare with the cell's plugins when a crash names a precombined mesh (the app's Read Crash Log and Check Cells do that).
+- When more than one edition is installed, the overlay says so too (`Also installed (off): …`), not only the log.
 
 How the log ends tells what happened after a load:
 

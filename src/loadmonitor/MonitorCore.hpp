@@ -86,6 +86,14 @@ inline std::string fileKey(std::string_view path, std::string_view lowerDataDir)
     return p;
 }
 
+// A loose precombined mesh (Data\Meshes\Precombined\...) or previs file (Data\Vis\...): logged even with
+// LooseFiles=0, since a loose one overrides the archives' and is a common cause of a crash as a cell loads.
+inline bool isPrecombineOrPrevis(std::string_view path, std::string_view lowerDataDir)
+{
+    const std::string k = fileKey(path, lowerDataDir);
+    return k.rfind("data\\meshes\\precombined\\", 0) == 0 || k.rfind("data\\vis\\", 0) == 0;
+}
+
 inline FileKind classify(std::string_view path, std::string_view lowerDataDir)
 {
     const std::string p = lowerAscii(path);
@@ -513,7 +521,8 @@ inline std::pair<int, int> placeBox(Corner c, int clientW, int clientH, int boxW
 }
 
 // The overlay's text, one entry per line. `memory` (the Memory edition) is shown above the last line.
-inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, const std::string& memory = {})
+inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, const std::string& memory = {},
+                                             const std::string& note = {})
 {
     std::vector<std::string> out;
     out.push_back("Multiplexer Load Monitor");
@@ -526,6 +535,8 @@ inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, c
     out.push_back(times);
     if (!memory.empty())
         out.push_back(memory);
+    if (!note.empty())
+        out.push_back(note);
     out.push_back("Last observed is not a confirmed cause");
     return out;
 }

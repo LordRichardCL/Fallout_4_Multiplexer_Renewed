@@ -123,6 +123,25 @@ TEST(load_monitor_heartbeat_tells_a_hang_from_a_crash)
     CHECK_EQ(respondingAgainLine(31000), std::string("Game window responding again after 31.0 s without answering"));
 }
 
+// Loose precombined meshes and previs files are logged with LooseFiles=0; other loose files are not. Another
+// edition installed shows in the overlay, above its last line.
+TEST(load_monitor_logs_loose_precombines_and_shows_the_edition_note)
+{
+    const std::string data = "e:\\steamlibrary\\steamapps\\common\\fallout 4\\data\\";
+    CHECK(isPrecombineOrPrevis("E:\\SteamLibrary\\steamapps\\common\\Fallout 4\\Data\\Meshes\\Precombined\\0000E4CD_135B94FB_OC.nif", data));
+    CHECK(isPrecombineOrPrevis("Data\\MESHES\\PRECOMBINED\\SomeMod.esp\\00000F99_0000BEEF_OC.nif", data));
+    CHECK(isPrecombineOrPrevis("DATA/Vis/Fallout4.esm/0000E52F.uvd", data));
+    CHECK(!isPrecombineOrPrevis("Data\\Meshes\\Weapons\\mine\\fragmine.nif", data));
+    CHECK(!isPrecombineOrPrevis("C:\\Other\\Vis\\Fallout4.esm\\0000E52F.uvd", data));
+
+    Snapshot s;
+    const auto plain = overlayLines(s, 0);
+    const auto noted = overlayLines(s, 0, {}, "Also installed (off): MultiplexerLoadMonitor.dll. Keep one edition");
+    CHECK_EQ(noted.size(), plain.size() + 1);
+    CHECK_EQ(noted[noted.size() - 2], std::string("Also installed (off): MultiplexerLoadMonitor.dll. Keep one edition"));
+    CHECK_EQ(noted.back(), plain.back());
+}
+
 TEST(load_monitor_bar_measures_only_the_file_being_read)
 {
     const auto none = fileBar("", 0, 0);
