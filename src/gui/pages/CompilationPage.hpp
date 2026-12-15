@@ -2,6 +2,7 @@
 
 #include "pages/Page.hpp"
 
+class QScrollArea;
 class QCheckBox;
 class QComboBox;
 class QLabel;
@@ -113,6 +114,8 @@ private:
     QLabel* outputsN_ = nullptr;
     QLabel* recordsN_ = nullptr;
     QWidget* outputsList_ = nullptr;
+    // Holds outputsList_: as tall as every row where the window has room, scrolling where it has not.
+    QScrollArea* outputsScroll_ = nullptr;
     QLabel* errorsN_ = nullptr;
     QLabel* warningsN_ = nullptr;
     QLabel* keptN_ = nullptr;

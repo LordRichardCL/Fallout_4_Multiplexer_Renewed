@@ -43,6 +43,22 @@ namespace gui {
 
 using fo4mx::AllocationStrategy;
 
+namespace {
+// Prefers the height of everything in it (a QScrollArea prefers at most about 24 lines), so the card shows every
+// row where the window has room and shrinks to its minimum height, scrolling, where it has not.
+class FullHeightScrollArea : public QScrollArea {
+public:
+    QSize sizeHint() const override
+    {
+        QSize s = QScrollArea::sizeHint();
+        if (widget())
+            s.setHeight(widget()->sizeHint().height() + 2 * frameWidth());
+        return s;
+    }
+};
+
+} // namespace
+
 CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app, parent)
 {
     auto* outer = new QVBoxLayout(this);
@@ -454,7 +470,17 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     auto* olist = new QVBoxLayout(outputsList_);
     olist->setContentsMargins(0, 0, 0, 0);
     olist->setSpacing(0);
-    rc->addWidget(outputsList_);
+    // In a scroll area: in a small window the rows keep their height and scroll, instead of being squeezed
+    // on top of each other.
+    outputsScroll_ = new FullHeightScrollArea;
+    outputsScroll_->setObjectName("OutputsScroll");
+    outputsScroll_->setWidget(outputsList_);
+    outputsScroll_->setWidgetResizable(true);
+    outputsScroll_->setFrameShape(QFrame::NoFrame);
+    outputsScroll_->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    outputsScroll_->setStyleSheet("QScrollArea#OutputsScroll, QScrollArea#OutputsScroll > QWidget > QWidget "
+                                  "{ background: transparent; }");
+    rc->addWidget(outputsScroll_);
     summary_ = new QLabel;
     summary_->setWordWrap(true);
     summary_->setObjectName("OptionDescription");
@@ -1556,6 +1582,11 @@ void CompilationPage::fillResults()
             h->setSpacing(10);
             auto* name = new QLabel(r.name + (r.light ? "  <span style='color:#5cb8ff'>ESL</span>" : QString()));
             name->setTextFormat(Qt::RichText);
+            // In a narrow window the name gives way (its end cut off, in full in the tooltip) rather than the
+            // records and size beside it.
+            name->setToolTip(r.name);
+            name->setSizePolicy(QSizePolicy::Ignored, QSizePolicy::Preferred);
+            name->setMinimumWidth(80);
             h->addWidget(name, 1);
             auto* meter = new QProgressBar;
             meter->setTextVisible(false);
@@ -1571,10 +1602,19 @@ void CompilationPage::fillResults()
             size->setMinimumWidth(130);
             size->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
             h->addWidget(size);
+            w->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
             list->addWidget(w);
         }
     }
-    outputsList_->setVisible(list->count() > 0);
+    list->addStretch();
+    const int rowsShown = list->count() - 1;
+    outputsScroll_->setVisible(rowsShown > 0);
+    // Up to every row's height (so a large window shows them all, unscrolled), down to about six rows.
+    outputsList_->adjustSize();
+    const int full = outputsList_->sizeHint().height();
+    const int row = rowsShown > 0 ? full / rowsShown : 0;
+    outputsScroll_->setMaximumHeight(std::max(0, full));
+    outputsScroll_->setMinimumHeight(std::min(full, row * 6));
 
     const QString errors = meta("validation_pre-export_errors");
     errorsN_->setText(errors.isEmpty() ? QString("—") : formatCount(errors.toLongLong()));

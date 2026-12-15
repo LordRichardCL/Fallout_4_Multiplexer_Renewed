@@ -10,6 +10,8 @@
 #include "pages/DashboardPage.hpp"
 #include "pages/ReportsPage.hpp"
 #include "engine/OutputRuns.hpp"
+#include <QScrollBar>
+#include <QScrollArea>
 #include <QMessageBox>
 #include <QComboBox>
 #include <QCompleter>
@@ -551,6 +553,60 @@ private slots:
         }
         page->refresh();
         QVERIFY(!said("Your load order: 1 plugin could be redirected"));
+    }
+
+    // The Last build card's output rows keep their height in a small window and scroll, and a large window
+    // shows them all without scrolling.
+    void last_build_outputs_scroll_in_a_small_window()
+    {
+        {
+            fo4mx::db::Database db(gui::toPath(dbPath()));
+            db.exec("DELETE FROM CompilationGroups");
+            for (int i = 0; i < 20; ++i)
+                db.exec(QString("INSERT INTO CompilationGroups (output_index, output_name, record_count, size_bytes, "
+                                "light) VALUES (%1, 'Dummy_Plugin_%2.esp', %3, %4, %5)")
+                            .arg(i)
+                            .arg(i + 1, 2, 10, QChar('0'))
+                            .arg(1000 + i * 500)
+                            .arg(100000 + i * 70000)
+                            .arg(i % 3 == 0 ? 1 : 0)
+                            .toStdString());
+        }
+        window_->showPage("Compilation");
+        auto* page = window_->findChild<gui::CompilationPage*>();
+        QVERIFY(page);
+        page->refresh();
+        auto* scroll = page->findChild<QScrollArea*>("OutputsScroll");
+        QVERIFY(scroll);
+        auto rowsKeepTheirHeight = [&] {
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); // an earlier refresh's rows
+            const auto rows = scroll->widget()->findChildren<QWidget*>("AttentionRow");
+            if (rows.size() != 20)
+                return false;
+            for (auto* r : rows)
+                if (r->height() < r->sizeHint().height())
+                    return false;
+            return true;
+        };
+        const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        window_->resize(1000, 620);
+        window_->show();
+        QCoreApplication::processEvents();
+        QVERIFY(scroll->isVisible());
+        QVERIFY(rowsKeepTheirHeight());
+        QVERIFY(scroll->verticalScrollBar()->maximum() > 0); // the rest scrolls
+        if (!shots.isEmpty())
+            window_->grab().save(shots + "/last-build-small.png");
+        window_->resize(1600, 1400);
+        QCoreApplication::processEvents();
+        QVERIFY(rowsKeepTheirHeight());
+        QCOMPARE(scroll->verticalScrollBar()->maximum(), 0); // all shown
+        if (!shots.isEmpty())
+            window_->grab().save(shots + "/last-build-large.png");
+        {
+            fo4mx::db::Database db(gui::toPath(dbPath()));
+            db.exec("DELETE FROM CompilationGroups");
+        }
     }
 
     // After Analyse, a card says what will compile in plain words and its buttons open the pages.
