@@ -39,6 +39,19 @@ On the owner's load order this is the case behind Sanctuary's vanishing roads: `
 - **Exterior previs clusters.** An exterior cell keeps its visibility in its 3x3 block's file (`RVIS` names the block's cell). **Previs cluster link changed** (visual): the winning record (not a partial one) removes or changes the link an earlier plugin set. A block file that is not installed is reported once, with the cells that need it.
 - **What still names a deleted navmesh.** The winning navmesh index (`NAVI`), navmeshes (their edge links) and references in the same cell (door links, `XNDP`) are read for the deleted navmeshes; the finding lists them ("Still named by ...").
 
+## Step 4: precombined meshes that do not match the cell record
+
+Prompted by a crash in `BGSCombinedCellGeometryDB` on a load order with many previs mods (an Addictol crash log naming the mesh `0000E4CD_135B94FB_OC`), which turned out to be a previs conflict. The game loads the precombined meshes the winning cell record lists by name (`<cell>_<mesh>_OC.nif`), so meshes made for another version of the cell load without complaint, and can crash the game as the cell loads.
+
+| Finding | Risk | What it means |
+|---|---|---|
+| **Precombined mesh from another mod** | Crash | The mod of the plugin that wins the cell ships the meshes its record lists, but another mod's copies of those files win (the mod manager's order). The finding names both mods and how many meshes. Fix: let the cell's mod's meshes win, hide the other mod's copies for this cell, or use a previs patch made for both. When the winner is the base game or Creation Club content it is a note (a mod replacing the game's own meshes without changing the cell is fine when they are optimised copies). |
+| **Precombine list differs from its meshes** | Crash | For a mesh the winning record lists, the installed file comes from another mod, made for that mod's version of the cell (the last version from that mod listing the mesh), and the two records pair the mesh with different references. The game loads that mod's mesh with the winner's list. The finding names both plugins, how many meshes differ, and an example. Fix: load the maker after the winner, or use a patch made for both. |
+
+Both need the mods told apart (Mod Organizer 2, Vortex): a plain Data folder names every file's mod "Data", so neither is reported there. A cell with the first finding is not also given the second.
+
+Read Crash Log uses the same reading for the precombined mesh a crash log names: the cell whose winning record lists it, every plugin that changes the cell and whether it lists the mesh, the mod the mesh comes from and the copies it overwrites, and these findings when Check Cells ran.
+
 ## Tuned on the owner's load order (first real run)
 
 - **Reordering advice only where the load order allows it.** "Load X after Y" is given only when X can load after Y: never when X is the base game or Creation Club content (they load first), an ESM-flagged plugin while Y is a plain one (ESMs load before plain plugins), or one of Y's masters. Otherwise the fix is a patch made for both, a previs/precombine pack that covers Y (such as PRP), or regenerating the data with Y loaded. The summary lists such plugins separately ("which load before it by design").

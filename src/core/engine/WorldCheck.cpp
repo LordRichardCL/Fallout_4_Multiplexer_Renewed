@@ -42,6 +42,7 @@ bool assetExists(const Session& s, const std::string& normalized)
 struct CellLists {
     std::vector<uint32_t> meshes;
     std::set<FormKey> precombined; // XCRI references
+    std::vector<std::pair<uint32_t, FormKey>> pairs; // XCRI (mesh, reference) pairs, sorted
     std::set<FormKey> previs;      // XPRI references
     FormKey visCell;               // RVIS: the cell whose previs file holds this one (itself when absent)
     bool hasRvis = false;          // RVIS names a cell (an exterior cell in a 3x3 block's previs file)
@@ -61,8 +62,12 @@ CellLists readCellLists(Session& session, const RecordInstance& inst, FormKey ce
             l.meshes.push_back(loadLE<uint32_t>(x->data.data() + 8 + 4 * size_t(i)));
         // Then (reference, mesh ID) pairs.
         for (size_t at = meshEnd; at + 8 <= x->data.size(); at += 8)
-            if (const uint32_t raw = loadLE<uint32_t>(x->data.data() + at); raw)
-                l.precombined.insert(session.resolve(plugin, raw));
+            if (const uint32_t raw = loadLE<uint32_t>(x->data.data() + at); raw) {
+                const FormKey ref = session.resolve(plugin, raw);
+                l.precombined.insert(ref);
+                l.pairs.emplace_back(loadLE<uint32_t>(x->data.data() + at + 4), ref);
+            }
+        std::sort(l.pairs.begin(), l.pairs.end());
     }
     if (const auto* x = rec.find(Signature("XPRI"))) {
         l.hasPrevis = x->data.size() >= 4;
@@ -145,6 +150,8 @@ const char* worldFindingKindName(WorldFinding::Kind k)
     case WorldFinding::Kind::PrecombinesDropped: return "Precombines dropped";
     case WorldFinding::Kind::PrevisDropped: return "Previs dropped";
     case WorldFinding::Kind::PrevisClusterChanged: return "Previs cluster link changed";
+    case WorldFinding::Kind::PrecombineMeshOverwritten: return "Precombined mesh from another mod";
+    case WorldFinding::Kind::PrecombineListMismatch: return "Precombine list differs from its meshes";
     }
     return "";
 }
@@ -243,6 +250,7 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
     };
     std::map<std::string, std::vector<std::string>> missingClusterFiles; // previs file -> cells needing it
     std::vector<ClusterFile> clusterOrder;
+    std::set<FormKey> overwrittenCells; // reported as PrecombineMeshOverwritten
     progress.stage("Checking cells' precombined meshes and previs files");
     size_t done = 0;
     for (uint32_t gi : cellGroups) {
@@ -276,12 +284,46 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                 const std::string origin = session.pluginName(w.key.origin);
                 const std::string folder = iequals(origin, "Fallout4.esm") ? std::string() : origin + "\\";
                 std::vector<std::string> missing;
+                // The cell's own mod ships a mesh, but another mod's copy wins.
+                const std::string ownMod = session.plugins[w.plugin].sourceMod;
+                size_t overwritten = 0;
+                std::string overMod, overExample;
                 for (uint32_t m : l.meshes) {
                     ++r.meshesChecked;
                     const std::string path = normalizeAssetPath("meshes\\precombined\\" + folder + hex8(w.key.objectId) +
                                                                 "_" + hex8(m) + "_oc.nif");
                     if (!assetExists(session, path))
                         missing.push_back(path);
+                    else if (const auto* a = session.assets.find(path); a && a->conflicting() && !ownMod.empty()) {
+                        const std::string& top = session.assets.modName(a->winner());
+                        if (top != ownMod && std::any_of(a->sources.begin(), a->sources.end(), [&](const AssetSource& s) {
+                                return session.assets.modName(s) == ownMod;
+                            })) {
+                            if (!overwritten++) {
+                                overMod = top;
+                                overExample = path;
+                            }
+                        }
+                    }
+                }
+                if (overwritten) {
+                    const bool base = session.plugins[w.plugin].baseGame || session.plugins[w.plugin].creationClub;
+                    WorldFinding f;
+                    f.kind = WorldFinding::Kind::PrecombineMeshOverwritten;
+                    f.risk = base ? WorldFinding::Risk::Note : WorldFinding::Risk::Crash;
+                    f.cell = f.record = w.key;
+                    f.cellLabel = f.recordLabel = cellLabel;
+                    f.plugin = winner; // the other mod is named in the text: it is a mod, not a plugin to load after
+                    f.problem = winner + " (from " + ownMod + ") wins this cell and its mod ships the precombined meshes "
+                                "its record lists, but " + overMod + "'s copies win " + std::to_string(overwritten) +
+                                " of the " + std::to_string(l.meshes.size()) + " (e.g. " + overExample + "): " +
+                                (base ? "a mod replacing the game's own meshes without changing the cell, fine when "
+                                        "they are optimised copies of the same meshes"
+                                      : "meshes made for another version of the cell can crash the game when it loads");
+                    f.fix = "In the mod manager, let " + ownMod + "'s precombined meshes win over " + overMod +
+                            "'s (or hide " + overMod + "'s copies for this cell), or use a previs patch made for both";
+                    r.findings.push_back(std::move(f));
+                    overwrittenCells.insert(w.key);
                 }
                 if (!missing.empty()) {
                     WorldFinding f;
@@ -520,6 +562,63 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                     fixFor(f, w.plugin, "cell's previs");
                     r.findings.push_back(std::move(f));
                 }
+            }
+        }
+        // The winner's list for a mesh against the version the installed mesh was made for: the last version from
+        // the mod providing the file that lists it.
+        if (r.assetsChecked && !l.meshes.empty() && !overwrittenCells.count(w.key)) {
+            const std::string winnerMod = session.plugins[w.plugin].sourceMod;
+            const std::string origin = session.pluginName(w.key.origin);
+            const std::string folder = iequals(origin, "Fallout4.esm") ? std::string() : origin + "\\";
+            auto refsOf = [](const CellLists& c, uint32_t m) {
+                std::vector<FormKey> v;
+                for (const auto& [mesh, ref] : c.pairs) // sorted: the refs come out in order
+                    if (mesh == m)
+                        v.push_back(ref);
+                return v;
+            };
+            size_t differ = 0;
+            int maker = -1;
+            std::string example;
+            for (uint32_t m : l.meshes) {
+                const std::string provider = providerOf(
+                    session, normalizeAssetPath("meshes\\precombined\\" + folder + hex8(w.key.objectId) + "_" +
+                                                hex8(m) + "_oc.nif"));
+                if (provider.empty() || provider == winnerMod)
+                    continue;
+                int made = -1;
+                for (int i = 0; i + 1 < int(inst.size()); ++i)
+                    if (session.plugins[inst[size_t(i)].plugin].sourceMod == provider &&
+                        std::find(chain[size_t(i)].meshes.begin(), chain[size_t(i)].meshes.end(), m) !=
+                            chain[size_t(i)].meshes.end())
+                        made = i;
+                if (made < 0)
+                    continue;
+                const auto mine = refsOf(l, m), theirs = refsOf(chain[size_t(made)], m);
+                if (mine == theirs)
+                    continue;
+                if (!differ++) {
+                    maker = made;
+                    example = hex8(m) + ": " + std::to_string(mine.size()) + " reference(s) in " + winner + "'s list, " +
+                              std::to_string(theirs.size()) + " in " + session.pluginName(inst[size_t(made)].plugin) + "'s";
+                }
+            }
+            if (differ) {
+                WorldFinding f;
+                f.kind = WorldFinding::Kind::PrecombineListMismatch;
+                f.risk = WorldFinding::Risk::Crash;
+                f.cell = f.record = w.key;
+                f.cellLabel = f.recordLabel = cellLabel;
+                f.plugin = winner;
+                const auto& made = session.plugins[inst[size_t(maker)].plugin];
+                f.maker = made.name;
+                f.problem = winner + " wins this cell with a precombine list that pairs " + std::to_string(differ) +
+                            " of its " + std::to_string(l.meshes.size()) + " meshes with other references than " +
+                            made.name + " (from " + made.sourceMod + "), whose meshes are the ones installed (e.g. mesh " +
+                            example + "): the game loads those meshes with " + winner +
+                            "'s list, which can crash it when the cell loads";
+                fixFor(f, w.plugin, "cell's precombines");
+                r.findings.push_back(std::move(f));
             }
         }
         // Precombines made stale by a later plugin.
@@ -783,7 +882,11 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         else if (has(WorldFinding::Kind::MissingPrecombinedMesh) || has(WorldFinding::Kind::MissingPrevisFile))
             act.push_back("likely nothing to do: the files it does not ship are for test cells or previs blocks it "
                           "made that way");
-        if (has(WorldFinding::Kind::PrevisWrongMasters) || has(WorldFinding::Kind::StalePrecombine) ||
+        if (has(WorldFinding::Kind::PrecombineMeshOverwritten))
+            act.push_back("in the mod manager, let its mod's precombined meshes win over the other mod's copies "
+                          "(each finding names it), or use a previs patch made for both");
+        if (has(WorldFinding::Kind::PrecombineListMismatch) || has(WorldFinding::Kind::PrevisWrongMasters) ||
+            has(WorldFinding::Kind::StalePrecombine) ||
             has(WorldFinding::Kind::PrevisClusterChanged) || has(WorldFinding::Kind::PrecombinesDropped) ||
             has(WorldFinding::Kind::PrevisDropped))
         {

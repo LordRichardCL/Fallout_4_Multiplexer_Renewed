@@ -33,6 +33,11 @@ struct CrashReport;
 //    plugin added them (the cell loads slower).
 //  - Exterior previs clusters: an exterior cell's previs lives in its 3x3 block's file (RVIS); a winning record
 //    that changes or removes that link, or a cluster file that is not installed.
+//  - Precombined meshes from another mod: the mod of the winning cell record ships the meshes its list names,
+//    but another mod's copies of those files win (mod manager order); or the winning record lists, for a mesh,
+//    other references than the version of the cell the installed mesh was made for (the mod providing the
+//    file). Either way the game loads meshes that do not match the record, which can crash it as the cell loads
+//    (in BGSCombinedCellGeometryDB). A plain Data folder does not tell mods apart, so neither is reported there.
 //  - Deleted navmeshes are checked for what still names them (the navmesh index, other navmeshes' edges, door
 //    links in the same cell).
 // byPlugin sums it up per plugin responsible, with the action to take.
@@ -49,6 +54,8 @@ struct WorldFinding {
         PrecombinesDropped, // the winning cell record drops precombines an earlier plugin added
         PrevisDropped,      // ... or previs data
         PrevisClusterChanged, // an exterior cell's link to its 3x3 block's previs file (RVIS) changed or removed
+        PrecombineMeshOverwritten, // the cell's own mod ships its precombined meshes, but another mod's copies win
+        PrecombineListMismatch,    // the winner pairs a mesh with other references than the version it was made for
     };
     enum class Risk { Crash, Visual, Note };
     Kind kind = Kind::DeletedReference;

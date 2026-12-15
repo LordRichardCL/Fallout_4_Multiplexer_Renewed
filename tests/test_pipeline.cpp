@@ -7662,24 +7662,36 @@ TEST(precombine_crash_names_the_cell_winner_and_mesh_mod)
     auto profile = inst / "profiles" / "Default";
     std::filesystem::create_directories(data);
     std::filesystem::create_directories(root / "ini");
-    auto xcri = [](uint32_t mesh) {
+    auto xcri = [](uint32_t mesh, std::vector<uint32_t> refs = {}) {
         std::vector<uint8_t> b;
         auto put = [&](uint32_t v) { for (int i = 0; i < 4; ++i) b.push_back(uint8_t(v >> (8 * i))); };
         put(1);
-        put(0);
+        put(uint32_t(refs.size()));
         put(mesh);
+        for (auto r : refs) {
+            put(r);
+            put(mesh);
+        }
         return raw("XCRI", b);
     };
-    writePlugin(data / "Fallout4.esm", {}, {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x11110000)})}, ESM);
+    // A second cell: Previs Pack's mesh pairs two references, Settlement's winning record one (and Settlement
+    // ships no mesh for it).
+    writePlugin(data / "Fallout4.esm", {},
+                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x11110000)}),
+                 record("CELL", 0x0000E500, {zs("EDID", "ListCell"), xcri(0x22220000, {0x0000E501, 0x0000E502})})},
+                ESM);
     auto mod = [&](const std::string& name) {
         std::filesystem::create_directories(inst / "mods" / name);
         return inst / "mods" / name;
     };
     writePlugin(mod("Previs Pack") / "PrevisPack.esp", {"Fallout4.esm"},
-                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x135B94FB)})});
+                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x135B94FB)}),
+                 record("CELL", 0x0000E500, {zs("EDID", "ListCell"), xcri(0x2222, {0x0000E501, 0x0000E502})})});
+    writeFile(mod("Previs Pack") / "Meshes" / "Precombined" / "0000E500_00002222_OC.nif", "nif");
     writeFile(mod("Previs Pack") / "Meshes" / "Precombined" / "0000E4CD_135B94FB_OC.nif", "nif");
     writePlugin(mod("Settlement") / "Settlement.esp", {"Fallout4.esm"},
-                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x135B94FB)})});
+                {record("CELL", 0x0000E4CD, {zs("EDID", "BigCell"), xcri(0x135B94FB)}),
+                 record("CELL", 0x0000E500, {zs("EDID", "ListCell"), xcri(0x2222, {0x0000E501})})});
     writeFile(mod("Settlement") / "Meshes" / "Precombined" / "0000E4CD_135B94FB_OC.nif", "nif");
     writeFile(inst / "ModOrganizer.ini", "[General]\ngamePath=@ByteArray(" + pathToUtf8(root / "Game") +
                                              ")\nselected_profile=@ByteArray(Default)\n[Settings]\n");
@@ -7705,6 +7717,42 @@ TEST(precombine_crash_names_the_cell_winner_and_mesh_mod)
     CHECK(text.find("The mesh comes from Previs Pack, made for its own version of the cell, but Settlement.esp wins") !=
           std::string::npos);
     CHECK(text.find("Run Diagnostics -> Check Cells") != std::string::npos);
+
+    // Check Cells over the whole load order: Settlement ships BigCell's mesh but Previs Pack's copy wins, and
+    // Settlement's ListCell record pairs the installed mesh with other references than Previs Pack's.
+    const auto world = checkWorld(p.session());
+    auto ofKind = [&](const WorldCheckResult& w, WorldFinding::Kind k) {
+        std::vector<const WorldFinding*> v;
+        for (const auto& f : w.findings)
+            if (f.kind == k)
+                v.push_back(&f);
+        return v;
+    };
+    const auto over = ofKind(world, WorldFinding::Kind::PrecombineMeshOverwritten);
+    CHECK_EQ(over.size(), size_t(1));
+    if (!over.empty()) {
+        CHECK(over[0]->risk == WorldFinding::Risk::Crash);
+        CHECK_EQ(over[0]->plugin, std::string("Settlement.esp"));
+        CHECK(over[0]->cellLabel.find("BigCell") != std::string::npos);
+        CHECK(over[0]->problem.find("but Previs Pack's copies win 1 of the 1") != std::string::npos);
+        CHECK(over[0]->fix.find("let Settlement's precombined meshes win over Previs Pack's") != std::string::npos);
+    }
+    const auto list = ofKind(world, WorldFinding::Kind::PrecombineListMismatch);
+    CHECK_EQ(list.size(), size_t(1));
+    if (!list.empty()) {
+        CHECK(list[0]->risk == WorldFinding::Risk::Crash);
+        CHECK_EQ(list[0]->plugin, std::string("Settlement.esp"));
+        CHECK_EQ(list[0]->maker, std::string("PrevisPack.esp"));
+        CHECK(list[0]->cellLabel.find("ListCell") != std::string::npos);
+        CHECK(list[0]->problem.find("pairs 1 of its 1 meshes with other references than PrevisPack.esp (from Previs Pack)") !=
+              std::string::npos);
+        CHECK(list[0]->problem.find("1 reference(s) in Settlement.esp's list, 2 in PrevisPack.esp's") != std::string::npos);
+        CHECK(list[0]->fix.find("Load PrevisPack.esp after Settlement.esp") != std::string::npos);
+    }
+    CHECK_EQ(world.crashRisks(), size_t(2));
+    // The crash reading adds the cell's findings.
+    CHECK(precombineCrashCheck(p.session(), crash, &world).find("[Crash risk] Precombined mesh from another mod") !=
+          std::string::npos);
 
     // The mesh in a mod with no plugin for the cell, overwriting the winner's.
     writeFile(profile / "modlist.txt", "+Meshes Only\n+Previs Pack\n+Settlement\n");
