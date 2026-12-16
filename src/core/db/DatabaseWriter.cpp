@@ -214,6 +214,237 @@ void DatabaseWriter::updatePlugins(const Session& session)
     tx.commit();
 }
 
+namespace {
+
+struct Null {};
+
+// Every row the scan writes (Forms, Records, OverrideChains, Archives, Assets, AssetSources, NameReferences) and
+// the scan's meta values, in the order written, given to `out`: DatabaseWriter::writeScan writes them,
+// scanContentHash hashes them. One list for both, so the hash covers exactly what is written.
+template <class Rows>
+void scanRows(const Session& session, Rows& out, ProgressSink& progress)
+{
+    // Records: everything compilable plus every instance in an override chain.
+    size_t n = 0;
+    for (const auto& g : session.groups) {
+        auto inst = session.instances(g);
+        bool compilable = session.defs.isCompilable(inst[0].signature);
+        bool overridden = inst.size() > 1;
+        if ((++n & 0xFFFF) == 0)
+            progress.progress(n, session.groups.size(), "records");
+        if (!compilable && !overridden)
+            continue;
+        const auto& first = inst[0];
+        std::string fid = session.loadOrderFormId(first.key);
+        std::string_view edid;
+        for (size_t i = inst.size(); i-- > 0;)
+            if (inst[i].editorId) {
+                edid = session.strings.get(inst[i].editorId);
+                break;
+            }
+        out.form(first.key.origin, first.key.objectId, fid, first.signature.str(), edid, inst.back().plugin);
+        for (size_t i = 0; i < inst.size(); ++i) {
+            const auto& r = inst[i];
+            const char* kind = r.plugin == r.key.origin ? "New" : (i == 0 ? "Injected" : "Override");
+            int64_t id = out.record(r.plugin, r.signature.str(), r.key.origin, r.key.objectId, fid, r.rawFormId,
+                                    session.strings.get(r.editorId), r.flags, r.dataSize, r.offset, kind,
+                                    i + 1 == inst.size() ? 1 : 0);
+            if (overridden)
+                out.chain(r.key.origin, r.key.objectId, static_cast<int>(i), r.plugin, id);
+        }
+    }
+
+    // Archives and assets.
+    const auto& assets = session.assets;
+    for (uint32_t i = 0; i < assets.archives.size(); ++i) {
+        const auto& a = assets.archives[i];
+        const auto version = a.archive ? a.archive->version() : 0u;
+        const auto files = a.archive ? static_cast<uint64_t>(a.archive->entries().size()) : uint64_t{0};
+        const char* type = a.archive ? (a.archive->type() == Ba2Type::General ? "General" : "Textures") : "Unreadable";
+        const std::string path = a.archive ? pathToUtf8(a.archive->path()) : std::string();
+        if (a.owner == kInvalidPlugin)
+            out.archive(i, a.name, a.modName, Null{}, a.loadSequence, type, version, files, path);
+        else
+            out.archive(i, a.name, a.modName, a.owner, a.loadSequence, type, version, files, path);
+    }
+    auto physical = [&](const AssetSource& s) -> std::string {
+        if (s.archive != kLooseFile) {
+            const auto& a = assets.archives[s.archive];
+            return a.archive ? pathToUtf8(a.archive->path()) : a.name;
+        }
+        return pathToUtf8(session.vfs.physicalPath(session.vfs.files()[s.entry], s.slot));
+    };
+    for (uint32_t i = 0; i < assets.entries.size(); ++i) {
+        const auto& e = assets.entries[i];
+        const auto& w = e.winner();
+        bool loose = w.archive == kLooseFile;
+        const char* reason;
+        if (e.sources.size() == 1)
+            reason = "Only source";
+        else if (loose)
+            reason = e.sources[e.sources.size() - 2].archive == kLooseFile
+                         ? "Highest priority mod providing a loose file"
+                         : "Loose files override archives";
+        else
+            reason = "Archive loaded last";
+        out.asset(i, assets.path(e), assetTypeName(e.type), static_cast<uint32_t>(e.sources.size()), assets.modName(w),
+                  loose ? "Loose" : "Archive", loose ? std::string() : assets.archives[w.archive].name, w.size,
+                  physical(w), reason);
+        if (e.sources.size() > 1) {
+            for (size_t s = 0; s < e.sources.size(); ++s) {
+                const auto& v = e.sources[s];
+                bool l = v.archive == kLooseFile;
+                out.source(i, static_cast<int>(s), assets.modName(v), l ? "Loose" : "Archive",
+                           l ? std::string() : assets.archives[v.archive].name, physical(v), v.size, v.priority,
+                           s + 1 == e.sources.size() ? 1 : 0);
+            }
+        }
+        if ((i & 0xFFFF) == 0)
+            progress.progress(i, assets.entries.size(), "assets");
+    }
+
+    for (const auto& r : session.nameReferences)
+        out.nameReference(r.plugin, r.assetPath, r.source, referenceKindName(r.kind), r.format, r.text, r.context,
+                          r.location, referenceClassName(r.cls), r.reason);
+
+    out.meta("game_path", pathToUtf8(session.install.gamePath));
+    const auto now = slotsNow(session);
+    out.meta("slots_full_now", std::to_string(now.full));
+    out.meta("slots_light_now", std::to_string(now.light));
+    out.meta("install_kind", installKindName(session.install.config.kind));
+    out.meta("game_version", session.install.gameVersion);
+    out.meta("runtime_profile", session.defs.profileName());
+    out.meta("mods_enabled", std::to_string(session.install.enabledModCount()));
+    out.meta("total_records", std::to_string(session.records.size()));
+    out.meta("unique_forms", std::to_string(session.groups.size()));
+    out.meta("archive_count", std::to_string(assets.archives.size()));
+    out.meta("asset_count", std::to_string(assets.entries.size()));
+    out.meta("loose_file_count", std::to_string(assets.looseFileCount()));
+    out.meta("asset_conflicts", std::to_string(assets.conflictCount()));
+}
+
+// Binds a row's values to a prepared statement, in order, and runs it.
+class RowStatement {
+public:
+    explicit RowStatement(Statement st) : st_(std::move(st)) {}
+    template <class... Args>
+    void run(const Args&... args)
+    {
+        int i = 0;
+        (bindOne(++i, args), ...);
+        st_.run();
+    }
+
+private:
+    void bindOne(int i, Null) { st_.bindNull(i); }
+    template <class T>
+    void bindOne(int i, const T& v)
+    {
+        st_.bind(i, v);
+    }
+    Statement st_;
+};
+
+class ScanWriter {
+public:
+    ScanWriter(Database& db, DatabaseWriter& writer)
+        : db_(db), writer_(writer),
+          form_(db.prepare("INSERT OR REPLACE INTO Forms(origin_plugin_id, object_id, form_id, signature, editor_id, "
+                           "winner_plugin_id) VALUES(?,?,?,?,?,?)")),
+          record_(db.prepare("INSERT INTO Records(plugin_id, signature, origin_plugin_id, object_id, form_id, "
+                             "raw_form_id, editor_id, flags, data_size, file_offset, kind, is_winner) "
+                             "VALUES(?,?,?,?,?,?,?,?,?,?,?,?)")),
+          chain_(db.prepare("INSERT INTO OverrideChains(origin_plugin_id, object_id, position, plugin_id, record_id) "
+                            "VALUES(?,?,?,?,?)")),
+          archive_(db.prepare("INSERT INTO Archives(id, name, mod_name, owner_plugin_id, load_sequence, type, version, "
+                              "file_count, path) VALUES(?,?,?,?,?,?,?,?,?)")),
+          asset_(db.prepare("INSERT INTO Assets(id, path, asset_type, source_count, winner_mod, winner_kind, "
+                            "winner_archive, winner_size, winner_physical, reason) VALUES(?,?,?,?,?,?,?,?,?,?)")),
+          source_(db.prepare("INSERT INTO AssetSources(asset_id, position, mod_name, kind, archive, physical, size, "
+                             "priority, is_winner) VALUES(?,?,?,?,?,?,?,?,?)")),
+          nameReference_(db.prepare("INSERT INTO NameReferences(plugin_id, asset_path, source, kind, format, text, "
+                                    "context, location, class, reason) VALUES(?,?,?,?,?,?,?,?,?,?)"))
+    {
+    }
+    template <class... A> void form(const A&... a) { form_.run(a...); }
+    template <class... A> int64_t record(const A&... a)
+    {
+        record_.run(a...);
+        return db_.lastInsertId();
+    }
+    template <class... A> void chain(const A&... a) { chain_.run(a...); }
+    template <class... A> void archive(const A&... a) { archive_.run(a...); }
+    template <class... A> void asset(const A&... a) { asset_.run(a...); }
+    template <class... A> void source(const A&... a) { source_.run(a...); }
+    template <class... A> void nameReference(const A&... a) { nameReference_.run(a...); }
+    // After the tables are complete (meta is outside the bulk write's transaction).
+    void meta(std::string key, std::string value) { meta_.emplace_back(std::move(key), std::move(value)); }
+    void writeMeta()
+    {
+        for (const auto& [k, v] : meta_)
+            writer_.setMeta(k, v);
+    }
+
+private:
+    Database& db_;
+    DatabaseWriter& writer_;
+    RowStatement form_, record_, chain_, archive_, asset_, source_, nameReference_;
+    std::vector<std::pair<std::string, std::string>> meta_;
+};
+
+class ScanHasher {
+public:
+    template <class... A> void form(const A&... a) { row('F', a...); }
+    template <class... A> int64_t record(const A&... a)
+    {
+        row('R', a...);
+        return ++records_; // the row id, in the order written
+    }
+    template <class... A> void chain(const A&... a) { row('C', a...); }
+    template <class... A> void archive(const A&... a) { row('A', a...); }
+    template <class... A> void asset(const A&... a) { row('S', a...); }
+    template <class... A> void source(const A&... a) { row('O', a...); }
+    template <class... A> void nameReference(const A&... a) { row('N', a...); }
+    void meta(const std::string& key, const std::string& value) { row('M', key, value); }
+    uint64_t value() const { return h_; }
+
+private:
+    template <class... A>
+    void row(char table, const A&... a)
+    {
+        add(&table, 1);
+        (one(a), ...);
+    }
+    void add(const void* p, size_t n) { h_ = fnv1a64(p, n, h_); }
+    void one(Null) { add("\0N", 2); }
+    void one(std::string_view v)
+    {
+        const uint64_t n = v.size();
+        add(&n, sizeof(n));
+        add(v.data(), v.size());
+    }
+    void one(const std::string& v) { one(std::string_view(v)); }
+    void one(const char* v) { one(std::string_view(v)); }
+    template <class T>
+        requires std::is_arithmetic_v<T>
+    void one(T v)
+    {
+        const int64_t x = static_cast<int64_t>(v); // as SQLite stores it
+        add(&x, sizeof(x));
+    }
+    uint64_t h_ = 0xcbf29ce484222325ULL;
+    int64_t records_ = 0;
+};
+
+} // namespace
+
+uint64_t DatabaseWriter::scanContentHash(const Session& session)
+{
+    ScanHasher h;
+    scanRows(session, h, nullProgress());
+    return h.value();
+}
+
 void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress)
 {
     progress.stage("Writing scan results");
@@ -231,153 +462,8 @@ void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress)
     BulkWrite bulk(db_, {"Assets", "AssetSources"});
     writePlugins(session);
 
-    // Records: everything compilable plus every instance in an override chain.
-    auto rec = db_.prepare("INSERT INTO Records(plugin_id, signature, origin_plugin_id, object_id, form_id, raw_form_id, "
-                           "editor_id, flags, data_size, file_offset, kind, is_winner) VALUES(?,?,?,?,?,?,?,?,?,?,?,?)");
-    auto chain = db_.prepare(
-        "INSERT INTO OverrideChains(origin_plugin_id, object_id, position, plugin_id, record_id) VALUES(?,?,?,?,?)");
-    auto form = db_.prepare("INSERT OR REPLACE INTO Forms(origin_plugin_id, object_id, form_id, signature, editor_id, "
-                            "winner_plugin_id) VALUES(?,?,?,?,?,?)");
-    size_t n = 0;
-    for (const auto& g : session.groups) {
-        auto inst = session.instances(g);
-        bool compilable = session.defs.isCompilable(inst[0].signature);
-        bool overridden = inst.size() > 1;
-        if ((++n & 0xFFFF) == 0)
-            progress.progress(n, session.groups.size(), "records");
-        if (!compilable && !overridden)
-            continue;
-        const auto& first = inst[0];
-        std::string fid = session.loadOrderFormId(first.key);
-        std::string edid;
-        for (size_t i = inst.size(); i-- > 0;)
-            if (inst[i].editorId) {
-                edid = session.strings.get(inst[i].editorId);
-                break;
-            }
-        form.bind(1, first.key.origin)
-            .bind(2, first.key.objectId)
-            .bind(3, fid)
-            .bind(4, first.signature.str())
-            .bind(5, edid)
-            .bind(6, inst.back().plugin);
-        form.run();
-        for (size_t i = 0; i < inst.size(); ++i) {
-            const auto& r = inst[i];
-            const char* kind = r.plugin == r.key.origin ? "New" : (i == 0 ? "Injected" : "Override");
-            rec.bind(1, r.plugin)
-                .bind(2, r.signature.str())
-                .bind(3, r.key.origin)
-                .bind(4, r.key.objectId)
-                .bind(5, fid)
-                .bind(6, r.rawFormId)
-                .bind(7, session.strings.get(r.editorId))
-                .bind(8, r.flags)
-                .bind(9, r.dataSize)
-                .bind(10, r.offset)
-                .bind(11, kind)
-                .bind(12, i + 1 == inst.size() ? 1 : 0);
-            rec.run();
-            int64_t id = db_.lastInsertId();
-            if (overridden) {
-                chain.bind(1, r.key.origin)
-                    .bind(2, r.key.objectId)
-                    .bind(3, static_cast<int>(i))
-                    .bind(4, r.plugin)
-                    .bind(5, id);
-                chain.run();
-            }
-        }
-    }
-
-    // Archives and assets.
-    auto ar = db_.prepare("INSERT INTO Archives(id, name, mod_name, owner_plugin_id, load_sequence, type, version, "
-                          "file_count, path) VALUES(?,?,?,?,?,?,?,?,?)");
-    const auto& assets = session.assets;
-    for (uint32_t i = 0; i < assets.archives.size(); ++i) {
-        const auto& a = assets.archives[i];
-        ar.bind(1, i).bind(2, a.name).bind(3, a.modName);
-        if (a.owner == kInvalidPlugin)
-            ar.bindNull(4);
-        else
-            ar.bind(4, a.owner);
-        ar.bind(5, a.loadSequence)
-            .bind(6, a.archive ? (a.archive->type() == Ba2Type::General ? "General" : "Textures") : "Unreadable")
-            .bind(7, a.archive ? a.archive->version() : 0u)
-            .bind(8, a.archive ? static_cast<uint64_t>(a.archive->entries().size()) : uint64_t{0})
-            .bind(9, a.archive ? pathToUtf8(a.archive->path()) : std::string());
-        ar.run();
-    }
-
-    auto as = db_.prepare("INSERT INTO Assets(id, path, asset_type, source_count, winner_mod, winner_kind, "
-                          "winner_archive, winner_size, winner_physical, reason) VALUES(?,?,?,?,?,?,?,?,?,?)");
-    auto src = db_.prepare("INSERT INTO AssetSources(asset_id, position, mod_name, kind, archive, physical, size, "
-                           "priority, is_winner) VALUES(?,?,?,?,?,?,?,?,?)");
-    auto physical = [&](const AssetSource& s) -> std::string {
-        if (s.archive != kLooseFile) {
-            const auto& a = assets.archives[s.archive];
-            return a.archive ? pathToUtf8(a.archive->path()) : a.name;
-        }
-        return pathToUtf8(session.vfs.physicalPath(session.vfs.files()[s.entry], s.slot));
-    };
-    for (uint32_t i = 0; i < assets.entries.size(); ++i) {
-        const auto& e = assets.entries[i];
-        const auto& w = e.winner();
-        bool loose = w.archive == kLooseFile;
-        std::string reason;
-        if (e.sources.size() == 1)
-            reason = "Only source";
-        else if (loose)
-            reason = e.sources[e.sources.size() - 2].archive == kLooseFile
-                         ? "Highest priority mod providing a loose file"
-                         : "Loose files override archives";
-        else
-            reason = "Archive loaded last";
-        as.bind(1, i)
-            .bind(2, assets.path(e))
-            .bind(3, assetTypeName(e.type))
-            .bind(4, static_cast<uint32_t>(e.sources.size()))
-            .bind(5, assets.modName(w))
-            .bind(6, loose ? "Loose" : "Archive")
-            .bind(7, loose ? std::string() : assets.archives[w.archive].name)
-            .bind(8, w.size)
-            .bind(9, physical(w))
-            .bind(10, reason);
-        as.run();
-        if (e.sources.size() > 1) {
-            for (size_t s = 0; s < e.sources.size(); ++s) {
-                const auto& v = e.sources[s];
-                bool l = v.archive == kLooseFile;
-                src.bind(1, i)
-                    .bind(2, static_cast<int>(s))
-                    .bind(3, assets.modName(v))
-                    .bind(4, l ? "Loose" : "Archive")
-                    .bind(5, l ? std::string() : assets.archives[v.archive].name)
-                    .bind(6, physical(v))
-                    .bind(7, v.size)
-                    .bind(8, v.priority)
-                    .bind(9, s + 1 == e.sources.size() ? 1 : 0);
-                src.run();
-            }
-        }
-        if ((i & 0xFFFF) == 0)
-            progress.progress(i, assets.entries.size(), "assets");
-    }
-
-    auto nr = db_.prepare("INSERT INTO NameReferences(plugin_id, asset_path, source, kind, format, text, context, "
-                          "location, class, reason) VALUES(?,?,?,?,?,?,?,?,?,?)");
-    for (const auto& r : session.nameReferences)
-        nr.bind(1, r.plugin)
-            .bind(2, r.assetPath)
-            .bind(3, r.source)
-            .bind(4, referenceKindName(r.kind))
-            .bind(5, r.format)
-            .bind(6, r.text)
-            .bind(7, r.context)
-            .bind(8, r.location)
-            .bind(9, referenceClassName(r.cls))
-            .bind(10, r.reason)
-            .run();
+    ScanWriter out(db_, *this);
+    scanRows(session, out, progress);
 
     // No Editor ID indexes: the app searches Editor IDs by substring (LIKE '%...%'), which no index serves, and
     // the Forms lookup by Editor ID or FormID scans either way; building them cost a second per million rows.
@@ -386,24 +472,9 @@ void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress)
              "CREATE INDEX IF NOT EXISTS idx_chains_key ON OverrideChains(origin_plugin_id, object_id);");
     bulk.finish();
     tx.commit();
-    setMeta("game_path", pathToUtf8(session.install.gamePath));
-    {
-        const auto now = slotsNow(session);
-        setMeta("slots_full_now", std::to_string(now.full));
-        setMeta("slots_light_now", std::to_string(now.light));
-        setMeta("slots_full_after", ""); // until the next compile
-        setMeta("slots_light_after", "");
-    }
-    setMeta("install_kind", installKindName(session.install.config.kind));
-    setMeta("game_version", session.install.gameVersion);
-    setMeta("runtime_profile", session.defs.profileName());
-    setMeta("mods_enabled", std::to_string(session.install.enabledModCount()));
-    setMeta("total_records", std::to_string(session.records.size()));
-    setMeta("unique_forms", std::to_string(session.groups.size()));
-    setMeta("archive_count", std::to_string(assets.archives.size()));
-    setMeta("asset_count", std::to_string(assets.entries.size()));
-    setMeta("loose_file_count", std::to_string(assets.looseFileCount()));
-    setMeta("asset_conflicts", std::to_string(assets.conflictCount()));
+    out.writeMeta();
+    setMeta("slots_full_after", ""); // until the next compile
+    setMeta("slots_light_after", "");
     db_.exec("PRAGMA cache_size=-2000");
 }
 

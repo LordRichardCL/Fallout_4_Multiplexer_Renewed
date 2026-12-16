@@ -6,20 +6,34 @@
 # listed nor a boundary stops the build: add the file (when its code can change the result) or a boundary
 # (when it cannot, with the reason).
 
-# Every component: reading plugins and records, the record definitions, the session, the cache store itself.
+# Every component: reading plugins and records, the record definitions, the session, what the cache stores and
+# how its entries are keyed (CacheCodec).
+# Listed file by file (not every file in esp/ and util/), so an app update that changes only what the cached work
+# never runs (logging, the version, zip packages, file replacement, writing plugins) keeps the cache.
 set(FO4MX_CACHE_COMMON
-    "esp/*.cpp" "esp/*.hpp" "esp/*.inc" "esp/*.inl" "util/*.cpp" "util/*.hpp"
+    esp/FieldDecoder.cpp esp/FieldDecoder.hpp esp/GroupLayout.cpp esp/GroupLayout.hpp esp/FieldValues.cpp esp/FieldValues.hpp esp/FormId.hpp
+    esp/PluginFile.cpp esp/PluginFile.hpp esp/PluginHeader.cpp esp/PluginHeader.hpp
+    esp/Record.cpp esp/Record.hpp esp/RecordCatalogue.cpp esp/RecordCatalogue.hpp
+    esp/RecordDefinitions.cpp esp/RecordDefinitions.hpp esp/RecordDefinitionsBuild.hpp
+    esp/RecordLayoutsPart2.cpp esp/RecordLayoutsPart3.cpp esp/RecordValues.cpp esp/RecordValuesGenerated.inl
+    esp/RecordValuesGenerated1.cpp esp/RecordValuesGenerated2.cpp esp/RecordValuesGenerated3.cpp
+    esp/RecordValuesGenerated4.cpp esp/ValueDefinitions.inc esp/ConditionFunctions.inc
+    esp/Signature.hpp esp/StringTables.cpp esp/StringTables.hpp esp/SubrecordOrder.cpp esp/SubrecordOrder.inc
+    util/Binary.hpp util/Compression.cpp util/Compression.hpp util/Text.cpp util/Text.hpp util/StringPool.hpp
     engine/Session.cpp engine/Session.hpp
-    engine/BuildCache.cpp engine/BuildCache.hpp
+    engine/CacheCodec.cpp engine/CacheCodec.hpp
     engine/CacheVersions.cpp engine/CacheVersions.hpp
     engine/ParallelFor.hpp
-    db/Database.cpp db/Database.hpp
     ../../resources/record_catalogue.csv)
 
 # Headers Session.hpp includes for state the cached work never reads: the asset view, the virtual Data folder
 # and the records of earlier builds. Which file is read for a plugin is in every key (path, size, date and a
 # sampled hash; for chains, each plugin's name, masters and record hashes).
 set(FO4MX_CACHE_COMMON_BOUNDARIES
+    util/Progress.hpp # progress and cancelling only
+    # The cache store: SQLite tables of the encoded entries (CacheCodec), found by key. A change to how it stores
+    # them raises the formats in CacheVersions.cpp instead (a faster read or write keeps every entry).
+    engine/BuildCache.hpp db/Database.hpp
     assets/AssetIndex.hpp engine/EarlierBuilds.hpp vfs/GameInstall.hpp vfs/VirtualFileSystem.hpp)
 
 # Plugin record index (PluginScanner::indexRecords, BuildCache plugin index format).
@@ -62,9 +76,12 @@ set(FO4MX_CACHE_MERGES_BOUNDARIES
     # CompilationEngine.cpp: allocation, redirection, previs and asset checks, after the cached merge.
     engine/Redirection.hpp engine/PrevisCheck.hpp engine/Diagnosis.hpp assets/AssetScanner.hpp)
 
-# Rows the scan writes to the results database (records, assets, references...): written by many parts of the
-# core, so all of it counts. Its fingerprint replaces the app version in the scan key.
-set(FO4MX_CACHE_SCAN_TABLES "*/*.cpp" "*/*.hpp" "*/*.inc" ../../resources/record_catalogue.csv)
+# The scan's tables in the results database (records, assets, references...). They are kept while a hash of every
+# row the scan would write is unchanged (DatabaseWriter::scanContentHash, built from the same list of rows the
+# writer writes), so only the code that turns those rows into tables counts here, not the code that finds them.
+set(FO4MX_CACHE_SCAN_TABLES
+    db/DatabaseWriter.cpp db/DatabaseWriter.hpp db/Schema.hpp db/Database.cpp db/Database.hpp)
+# DatabaseWriter.hpp names the types of every stage it writes; the scan's rows come from the session alone.
 set(FO4MX_CACHE_SCAN_TABLES_NO_GUARD ON)
 
 set(FO4MX_CACHE_COMPONENTS PLUGINS EDGES CONFLICTS MERGES SCAN_TABLES)

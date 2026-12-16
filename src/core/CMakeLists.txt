@@ -67,6 +67,7 @@ add_library(fo4mx_core STATIC
     assets/AssetPreview.cpp
     assets/AssetScanner.cpp
     engine/BuildCache.cpp
+    engine/CacheCodec.cpp
     engine/AssetTracer.cpp
     engine/AutoMerger.cpp
     engine/ChangeDetector.cpp

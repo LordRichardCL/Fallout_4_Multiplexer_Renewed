@@ -372,22 +372,16 @@ void Pipeline::scan(ProgressSink& progress)
         auto since = [](std::chrono::steady_clock::time_point t) {
             return std::chrono::duration<double>(std::chrono::steady_clock::now() - t).count();
         };
-        // Fingerprint the mod space (it also decides whether the scan tables need writing again).
+        // Fingerprint the mod space (for the change report).
         auto snapshot = ChangeDetector::capture(*session_);
-        // The record, asset and reference tables hold exactly this scan when the mod space, the code that writes
-        // them (the core's fingerprint, not the app version: a build that changes nothing there keeps them) and
-        // the record definitions are what they were written for: then only the plugins are written (their
-        // eligibility can differ). About a million rows on a real load order.
-        const std::string scanKey =
-            [&] {
-                auto content = snapshot.toJson();
-                content.set("created", 0); // when it was taken is not what it holds
-                const std::string text = content.dump(0);
-                return std::to_string(fnv1a64(text.data(), text.size()));
-            }() + "|" +
-            scanTablesVersion() + "|" + std::to_string(session_->defs.fingerprint()) + "|" +
-            std::to_string(session_->records.size()) + "|" + std::to_string(session_->assets.entries.size()) + "|" +
-            std::to_string(session_->assets.archives.size()) + "|" + std::to_string(session_->nameReferences.size());
+        // The record, asset and reference tables hold exactly this scan when the rows it would write (hashed, a
+        // few seconds) and the code that writes them are what they were written with: then only the plugins are
+        // written (their eligibility can differ). About a million rows on a real load order, minutes to write, so
+        // an app update that changes nothing in them keeps them.
+        const auto hashStart = std::chrono::steady_clock::now();
+        const std::string scanKey = "rows-" + std::to_string(db::DatabaseWriter::scanContentHash(*session_)) + "|" +
+                                    scanTablesVersion() + "|" + std::to_string(session_->defs.fingerprint());
+        spdlog::info("Hashed the scan results in {:.1f}s", since(hashStart));
         if (w.meta("scan_key") == scanKey) {
             w.updatePlugins(*session_);
             spdlog::info("Scan results unchanged since the last scan: kept ({:.1f}s)", since(t0));

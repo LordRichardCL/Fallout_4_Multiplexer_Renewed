@@ -1969,14 +1969,73 @@ TEST(rescan_keeps_unchanged_scan_results_and_rewrites_changed_ones)
         p.analyse();
         CHECK(p.compile());
     }
+    // A marker the scan would not write shows whether the tables were kept or written again.
+    auto mark = [&] {
+        Pipeline p(cfg);
+        p.scan(); // the mod space as it is (kept: the tables already hold it)
+        p.database()->exec("UPDATE Records SET editor_id = 'KeptMarker' WHERE rowid = (SELECT MIN(rowid) FROM Records)");
+    };
+    auto kept = [&](Pipeline& p) {
+        return *p.database()->scalar("SELECT COUNT(*) FROM Records WHERE editor_id = 'KeptMarker'") == 1;
+    };
+    // A plugin saved again with the same records (a new date, as a mod manager's redeploy gives it): the rows
+    // are the same, so the tables are kept.
+    mark();
+    {
+        const auto file = root / "Game" / "Data" / "ModC.esp";
+        std::filesystem::last_write_time(file, std::filesystem::last_write_time(file) + std::chrono::hours(1));
+        Pipeline p(cfg);
+        p.scan();
+        CHECK(kept(p));
+    }
     // ModC gains a record: the tables are written again and hold it.
     writePlugin(root / "Game" / "Data" / "ModC.esp", {"Fallout4.esm"},
                 {record("KYWD", 0x01000900, {zs("EDID", "ModC_NewKeyword")})});
     {
         Pipeline p(cfg);
         p.scan();
+        CHECK(!kept(p));
         CHECK(*p.database()->scalar("SELECT COUNT(*) FROM Records WHERE editor_id = 'ModC_NewKeyword'") == 1);
     }
+    // The same number of records, one renamed: written again.
+    mark();
+    writePlugin(root / "Game" / "Data" / "ModC.esp", {"Fallout4.esm"},
+                {record("KYWD", 0x01000900, {zs("EDID", "ModC_RenamedKeyword")})});
+    {
+        Pipeline p(cfg);
+        p.scan();
+        CHECK(!kept(p));
+        CHECK(*p.database()->scalar("SELECT COUNT(*) FROM Records WHERE editor_id = 'ModC_RenamedKeyword'") == 1);
+    }
+}
+
+// The scan tables' key is a hash of the rows the scan writes: the same scan gives the same hash, and a change to
+// any kind of row (here a name reference and an asset) gives another.
+TEST(scan_content_hash_follows_every_kind_of_row)
+{
+    auto root = buildInstall("scan_hash");
+    auto cfg = configFor(root);
+    Pipeline p(cfg);
+    p.scan();
+    auto& s = p.session();
+    const uint64_t h = db::DatabaseWriter::scanContentHash(s);
+    CHECK_EQ(db::DatabaseWriter::scanContentHash(s), h);
+    s.nameReferences.push_back({});
+    const uint64_t withReference = db::DatabaseWriter::scanContentHash(s);
+    CHECK(withReference != h);
+    s.nameReferences.back().text = "textures\\changed.dds";
+    CHECK(db::DatabaseWriter::scanContentHash(s) != withReference);
+    s.nameReferences.pop_back();
+    CHECK_EQ(db::DatabaseWriter::scanContentHash(s), h);
+    if (!s.groups.empty()) {
+        auto& r = s.records[s.groups.front().begin];
+        r.dataSize += 1;
+        CHECK(db::DatabaseWriter::scanContentHash(s) != h);
+        r.dataSize -= 1;
+    }
+    CHECK(!s.assets.entries.empty());
+    s.assets.entries.front().sources.front().size += 1;
+    CHECK(db::DatabaseWriter::scanContentHash(s) != h);
 }
 
 // Benchmark (runs only with FO4MX_BENCH=1; FO4MX_BENCH_PLUGINS sets the count, default 1400): a generated

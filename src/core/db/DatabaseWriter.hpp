@@ -30,6 +30,9 @@ public:
     std::optional<std::string> meta(const std::string& key);
 
     void writeScan(const Session& session, ProgressSink& progress = nullProgress());
+    // Hash of every row and meta value writeScan writes for this session (a few seconds against minutes of
+    // writing): the scan tables are kept while it, and the code that writes them, are unchanged.
+    static uint64_t scanContentHash(const Session& session);
     void writeAnalysis(const Session& session, const ConflictReport& conflicts, const DependencyReport& deps,
                        ProgressSink& progress = nullProgress());
     void writeCompilation(const Session& session, const CompiledOutput& compiled);
