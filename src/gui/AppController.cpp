@@ -23,6 +23,8 @@
 #include "engine/DatabaseRecovery.hpp"
 #include "engine/SaveBackup.hpp"
 
+#include <QApplication>
+#include <QMessageBox>
 #include <QMetaObject>
 #include <QCoreApplication>
 #include <QDateTime>
@@ -907,6 +909,8 @@ void AppController::runWorldCheck()
 void AppController::runCompile()
 {
     ensurePipeline(false);
+    if (!memoryAllows("Compile"))
+        return;
     runTask("Compile", [this](ProgressSink& p) {
         bool ok = pipeline_->compile(p);
         const auto* v = pipeline_->validation();
@@ -967,10 +971,27 @@ void AppController::runCheck()
     });
 }
 
+// The last build's memory peak against what is free now: a build that runs out of memory fails late, so the
+// user is asked first.
+bool AppController::memoryAllows(const QString& what)
+{
+    const auto memory = pipeline_->memoryForecast();
+    if (memory.empty())
+        return true;
+    if (QMessageBox::warning(QApplication::activeWindow(), "Memory may run short",
+                             QString::fromStdString(memory) + "\n\n" + what + " anyway?",
+                             QMessageBox::Yes | QMessageBox::No, QMessageBox::Yes) == QMessageBox::Yes)
+        return true;
+    spdlog::info("{} not started: memory may run short", what.toStdString());
+    return false;
+}
+
 void AppController::runRebuild()
 {
     spdlog::info("Rebuild started");
     ensurePipeline(true);
+    if (!memoryAllows("Rebuild"))
+        return;
     runTask("Rebuild", [this](ProgressSink& p) {
         log::StepTimer whole("Rebuild (scan, analyse, compile and export)");
         pipeline_->scan(p);

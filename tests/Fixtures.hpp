@@ -8,6 +8,7 @@
 #include "util/Binary.hpp"
 #include "util/Text.hpp"
 
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -274,6 +275,57 @@ inline Subrecord weaponData(uint32_t ammo, uint8_t fill)
     for (size_t off : {40, 44, 73, 77, 81, 85, 89, 93, 97, 101})
         storeLE<uint32_t>(d.data() + off, 0);
     return Subrecord(Signature("DNAM"), std::move(d));
+}
+
+// A small save as the game writes it: header, a 2x1 screenshot, the plugin lists.
+inline std::vector<uint8_t> fakeSave(const std::vector<std::string>& full, const std::vector<std::string>& light,
+                              uint64_t fileTime = 0)
+{
+    std::vector<uint8_t> b;
+    auto put = [&](const void* p, size_t n) { b.insert(b.end(), (const uint8_t*)p, (const uint8_t*)p + n); };
+    auto u8 = [&](uint8_t v) { put(&v, 1); };
+    auto u16 = [&](uint16_t v) { put(&v, 2); };
+    auto u32 = [&](uint32_t v) { put(&v, 4); };
+    auto str = [&](const std::string& s) { u16(uint16_t(s.size())); put(s.data(), s.size()); };
+    put("FO4_SAVEGAME", 12);
+    const size_t sizeAt = b.size();
+    u32(0);
+    const size_t start = b.size();
+    u32(15);
+    u32(42);
+    str("Nora");
+    u32(23);
+    str("Sanctuary Hills");
+    str("1d.2h.3m");
+    str("HumanRace");
+    u16(1);
+    float f = 10.f;
+    put(&f, 4);
+    put(&f, 4);
+    uint64_t t = fileTime;
+    put(&t, 8);
+    u32(2);
+    u32(1);
+    const uint32_t header = uint32_t(b.size() - start);
+    std::memcpy(b.data() + sizeAt, &header, 4);
+    for (int i = 0; i < 8; ++i)
+        u8(0xAB); // screenshot
+    u8(68);
+    str("1.10.984.0");
+    const size_t infoAt = b.size();
+    u32(0);
+    const size_t infoStart = b.size();
+    u8(uint8_t(full.size()));
+    for (const auto& p : full)
+        str(p);
+    u16(uint16_t(light.size()));
+    for (const auto& p : light)
+        str(p);
+    const uint32_t info = uint32_t(b.size() - infoStart);
+    std::memcpy(b.data() + infoAt, &info, 4);
+    for (int i = 0; i < 40; ++i)
+        u8(0); // the file location table and the rest
+    return b;
 }
 
 } // namespace fo4mx::fixtures

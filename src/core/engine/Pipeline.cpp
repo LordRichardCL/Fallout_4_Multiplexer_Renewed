@@ -1,6 +1,7 @@
 #include "engine/Pipeline.hpp"
 #include "util/BackgroundFree.hpp"
 #include "util/Log.hpp"
+#include "diagnostics/SaveGame.hpp"
 #include "engine/CacheVersions.hpp"
 #include "engine/SlotUsage.hpp"
 
@@ -30,6 +31,7 @@
 #include <algorithm>
 #include <fstream>
 #include <iterator>
+#include <ctime>
 #include <map>
 #include <set>
 #include <unordered_set>
@@ -163,23 +165,98 @@ std::vector<std::string> Pipeline::saveWarnings(const InstallSnapshot& build, co
     if (!build.outputDirectory.empty() && std::filesystem::exists(map, ec))
         for (const auto& m : CompilationEngine::readFormMap(map))
             ++records[toLower(m.sourcePlugin)];
+    // The newest save says whether saves are really being made with this build: it lists the plugins it was made
+    // with, the build's outputs among them when it was.
+    std::optional<diagnostics::SaveGameInfo> save;
+    if (!current.savesFolder.empty()) {
+        const auto file = diagnostics::newestSave(current.savesFolder);
+        if (!file.empty())
+            try {
+                save = diagnostics::readSaveGame(file);
+            } catch (const std::exception& e) {
+                spdlog::debug("Pre-Check: could not read the newest save {}: {}", pathToUtf8(file), e.what());
+            }
+    }
+    std::string saveName;
+    bool saveUsesBuild = false;
+    if (save) {
+        std::set<std::string> outputs;
+        for (const auto& o : build.outputs)
+            outputs.insert(toLower(o.name));
+        for (const auto* list : {&save->plugins, &save->lightPlugins})
+            for (const auto& p : *list)
+                saveUsesBuild = saveUsesBuild || outputs.count(toLower(p));
+        saveName = "your latest save (" + (save->player.empty() ? std::string() : save->player + ", ") + "level " +
+                   std::to_string(save->level) + (save->location.empty() ? std::string() : ", " + save->location);
+        if (save->savedAt > 0) {
+            const std::time_t t = static_cast<std::time_t>(save->savedAt);
+            std::tm tm{};
+#ifdef _WIN32
+            localtime_s(&tm, &t);
+#else
+            localtime_r(&t, &tm);
+#endif
+            char when[32];
+            std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+            saveName += std::string(", saved ") + when;
+        }
+        saveName += ")";
+    }
+    if (save && !saveUsesBuild) {
+        std::vector<std::string> names;
+        for (const auto& a : affected)
+            names.push_back(a.first);
+        std::sort(names.begin(), names.end(),
+                  [](const std::string& x, const std::string& y) { return toLower(x) < toLower(y); });
+        out.push_back(join(names, ", ") + (names.size() == 1 ? " was" : " were") +
+                      " compiled into the build in your load order and " + (names.size() == 1 ? "has" : "have") +
+                      " been removed or updated since, but " + saveName +
+                      " was not made with that build, so it is not affected. Older saves made with that build can "
+                      "lose records of " + (names.size() == 1 ? "it" : "them") + " after a rebuild");
+        return out;
+    }
+    const std::string who = saveUsesBuild ? saveName + " and other saves made with that build" : "saves made with that build";
     for (const auto& [name, removed] : affected) {
         const auto it = records.find(toLower(name));
         const size_t n = it == records.end() ? 0 : it->second;
         const std::string count =
             n ? std::to_string(n) + " record" + (n == 1 ? "" : "s") + " of it" : std::string("its records");
         if (removed)
-            out.push_back(name + " was compiled into the build you are playing with and has been removed: saves made "
-                                 "with that build lose " + count +
+            out.push_back(name + " was compiled into the build you are playing with and has been removed: " + who +
+                          " lose " + count +
                           " (items, NPCs, placed objects, quests) once it is rebuilt without it. Put the mod back to "
                           "keep those saves, or start a new game after the rebuild");
         else
             out.push_back(name + " was compiled into the build you are playing with and has been updated: if the "
-                                 "update removed any of " + count +
-                          ", saves made with that build lose them after a rebuild (the rebuild's Save Impact check "
-                          "names each one)");
+                                 "update removed any of " + count + ", " + who +
+                          " lose them after a rebuild (the rebuild's Save Impact check names each one)");
     }
     return out;
+}
+
+std::string Pipeline::memoryForecast()
+{
+    openDatabase();
+    if (!db_)
+        return {};
+    std::optional<InstallSnapshot> build;
+    try {
+        build = db::DatabaseWriter(*db_).loadSnapshot("build");
+    } catch (const std::exception& e) {
+        spdlog::debug("Memory forecast: no build to compare with ({})", e.what());
+    }
+    if (!build || build->peakMemory == 0)
+        return {};
+    const auto facts = diagnostics::readMemoryFacts();
+    const auto now = platform::processMemory();
+    if (facts.known)
+        spdlog::info("Memory before the rebuild: the last build peaked at {:.1f} GB; {:.1f} GB of commit free now",
+                     double(build->peakMemory) / double(1ull << 30),
+                     double(facts.commitLimit - std::min(facts.commitUsed, facts.commitLimit)) / double(1ull << 30));
+    auto text = diagnostics::assessBuildMemory(build->peakMemory, now.current, facts);
+    if (!text.empty())
+        spdlog::warn("Memory: {}", text);
+    return text;
 }
 
 ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,

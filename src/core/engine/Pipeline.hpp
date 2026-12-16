@@ -135,6 +135,9 @@ public:
 
     // Compares the mod space with the last exported build without a full scan.
     ChangeReport checkForChanges(ProgressSink& progress = nullProgress());
+    // Before a rebuild: whether the memory free now covers what the last build needed (its recorded peak against
+    // the commit free on Windows). Empty when it does or cannot be told; otherwise a warning, also logged.
+    std::string memoryForecast();
     const ChangeReport& changes() const { return changes_; }
     // Set by checkForChanges: whether the database's earlier results still describe the install.
     const WorkspaceStatus& workspace() const { return workspace_; }

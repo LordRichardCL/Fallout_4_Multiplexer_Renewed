@@ -2077,12 +2077,18 @@ TEST(pre_check_warns_about_saves_when_compiled_mods_of_the_build_in_use_go)
     auto cfg = configFor(root);
     cfg.exportOptions.outputDirectory = data;
     fs::path switched;
+    std::string output; // one of the build's output plugins
     {
         Pipeline p(cfg);
         p.scan();
         p.analyse();
         CHECK(p.compile());
-        switched = p.exportOutputs().pluginsTxt;
+        const auto result = p.exportOutputs();
+        switched = result.pluginsTxt;
+        CHECK(!result.pluginFiles.empty());
+        output = pathToUtf8(result.pluginFiles.front().filename());
+        // The build records how much memory it took, for the next rebuild's memory check.
+        CHECK(db::DatabaseWriter(*p.database()).loadSnapshot("build")->peakMemory > 0);
     }
     fs::remove(data / "ModD.esp");
     writePlugin(data / "ModE.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModE_Keyword")})});
@@ -2104,4 +2110,22 @@ TEST(pre_check_warns_about_saves_when_compiled_mods_of_the_build_in_use_go)
     };
     CHECK(has("ModD.esp was compiled into the build you are playing with and has been removed", "lose 1 record of it"));
     CHECK(has("ModE.esp was compiled into the build you are playing with and has been updated", "any of 2 records of it"));
+    CHECK(has("ModD.esp", "saves made with that build lose"));
+
+    // The newest save was made with the build (it lists its outputs): it is named.
+    const auto saves = save_backup::savesFolder(resolveInstall(cfg.install));
+    writeBytes(saves / "Save1.fos", fakeSave({"Fallout4.esm", "ModA.esp", output}, {}));
+    const auto named = Pipeline(cfg).checkForChanges();
+    CHECK_EQ(named.saveWarnings.size(), size_t(2));
+    for (const auto& w : named.saveWarnings)
+        CHECK(w.find("your latest save (Nora, level 23, Sanctuary Hills) and other saves made with that build") !=
+              std::string::npos);
+    // A newer save made without the build: one line, saying that save is not affected.
+    writeBytes(saves / "Save2.fos", fakeSave({"Fallout4.esm", "ModA.esp", "ModD.esp", "ModE.esp"}, {}));
+    fs::last_write_time(saves / "Save2.fos", fs::last_write_time(saves / "Save1.fos") + std::chrono::hours(1));
+    const auto other = Pipeline(cfg).checkForChanges();
+    CHECK_EQ(other.saveWarnings.size(), size_t(1));
+    CHECK(other.saveWarnings.front().find("ModD.esp, ModE.esp were compiled into the build in your load order") !=
+          std::string::npos);
+    CHECK(other.saveWarnings.front().find("was not made with that build, so it is not affected") != std::string::npos);
 }

@@ -2,6 +2,8 @@
 
 #include "engine/BuildCache.hpp"
 #include "engine/PluginScanner.hpp"
+#include "engine/SaveBackup.hpp"
+#include "util/Platform.hpp"
 #include "util/Text.hpp"
 
 #include <algorithm>
@@ -176,6 +178,8 @@ json::Value InstallSnapshot::toJson() const
     v.set("outputDirectory", outputDirectory);
     v.set("outputs", o);
     v.set("settingsHash", std::to_string(settingsHash));
+    if (peakMemory)
+        v.set("peakMemory", std::to_string(peakMemory));
     return v;
 }
 
@@ -211,6 +215,7 @@ InstallSnapshot InstallSnapshot::fromJson(const json::Value& v)
         s.participants.push_back(o.asString());
     s.outputDirectory = v["outputDirectory"].asString();
     s.settingsHash = std::strtoull(v["settingsHash"].asString("0").c_str(), nullptr, 10);
+    s.peakMemory = std::strtoull(v["peakMemory"].asString("0").c_str(), nullptr, 10);
     return s;
 }
 
@@ -248,6 +253,7 @@ InstallSnapshot ChangeDetector::capture(const Session& session)
     for (auto pi : session.loadOrder)
         s.loadOrder.push_back(session.plugins[pi].name);
     s.buildInUse = buildInUse(session);
+    s.savesFolder = save_backup::savesFolder(session.install);
     return s;
 }
 
@@ -256,6 +262,7 @@ void ChangeDetector::addBuild(InstallSnapshot& s, const Session& session, const 
 {
     s.isBuild = true;
     s.settingsHash = settings;
+    s.peakMemory = platform::processMemory().peak;
     s.outputDirectory = pathToUtf8(exported.directory);
     for (auto pi : compiled.compiledPlugins)
         s.compiledPlugins.push_back(session.plugins[pi].name);
@@ -325,6 +332,7 @@ InstallSnapshot ChangeDetector::captureQuick(const InstallConfig& config, const 
     for (auto pi : session.loadOrder)
         s.loadOrder.push_back(session.plugins[pi].name);
     s.buildInUse = buildInUse(session);
+    s.savesFolder = save_backup::savesFolder(session.install);
 
     if (reference)
         fingerprintOutputs(*reference, s);

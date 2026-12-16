@@ -239,6 +239,7 @@ private:
     std::filesystem::path switchBackDirectory() const;
     void runTask(const QString& name, std::function<QString(fo4mx::ProgressSink&)> work);
     void ensurePipeline(bool fresh);
+    bool memoryAllows(const QString& what);
 
     // The pipeline's configuration from the settings state. The results database is the saved one:
     // a path typed on the Settings page takes effect when saved.

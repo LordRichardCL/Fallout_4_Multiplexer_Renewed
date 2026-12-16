@@ -2,6 +2,7 @@
 
 #include "util/Text.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <sstream>
 
@@ -96,6 +97,31 @@ MemoryAssessment assessMemory(const MemoryFacts& f, const TextureLoad& load)
     if (!warn.empty())
         a.detail = join(warn, ". ") + ". (" + a.detail.substr(0, a.detail.size() - 1) + ".)";
     return a;
+}
+
+std::string assessBuildMemory(uint64_t lastPeak, uint64_t appNow, const MemoryFacts& f)
+{
+    if (!f.known || lastPeak == 0 || f.commitLimit == 0)
+        return {};
+    const uint64_t needed = lastPeak > appNow ? lastPeak - appNow : 0;
+    const uint64_t free = f.commitLimit > f.commitUsed ? f.commitLimit - f.commitUsed : 0;
+    if (needed + kGb <= free)
+        return {};
+    std::string text = "The last build needed up to " + gb(lastPeak) + " of memory; " + gb(free) +
+                       " is free now (RAM and page file, after what other programs use).";
+    const bool systemManaged = std::any_of(f.pageFiles.begin(), f.pageFiles.end(),
+                                           [](const PageFileSetting& p) { return p.systemManaged; });
+    if (systemManaged || !f.pageFilesKnown)
+        text += " Windows will have to enlarge the page file as it goes, which slows the build and can fail when its "
+                "drive is short of space. Closing other programs (browsers, launchers, the mod manager) first helps.";
+    else if (f.pageFiles.empty())
+        text += " There is no page file, so the build can fail when memory runs out. Close other programs first, or "
+                "turn on a system-managed page file (System > About > Advanced system settings > Performance).";
+    else
+        text += " The page file has a fixed size, so the build can fail when memory runs out. Close other programs "
+                "first, or make the page file system managed or larger (System > About > Advanced system settings > "
+                "Performance).";
+    return text;
 }
 
 MemoryFacts readMemoryFacts()

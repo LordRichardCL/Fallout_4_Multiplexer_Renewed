@@ -1105,6 +1105,9 @@ int runPipeline(const Args& a, const PipelineConfig& cfg, Pipeline& p)
         printChanges(p.checkForChanges(progress));
         return p.changes().status == BuildStatus::RequiresRebuild ? 3 : 0;
     }
+    if (a.command == "compile")
+        if (const auto memory = p.memoryForecast(); !memory.empty())
+            std::fprintf(stderr, "warning: %s\n", memory.c_str());
     p.scan(progress);
     if (a.command == "decisions") {
         if (a.positional.size() < 2 || (a.positional[0] != "export" && a.positional[0] != "import"))

@@ -1,6 +1,7 @@
 #include "util/Zip.hpp"
 #include "diagnostics/CrashLog.hpp"
 #include "diagnostics/MemoryCheck.hpp"
+#include "engine/ChangeDetector.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
 #include "engine/EngineFiles.hpp"
@@ -1701,58 +1702,6 @@ TEST(papyrus_log_uses_the_load_order_the_game_had)
     std::filesystem::remove_all(dir);
 }
 
-namespace {
-// A small save as the game writes it: header, a 2x1 screenshot, the plugin lists.
-std::vector<uint8_t> fakeSave(const std::vector<std::string>& full, const std::vector<std::string>& light,
-                              uint64_t fileTime = 0)
-{
-    std::vector<uint8_t> b;
-    auto put = [&](const void* p, size_t n) { b.insert(b.end(), (const uint8_t*)p, (const uint8_t*)p + n); };
-    auto u8 = [&](uint8_t v) { put(&v, 1); };
-    auto u16 = [&](uint16_t v) { put(&v, 2); };
-    auto u32 = [&](uint32_t v) { put(&v, 4); };
-    auto str = [&](const std::string& s) { u16(uint16_t(s.size())); put(s.data(), s.size()); };
-    put("FO4_SAVEGAME", 12);
-    const size_t sizeAt = b.size();
-    u32(0);
-    const size_t start = b.size();
-    u32(15);
-    u32(42);
-    str("Nora");
-    u32(23);
-    str("Sanctuary Hills");
-    str("1d.2h.3m");
-    str("HumanRace");
-    u16(1);
-    float f = 10.f;
-    put(&f, 4);
-    put(&f, 4);
-    uint64_t t = fileTime;
-    put(&t, 8);
-    u32(2);
-    u32(1);
-    const uint32_t header = uint32_t(b.size() - start);
-    std::memcpy(b.data() + sizeAt, &header, 4);
-    for (int i = 0; i < 8; ++i)
-        u8(0xAB); // screenshot
-    u8(68);
-    str("1.10.984.0");
-    const size_t infoAt = b.size();
-    u32(0);
-    const size_t infoStart = b.size();
-    u8(uint8_t(full.size()));
-    for (const auto& p : full)
-        str(p);
-    u16(uint16_t(light.size()));
-    for (const auto& p : light)
-        str(p);
-    const uint32_t info = uint32_t(b.size() - infoStart);
-    std::memcpy(b.data() + infoAt, &info, 4);
-    for (int i = 0; i < 40; ++i)
-        u8(0); // the file location table and the rest
-    return b;
-}
-} // namespace
 
 // A save made with an earlier build than the one the game loads now: saved before its outputs were written,
 // or naming an output it has not. Warned about: its FormIDs may now name other records.
@@ -1939,4 +1888,34 @@ TEST(memory_check_reads_page_files_and_warns_before_playing)
     a = diagnostics::assessMemory(f, {});
     CHECK(a.detail.find("less than 16 GB of RAM") == 0);
     CHECK(a.detail.find("only 2.0 GB of RAM is free now") != std::string::npos);
+}
+
+// Before a rebuild: the last build's memory peak against the commit free now.
+TEST(build_memory_check_warns_only_when_the_last_peak_does_not_fit)
+{
+    constexpr uint64_t gb = 1024ull * 1024 * 1024;
+    diagnostics::MemoryFacts f;
+    CHECK(diagnostics::assessBuildMemory(10 * gb, gb, f).empty()); // not known (not Windows)
+    f.known = true;
+    f.commitLimit = 32 * gb;
+    f.commitUsed = 12 * gb; // 20 GB free
+    f.pageFilesKnown = true;
+    f.pageFiles = {{"C:\\pagefile.sys", true, 0, 0}};
+    CHECK(diagnostics::assessBuildMemory(0, gb, f).empty());       // no peak recorded
+    CHECK(diagnostics::assessBuildMemory(14 * gb, gb, f).empty()); // 13 GB more fits in 20
+    CHECK(diagnostics::assessBuildMemory(20 * gb, 2 * gb, f).empty()); // 18 GB more, with a gigabyte to spare
+    auto w = diagnostics::assessBuildMemory(22 * gb, gb, f);
+    CHECK(w.find("The last build needed up to 22.0 GB of memory; 20.0 GB is free now") != std::string::npos);
+    CHECK(w.find("enlarge the page file") != std::string::npos);
+    f.pageFiles = {{"C:\\pagefile.sys", false, 8192, 8192}};
+    CHECK(diagnostics::assessBuildMemory(22 * gb, gb, f).find("fixed size") != std::string::npos);
+    f.pageFiles.clear();
+    CHECK(diagnostics::assessBuildMemory(22 * gb, gb, f).find("There is no page file") != std::string::npos);
+
+    // The peak is kept with the build snapshot (builds recorded before it read as 0).
+    InstallSnapshot s;
+    s.isBuild = true;
+    s.peakMemory = 9 * gb + 123;
+    CHECK_EQ(InstallSnapshot::fromJson(s.toJson()).peakMemory, 9 * gb + 123);
+    CHECK_EQ(InstallSnapshot::fromJson(InstallSnapshot{}.toJson()).peakMemory, uint64_t(0));
 }

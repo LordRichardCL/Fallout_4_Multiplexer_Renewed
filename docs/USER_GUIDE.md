@@ -573,7 +573,8 @@ A **re-sort** (LOOT, Vortex's or MO2's sorting) moves plugins, but a move only m
 - output plugins whose content is identical are not rewritten;
 - outputs the new build no longer needs are removed;
 - records keep their FormIDs (`Multiplexer_FormMap.tsv`); a record that must move is reported as a *FormID Stability* warning;
-- before any rebuild, Pre-Check warns (on Mod Space Changes, and as a note on the Dashboard) when a mod compiled into the build you are playing with was removed or updated since, with how many records the build gave it: saves made with that build lose them once it is rebuilt without the mod;
+- before any rebuild, Pre-Check warns (on Mod Space Changes, and as a note on the Dashboard) when a mod compiled into the build you are playing with was removed or updated since, with how many records the build gave it: saves made with that build lose them once it is rebuilt without the mod. It reads your newest save: made with that build, the warning names it; made without it, the warning says that save is not affected;
+- before a Rebuild or a Compile on Windows, the app compares the memory the last build needed with what is free now, and when it may run short says so, with what to do about the page file, and asks whether to go ahead;
 - new records of the build in use that the rebuild no longer writes get a *Save Impact* warning per plugin, saying why: the mod was removed, its plugin stays in the load order now (its records are back under their own FormIDs), or its update dropped the record. Saves made with the build in use lose those records; keep that build for them, or start a new game.
 
 Compile into the same output folder each time.
