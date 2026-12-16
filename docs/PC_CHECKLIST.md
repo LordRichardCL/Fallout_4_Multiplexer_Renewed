@@ -1,0 +1,75 @@
+# Checklist: new features to try on a PC
+
+Features added since 0.5.2 that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. About 20 minutes, plus two rebuilds.
+
+Work on your usual setup with your saves backed up (Apply to Game backs up your newest saves, and **Switch Back…** on the Compilation page undoes Apply). Nothing below needs a new game. Pre-Check and the Ready to Test? check only read your files.
+
+To get the log: Diagnostics page, **Log Folder**, then `multiplexer.log` (the newest run is at the end).
+
+Tick each box, and note anything that doesn't match in the last column or in a message.
+
+## 1. Two rebuilds: speed, cache and memory
+
+The first rebuild on a new version can still recompute parts of the build cache once. The second rebuild shows the real time.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Install the new version and start it. Run **Rebuild**. | The build finishes as before: 0 validation errors, the export passes its check. | the log |
+| ☐ | In the log, search for `Build cache:`. | One line per part (plugin index, references, conflicts, merges), each `kept` or `emptied: <reason>`. After this update some may say emptied. | those lines |
+| ☐ | Run **Rebuild** again without changing any mod. | It is clearly quicker than the first. | the log of both rebuilds |
+| ☐ | In the second rebuild's log, search for `Build cache:`. | Every part `kept`. | those lines |
+| ☐ | Search for `Scan results unchanged`. | `Scan results unchanged since the last scan: kept`. Before this version, writing the scan results took 2 to 4 minutes. | the lines around `Hashed the scan results` |
+| ☐ | Search for `Compile round`. | One line per round with compile, validate and check times. From round 2 on, a line `Merge: N chains taken from the previous validation round`. | those lines |
+| ☐ | Search for `Took`. | Lines such as `Took 85.2 s: <step> (memory 6.1 GB, peak 8.4 GB, 2.3 GB higher in this step)`. The memory figures should be roughly what Task Manager shows for the app (its *Commit size* column under Details). | a few of those lines, and a screenshot of Task Manager if they look far off |
+| ☐ | Search for `Rebuild (scan, analyse, compile and export)`. | The whole rebuild's time. | the time, with the time of the 13 Dec log (0.5.2) for comparison |
+
+## 2. Memory check before a rebuild
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Start a third **Rebuild**, then look in the log for `Memory before the rebuild`. | `the last build peaked at N GB; M GB of commit free now`. N should match the peak in the second rebuild's `Took` lines; M is roughly Task Manager's *Committed* figure (Performance > Memory) subtracted from its limit. | that line and a Task Manager screenshot |
+| ☐ | Optional: open many browser tabs or a game launcher until free memory is below the last peak, then press **Rebuild**. | A dialog, *Memory may run short*, naming the last build's peak and the memory free, with advice for your page file setting, then *Rebuild anyway?* **No** stops; **Yes** builds as usual. | a screenshot of the dialog, or say it didn't appear |
+
+## 3. Pre-Check save warnings
+
+Do this on a mod that the current build compiled (the Plugins page lists it as *Will compile*), and that you can put back easily. **Don't rebuild while the mod is off.**
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Make sure you are playing with the current build (Apply to Game done) and have a save made with it. Disable or remove one compiled mod in the mod manager (Mod Organizer 2: untick it; Vortex: disable and Deploy). | — | — |
+| ☐ | Press **Pre-Check**, then open **Mod Space Changes**. | A *⚠ Your saves* block: *"<mod> was compiled into the build you are playing with and has been removed: your latest save (<character>, level <N>, <place>, saved <date time>) and other saves made with that build lose N records of it…"*. | a screenshot, and the name of your newest save |
+| ☐ | Look at the **Dashboard**. | A note that a mod compiled into the build you are playing with was removed or updated. | a screenshot |
+| ☐ | Put the mod back (enable it, and Deploy in Vortex), then **Pre-Check** again. | The warning is gone and the status is as it was before. | a screenshot |
+
+## 4. Ready to Test? memory line
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Compilation page, **Ready to Test?** | A *Memory* line with RAM, page file (none, system managed, or fixed and its size), commit free, and the size of the load order's textures. The figures should match Windows (Settings > System > About > Advanced system settings > Performance > Advanced > Virtual memory). | a screenshot of the line and of the Virtual memory dialog |
+
+## 5. Apply to Game and Switch Back (safer file replacement)
+
+Every file these write is now flushed to disk, written through, retried for a moment when another program holds it, and read back afterwards.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | **Apply to Game…** with your mod manager and antivirus running as usual. | It finishes as before. No error mentions replacing or reading back a file. | the error text and the log |
+| ☐ | Start the game and load your save made with this build. | It loads as before. | the crash log (Diagnostics > Read Crash Log) |
+| ☐ | Optional: **Switch Back…**, then **Apply to Game…** again. | Both finish; the game starts after each. | the log |
+
+## 6. Export straight into the mod manager (no zip)
+
+Only if you want to try it. The zip package stays the default.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Compilation page, Output, **Exports**: choose *Straight into the mod manager as a mod (no zip)*. With Vortex, check its staging folder in Settings > Installation (*Vortex staging folder*; leave empty to use the one from Vortex's last deployment). | The choice is kept after restarting the app. | a screenshot |
+| ☐ | **Export.** | A mod `Multiplexer Output DDMMYY HHMMSS` appears in Vortex's staging folder or Mod Organizer 2's mods folder, with no zip. It is much quicker than the zip export. | the log |
+| ☐ | Vortex: press Refresh on its Mods page (or restart it), enable the new mod, Deploy, then **Apply to Game…**. Mod Organizer 2: Refresh, close it, then **Apply to Game…**. | The game starts and your save loads, as with the zip. | the log, and a screenshot of the mod manager |
+| ☐ | Switch **Exports** back to the package and Export. | The FormIDs stay the same: Validation shows no *FormID Stability* error. | the Validation report |
+
+## What to send back
+
+- `multiplexer.log` covering both rebuilds (Diagnostics > **Support Bundle…** collects the logs into one zip).
+- Screenshots for any row that didn't match, with the row's number.
+- The whole rebuild time from section 1, so it can be compared with 0.5.2.

@@ -1,6 +1,8 @@
 # In-Game Testing Guide
 
-A checklist for trying a build in the game, and what to send back when something is wrong. Work on a **test profile** (a copy of your Mod Organizer 2 profile, or a backup of your setup) and start a **new game** for every build.
+A checklist for trying a build in the game, and what to send back when something is wrong. New features waiting for their first run on a PC have their own short list: [PC_CHECKLIST.md](PC_CHECKLIST.md).
+
+Work on a **test profile** (a copy of your Mod Organizer 2 profile, or a backup of your setup) and start a **new game** for every build.
 
 ## Before you start
 
