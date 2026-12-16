@@ -838,6 +838,7 @@ void DatabaseWriter::writeChanges(const ChangeReport& r)
     setMeta("changes_affected_types", join(r.affectedRecordTypes, " "));
     setMeta("changes_unaffected_types", join(r.unaffectedRecordTypes, " "));
     setMeta("changes_reasons", join(r.reasons, "\n"));
+    setMeta("changes_save_warnings", join(r.saveWarnings, "\n"));
 }
 
 std::vector<std::string> DatabaseWriter::resolutionStrings()

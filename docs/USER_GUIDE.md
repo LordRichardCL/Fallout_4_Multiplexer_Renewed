@@ -552,7 +552,7 @@ When you start a **new build** of the app for the first time, it keeps the previ
 - **Recomputed**: any part whose code changed, any entry whose plugins, records, masters, load order, options or record definitions changed, and any entry that turns out damaged.
 - **Never cached**: which output each record goes to, its new FormID, reference rewriting, validation and export run in full every time. Your FormID maps and exports are never part of the cache.
 
-The first build after a part was emptied computes that part in full and stores it, so it is the slowest; the builds after it reuse it. Every step of a scan, analysis, compile and export that takes a second or more writes a `Took N s: <step>` line to the log, so a slow build shows where its time went. The log says, when the cache opens, which parts were kept and which emptied (and why), and for each step how much was reused and roughly how much time that saved. To compare times yourself, `tools/cache-bench.sh` runs the same build with a given `fo4mx` and prints what was reused.
+The first build after a part was emptied computes that part in full and stores it, so it is the slowest; the builds after it reuse it. Every step of a scan, analysis, compile and export that takes a second or more writes a `Took N s: <step>` line to the log, so a slow build shows where its time went. Each line ends with the app's memory then (on Windows its commit, which the page file backs; elsewhere its resident memory), the most it has held so far, and how much that step raised it, so a build that runs short of memory shows which step needed it. The log says, when the cache opens, which parts were kept and which emptied (and why), and for each step how much was reused and roughly how much time that saved. To compare times yourself, `tools/cache-bench.sh` runs the same build with a given `fo4mx` and prints what was reused.
 
 ## Keeping the build up to date
 
@@ -573,6 +573,7 @@ A **re-sort** (LOOT, Vortex's or MO2's sorting) moves plugins, but a move only m
 - output plugins whose content is identical are not rewritten;
 - outputs the new build no longer needs are removed;
 - records keep their FormIDs (`Multiplexer_FormMap.tsv`); a record that must move is reported as a *FormID Stability* warning;
+- before any rebuild, Pre-Check warns (on Mod Space Changes, and as a note on the Dashboard) when a mod compiled into the build you are playing with was removed or updated since, with how many records the build gave it: saves made with that build lose them once it is rebuilt without the mod;
 - new records of the build in use that the rebuild no longer writes get a *Save Impact* warning per plugin, saying why: the mod was removed, its plugin stays in the load order now (its records are back under their own FormIDs), or its update dropped the record. Saves made with the build in use lose those records; keep that build for them, or start a new game.
 
 Compile into the same output folder each time.

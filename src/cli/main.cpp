@@ -638,6 +638,8 @@ void printChanges(const ChangeReport& r)
         std::printf("  Affected record types:   %s\n", join(r.affectedRecordTypes, " ").c_str());
     if (!r.unaffectedRecordTypes.empty())
         std::printf("  Unaffected record types: %s\n", join(r.unaffectedRecordTypes, " ").c_str());
+    for (const auto& w : r.saveWarnings)
+        std::printf("  SAVE WARNING: %s\n", w.c_str());
     if (r.status == BuildStatus::RequiresRebuild)
         std::printf("  (*) requires recompilation. Run: fo4mx compile ...\n");
 }

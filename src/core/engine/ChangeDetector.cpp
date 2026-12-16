@@ -214,6 +214,15 @@ InstallSnapshot InstallSnapshot::fromJson(const json::Value& v)
     return s;
 }
 
+namespace {
+bool buildInUse(const Session& session)
+{
+    return std::any_of(session.plugins.begin(), session.plugins.end(), [](const PluginInfo& p) { return p.reactivated; }) ||
+           std::any_of(session.earlierBuilds.begin(), session.earlierBuilds.end(),
+                       [](const EarlierBuild& b) { return b.active; });
+}
+} // namespace
+
 InstallSnapshot ChangeDetector::capture(const Session& session)
 {
     InstallSnapshot s;
@@ -238,6 +247,7 @@ InstallSnapshot ChangeDetector::capture(const Session& session)
     s.archives = archivesFrom(session.vfs, nullptr);
     for (auto pi : session.loadOrder)
         s.loadOrder.push_back(session.plugins[pi].name);
+    s.buildInUse = buildInUse(session);
     return s;
 }
 
@@ -314,6 +324,7 @@ InstallSnapshot ChangeDetector::captureQuick(const InstallConfig& config, const 
     s.archives = archivesFrom(session.vfs, reference);
     for (auto pi : session.loadOrder)
         s.loadOrder.push_back(session.plugins[pi].name);
+    s.buildInUse = buildInUse(session);
 
     if (reference)
         fingerprintOutputs(*reference, s);

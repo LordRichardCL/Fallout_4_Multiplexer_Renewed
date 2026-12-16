@@ -138,12 +138,58 @@ uint64_t Pipeline::currentSettingsHash() const
     return ChangeDetector::settingsHash(*session_, config_.compile, config_.analysis.selectionKey());
 }
 
+// The build is in use when it replaces the plugins it compiled in the load order: saves are being made with it. A plugin
+// it compiled that is gone now takes the records the build gave it out of the game on a rebuild (or, with the
+// build kept, the outputs lose their master); one that was updated may have dropped some. Counted from the
+// build's FormID map where it can be read.
+std::vector<std::string> Pipeline::saveWarnings(const InstallSnapshot& build, const InstallSnapshot& current,
+                                                const ChangeReport& report)
+{
+    std::vector<std::string> out;
+    if (!current.buildInUse)
+        return out;
+    std::set<std::string> compiled;
+    for (const auto& p : build.compiledPlugins)
+        compiled.insert(toLower(p));
+    std::vector<std::pair<std::string, bool>> affected; // name, removed
+    for (const auto& i : report.items)
+        if (i.category == "Plugin" && (i.kind == "Removed" || i.kind == "Updated") && compiled.count(toLower(i.name)))
+            affected.emplace_back(i.name, i.kind == "Removed");
+    if (affected.empty())
+        return out;
+    std::map<std::string, size_t> records; // records the build placed, by source plugin
+    std::error_code ec;
+    const auto map = utf8ToPath(build.outputDirectory) / "Multiplexer_FormMap.tsv";
+    if (!build.outputDirectory.empty() && std::filesystem::exists(map, ec))
+        for (const auto& m : CompilationEngine::readFormMap(map))
+            ++records[toLower(m.sourcePlugin)];
+    for (const auto& [name, removed] : affected) {
+        const auto it = records.find(toLower(name));
+        const size_t n = it == records.end() ? 0 : it->second;
+        const std::string count =
+            n ? std::to_string(n) + " record" + (n == 1 ? "" : "s") + " of it" : std::string("its records");
+        if (removed)
+            out.push_back(name + " was compiled into the build you are playing with and has been removed: saves made "
+                                 "with that build lose " + count +
+                          " (items, NPCs, placed objects, quests) once it is rebuilt without it. Put the mod back to "
+                          "keep those saves, or start a new game after the rebuild");
+        else
+            out.push_back(name + " was compiled into the build you are playing with and has been updated: if the "
+                                 "update removed any of " + count +
+                          ", saves made with that build lose them after a rebuild (the rebuild's Save Impact check "
+                          "names each one)");
+    }
+    return out;
+}
+
 ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,
                                           uint64_t settings, bool recordsCurrent)
 {
     if (build)
         ChangeDetector::fingerprintOutputs(*build, current);
     ChangeReport r = ChangeDetector::compare(build ? &*build : nullptr, current);
+    if (build && build->isBuild)
+        r.saveWarnings = saveWarnings(*build, current, r);
     if (build && build->isBuild && build->settingsHash != settings) {
         r.items.push_back({"Settings", "Changed", "Compilation settings", "output count, strategy, rules, exclusions or resolutions", true});
         r.reasons.push_back("Compilation settings changed");
@@ -1205,6 +1251,7 @@ bool Pipeline::compile(ProgressSink& progress)
     for (int round = 0;; ++round) {
         DependencyEngine::evaluateEligibility(*session_, analysisOptions(), dependencies_ ? &*dependencies_ : nullptr);
         const auto roundStart = std::chrono::steady_clock::now();
+        const uint64_t roundPeakBefore = platform::processMemory().peak;
         compiled_ = CompilationEngine::compile(*session_, options, progress, &reuse);
         const double compileSeconds =
             std::chrono::duration<double>(std::chrono::steady_clock::now() - roundStart).count();
@@ -1324,10 +1371,11 @@ bool Pipeline::compile(ProgressSink& progress)
                 }
             }
         }
-        spdlog::info("Compile round {}: compiled in {:.1f} s, validated in {:.1f} s, checks after it {:.1f} s",
+        spdlog::info("Compile round {}: compiled in {:.1f} s, validated in {:.1f} s, checks after it {:.1f} s ({})",
                      round + 1, compileSeconds, validateSeconds,
                      std::chrono::duration<double>(std::chrono::steady_clock::now() - roundStart).count() -
-                         compileSeconds - validateSeconds);
+                         compileSeconds - validateSeconds,
+                     log::StepTimer::memoryNote(roundPeakBefore));
         if (isolated && round < 8)
             continue;
         if (!validation_->critical() || !config_.autoIsolate || round >= 8)

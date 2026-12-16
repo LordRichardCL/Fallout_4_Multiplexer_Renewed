@@ -1,6 +1,7 @@
 #include "pages/ChangesPage.hpp"
 
 #include "Format.hpp"
+#include "Theme.hpp"
 #include "models/SqlModel.hpp"
 #include "widgets/Widgets.hpp"
 
@@ -67,6 +68,12 @@ ChangesPage::ChangesPage(AppController* app, QWidget* parent) : Page(app, parent
     types_->setWordWrap(true);
     types_->setObjectName("PageSubtitle");
     l->addWidget(types_);
+    saveWarning_ = new QLabel;
+    saveWarning_->setWordWrap(true);
+    saveWarning_->setObjectName("SaveWarning");
+    saveWarning_->setStyleSheet(QString("color:%1;").arg(theme::kYellow.name()));
+    saveWarning_->setVisible(false);
+    l->addWidget(saveWarning_);
     chips_ = new FilterChips({"All", "Affects Build", "Mods", "Plugins", "Archives", "Load Order", "Outputs", "Settings"});
     l->addWidget(chips_);
     table_ = new QTableView;
@@ -87,6 +94,17 @@ void ChangesPage::refresh()
                                        : QString("<b>Affected record types:</b> %1<br><b>Unaffected compiled types:</b> %2")
                                              .arg(affected.toHtmlEscaped(), unaffected.isEmpty() ? "none" : unaffected.toHtmlEscaped()));
     types_->setVisible(!affected.isEmpty());
+    // Plugins compiled into the build being played with that are gone or updated: saves made with it can lose
+    // their records, which a rebuild alone does not bring back.
+    const QStringList warnings = meta("changes_save_warnings").split('\n', Qt::SkipEmptyParts);
+    QStringList items;
+    for (const auto& w : warnings)
+        items << "• " + w.toHtmlEscaped();
+    saveWarning_->setText(warnings.isEmpty() ? QString()
+                                             : "<b>⚠ Your saves:</b><br>" + items.mid(0, 8).join("<br>") +
+                                                   (warnings.size() > 8 ? QString("<br>…and %1 more").arg(warnings.size() - 8)
+                                                                        : QString()));
+    saveWarning_->setVisible(!warnings.isEmpty());
     reload();
 }
 

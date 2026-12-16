@@ -257,6 +257,12 @@ void DashboardPage::fillHero(bool have)
     heroIcon_->setStyleSheet(QString("border: 2px solid %1; border-radius: 27px; background: #102018;").arg(color.name()));
     heroTitle_->setText(title);
     heroTitle_->setStyleSheet(QString("color:%1;").arg(color.name()));
+    if (const auto saves = meta("changes_save_warnings").split('\n', Qt::SkipEmptyParts); !saves.isEmpty())
+        detail += QString(" ⚠ %1 mod%2 compiled into the build you are playing with %3 removed or updated: your saves "
+                          "may lose records (Mod Space Changes says which).")
+                      .arg(saves.size())
+                      .arg(saves.size() == 1 ? "" : "s")
+                      .arg(saves.size() == 1 ? "was" : "were");
     heroDetail_->setText(detail);
     const bool built = have && !status.isEmpty() && status != "Not Built";
     scanBig_->setVisible(!have);

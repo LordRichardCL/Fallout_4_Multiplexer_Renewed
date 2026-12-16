@@ -11,6 +11,7 @@
 #include <shlobj.h>
 #include <knownfolders.h>
 #include <tlhelp32.h>
+#include <psapi.h>
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -101,6 +102,34 @@ bool isProcessRunning(const std::string& exeName)
     }
     return false;
 #endif
+}
+
+MemoryUse processMemory()
+{
+    MemoryUse use;
+#ifdef _WIN32
+    PROCESS_MEMORY_COUNTERS_EX pmc{};
+    pmc.cb = sizeof(pmc);
+    if (K32GetProcessMemoryInfo(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS*>(&pmc), sizeof(pmc))) {
+        use.current = pmc.PrivateUsage;
+        use.peak = pmc.PeakPagefileUsage;
+    }
+#else
+    std::ifstream in("/proc/self/status");
+    std::string line;
+    auto kib = [&](const char* key, uint64_t& out) {
+        const size_t n = std::strlen(key);
+        if (line.compare(0, n, key) == 0)
+            out = std::strtoull(line.c_str() + n, nullptr, 10) * 1024;
+    };
+    while (std::getline(in, line)) {
+        kib("VmRSS:", use.current);
+        kib("VmHWM:", use.peak);
+    }
+#endif
+    if (use.peak < use.current)
+        use.peak = use.current;
+    return use;
 }
 
 std::filesystem::path applicationDataDir()

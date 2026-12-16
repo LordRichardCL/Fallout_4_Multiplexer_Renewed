@@ -2063,3 +2063,45 @@ TEST(rebuild_names_records_of_the_build_in_use_it_no_longer_writes)
     CHECK(has("ModE.esp no longer has 1 new record", "ModE_Other"));
     CHECK(has("ModD.esp", "Saves made with the build in use lose it "));
 }
+
+TEST(pre_check_warns_about_saves_when_compiled_mods_of_the_build_in_use_go)
+{
+    namespace fs = std::filesystem;
+    auto root = buildInstall("pre_check_saves");
+    auto data = root / "Game" / "Data";
+    writePlugin(data / "ModD.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModD_Keyword")})});
+    writePlugin(data / "ModE.esp", {"Fallout4.esm"},
+                {record("KYWD", 0x01000800, {zs("EDID", "ModE_Keyword")}),
+                 record("KYWD", 0x01000801, {zs("EDID", "ModE_Other")})});
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModD.esp\n*ModE.esp\n");
+    auto cfg = configFor(root);
+    cfg.exportOptions.outputDirectory = data;
+    fs::path switched;
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        switched = p.exportOutputs().pluginsTxt;
+    }
+    fs::remove(data / "ModD.esp");
+    writePlugin(data / "ModE.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModE_Keyword")})});
+    // Built but not played with (the outputs are not enabled): nothing to warn about.
+    {
+        Pipeline p(cfg);
+        CHECK(p.checkForChanges().saveWarnings.empty());
+    }
+    // Switched over: the outputs are enabled, so saves are made with the build.
+    fs::copy_file(switched, root / "plugins.txt", fs::copy_options::overwrite_existing);
+    Pipeline p(cfg);
+    const auto r = p.checkForChanges();
+    CHECK_EQ(r.saveWarnings.size(), size_t(2));
+    auto has = [&](const std::string& a, const std::string& b) {
+        for (const auto& m : r.saveWarnings)
+            if (m.find(a) != std::string::npos && m.find(b) != std::string::npos)
+                return true;
+        return false;
+    };
+    CHECK(has("ModD.esp was compiled into the build you are playing with and has been removed", "lose 1 record of it"));
+    CHECK(has("ModE.esp was compiled into the build you are playing with and has been updated", "any of 2 records of it"));
+}

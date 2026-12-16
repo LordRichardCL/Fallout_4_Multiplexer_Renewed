@@ -275,6 +275,8 @@ private:
     // session (a large load order holds millions of records: freeing them took a noticeable time at the
     // start of each scan and when the app replaced its pipeline).
     void releaseResults();
+    static std::vector<std::string> saveWarnings(const InstallSnapshot& build, const InstallSnapshot& current,
+                                                 const ChangeReport& report);
     ChangeReport finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,
                                     uint64_t settings,
                                     bool recordsCurrent = false);

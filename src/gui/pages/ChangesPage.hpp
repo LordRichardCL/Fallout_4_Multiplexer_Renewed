@@ -26,6 +26,7 @@ private:
     QTableView* table_;
     SqlModel* model_;
     QLabel* types_;
+    QLabel* saveWarning_;
 };
 
 // Shared by the dashboard: fills a banner from the Meta table.

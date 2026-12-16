@@ -43,6 +43,9 @@ struct InstallSnapshot {
     std::vector<FileFingerprint> archives;
     std::vector<std::string> loadOrder; // active plugins
     uint64_t looseFiles = 0;
+    // Not stored: whether a build is being played with now (the plugins it compiled are disabled in the load
+    // order because its outputs replace them, or an earlier build's outputs are enabled).
+    bool buildInUse = false;
 
     // Build information (only in build snapshots).
     bool isBuild = false;
@@ -84,6 +87,9 @@ struct ChangeReport {
     std::vector<std::string> affectedRecordTypes;   // record types in changed plugins
     std::vector<std::string> unaffectedRecordTypes; // compiled types no changed plugin touches
     std::vector<std::string> reasons;               // why a rebuild is required
+    // Plugins compiled into the build in use (its outputs are enabled) that were removed or updated since: saves
+    // made with that build lose the records it gave them (removed), or may (updated).
+    std::vector<std::string> saveWarnings;
 };
 
 // Installation fingerprinting and change detection (the "build system" view).

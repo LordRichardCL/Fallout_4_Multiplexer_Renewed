@@ -1,5 +1,6 @@
 #pragma once
 
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -22,5 +23,14 @@ std::filesystem::path roamingAppDataDir();
 bool isProcessRunning(const std::string& exeName);
 // Per-user application data directory for our own settings and logs.
 std::filesystem::path applicationDataDir();
+
+// This process's memory: on Windows its commit charge (private bytes) and the
+// highest it has been; elsewhere its resident set and the highest it has been.
+// Zero when it can't be read.
+struct MemoryUse {
+    uint64_t current = 0;
+    uint64_t peak = 0;
+};
+MemoryUse processMemory();
 
 } // namespace fo4mx::platform
