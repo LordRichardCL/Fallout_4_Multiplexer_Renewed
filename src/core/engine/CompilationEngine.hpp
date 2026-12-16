@@ -9,6 +9,8 @@
 
 #include <filesystem>
 #include <string>
+#include <memory>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -274,6 +276,19 @@ struct CompiledOutput {
     };
     std::vector<BrokenReference> brokenReferences;
     std::unordered_map<FormKey, uint32_t> indexByKey;
+    // New records the previous build placed (its FormID map) that this compilation does not write: saves made
+    // with that build lose them. Why: the plugin is no longer in the load order, it stays in the load order now
+    // (its records are back under its own FormIDs), or it no longer has the record (or it is not compiled).
+    struct LostRecord {
+        enum class Why : uint8_t { PluginGone, PluginNotCompiled, RecordGone };
+        Why why = Why::RecordGone;
+        std::string sourcePlugin;
+        uint32_t sourceObjectId = 0;
+        std::string outputPlugin;
+        uint32_t objectId = 0;
+        std::string editorId;
+    };
+    std::vector<LostRecord> lostFromPrevious;
     size_t sourceRecords = 0;      // instances in compiled plugins
     size_t retainedWins = 0;       // overrides left to retained plugins
     size_t identicalToRetained = 0;
@@ -307,12 +322,25 @@ private:
 };
 
 // Stages Resolve / Merge / Rewrite / Compile: determines the final state of
+// What one compile can hand the next of the same session (the pipeline's validation rounds compile the same load
+// order again with plugins set aside): the merges it read or made, encoded as the build cache stores them (so they
+// are not read from the cache again), and the previous build's FormID map. Each is keyed as it is looked up (a
+// merge by its chain's content and options, the map by its file's path, size and date), so a reused entry is the
+// one that would have been read.
+struct CompileReuse {
+    std::unordered_map<uint64_t, std::vector<uint8_t>> merges;
+    std::filesystem::path formMapFile;
+    uintmax_t formMapSize = 0;
+    std::filesystem::file_time_type formMapTime{};
+    std::shared_ptr<const std::map<std::pair<std::string, uint32_t>, FormMapping>> formMap;
+};
+
 // every record touched by a compiled plugin, merges compatible edits,
 // allocates records to output plugins, assigns FormIDs and rewrites references.
 class CompilationEngine {
 public:
     static CompiledOutput compile(Session& session, const CompileOptions& options,
-                                  ProgressSink& progress = nullProgress());
+                                  ProgressSink& progress = nullProgress(), CompileReuse* reuse = nullptr);
 
     static std::string outputFileName(const CompileOptions& options, int index);
     // Multiplexer_Patch.esp, Multiplexer_Patch_2.esp, ...

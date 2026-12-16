@@ -45,7 +45,8 @@ const RecordDefinitions& definitions(const PipelineConfig& config)
     return config.definitions ? *config.definitions : RecordDefinitions::get(config.install.runtime);
 }
 
-std::vector<std::string> conflictingMoves(const Session& s, const std::vector<std::string>& oldOrder, size_t limit);
+std::vector<std::string> conflictingMoves(const Session& s, const std::vector<std::string>& oldOrder,
+                                          const std::vector<std::string>& newOrder, size_t limit);
 
 } // namespace
 
@@ -138,7 +139,7 @@ uint64_t Pipeline::currentSettingsHash() const
 }
 
 ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,
-                                          uint64_t settings)
+                                          uint64_t settings, bool recordsCurrent)
 {
     if (build)
         ChangeDetector::fingerprintOutputs(*build, current);
@@ -147,6 +148,37 @@ ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& 
         r.items.push_back({"Settings", "Changed", "Compilation settings", "output count, strategy, rules, exclusions or resolutions", true});
         r.reasons.push_back("Compilation settings changed");
         r.status = BuildStatus::RequiresRebuild;
+    }
+    // A re-sort (LOOT, the mod manager) moves plugins; only a move between plugins that edit the same record
+    // changes what the build decided. When moves are the only change, they are checked record by record, with
+    // the session's records (`recordsCurrent`: they are the plugins as they are now).
+    if (build && recordsCurrent && session_ && session_->scanned && r.status == BuildStatus::RequiresRebuild &&
+        std::all_of(r.items.begin(), r.items.end(), [](const ChangeItem& i) {
+            return !i.affectsBuild || (i.category == "Load Order" && i.kind == "Moved");
+        })) {
+        const auto conflicts = conflictingMoves(*session_, build->loadOrder, current.loadOrder, 20);
+        size_t moved = 0;
+        for (const auto& i : r.items)
+            moved += i.affectsBuild;
+        if (conflicts.empty()) {
+            for (auto& i : r.items)
+                if (i.affectsBuild) {
+                    i.affectsBuild = false;
+                    i.detail += i.detail.empty() ? "no effect on the build" : "; no effect on the build";
+                }
+            r.reasons.clear();
+            r.status = BuildStatus::ChangesDetected;
+            spdlog::info("{} plugins moved since the build; none now loads before a plugin it shares a record with, "
+                         "so the build still holds", moved);
+        } else {
+            r.reasons = conflicts;
+            r.reasons.insert(r.reasons.begin(),
+                             std::to_string(moved) + " plugins moved since the build; " +
+                                 (conflicts.size() >= 20 ? "20 or more" : std::to_string(conflicts.size())) +
+                                 " pairs of them that edit the same records swapped places, so the winner of those "
+                                 "records changes. A rebuild takes the new winners; the rest of the build is reused "
+                                 "from the build cache, and records keep their FormIDs");
+        }
     }
     return r;
 }
@@ -212,7 +244,13 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
     uint64_t settings = ChangeDetector::settingsHash(config_.compile, config_.analysis.selectionKey(),
                                                      definitionsId(definitions(config_)),
                                                      std::move(resolutions));
-    changes_ = finishChangeReport(build, std::move(current), settings);
+    // The scanned records are the plugins as they are now when nothing but the load order changed since the scan.
+    const bool recordsCurrent =
+        workspace_.hasScan && std::all_of(workspace_.sinceScan.begin(), workspace_.sinceScan.end(), [](const ChangeItem& i) {
+            return (i.category != "Plugin" && i.category != "Load Order") ||
+                   (i.category == "Load Order" && i.kind == "Moved");
+        });
+    changes_ = finishChangeReport(build, std::move(current), settings, recordsCurrent);
     if (db_)
         db::DatabaseWriter(*db_).writeChanges(changes_);
     comparing.stop();
@@ -400,7 +438,8 @@ void Pipeline::scan(ProgressSink& progress)
         CompileOptions effective = config_.compile;
         effective.forcedWinners = std::move(forced);
         changes_ = finishChangeReport(build, std::move(snapshot),
-                                      ChangeDetector::settingsHash(*session_, effective, config_.analysis.selectionKey()));
+                                      ChangeDetector::settingsHash(*session_, effective, config_.analysis.selectionKey()),
+                                      true);
         w.writeChanges(changes_);
     }
     const auto restoreStart = std::chrono::steady_clock::now();
@@ -481,31 +520,10 @@ bool Pipeline::restoreLastBuild()
 
     // 1. The load order and settings: the same comparison as the change check, against the build's own
     //    snapshot (the results database may have been cleared since).
-    auto report = finishChangeReport(rec.snapshot, ChangeDetector::capture(*session_), currentSettingsHash());
+    auto report = finishChangeReport(rec.snapshot, ChangeDetector::capture(*session_), currentSettingsHash(), true);
     if (rec.settingsHash != currentSettingsHash() && report.status != BuildStatus::RequiresRebuild) {
         report.reasons.push_back("Compilation settings changed");
         report.status = BuildStatus::RequiresRebuild;
-    }
-    // A re-sort (LOOT, the mod manager) moves plugins; only a move between plugins that edit the same
-    // record changes what the build decided. When moves are the only change, they are checked record by record.
-    if (report.status == BuildStatus::RequiresRebuild && rec.settingsHash == currentSettingsHash() &&
-        std::all_of(report.items.begin(), report.items.end(),
-                    [](const ChangeItem& i) { return !i.affectsBuild || (i.category == "Load Order" && i.kind == "Moved"); })) {
-        const auto conflicts = conflictingMoves(*session_, rec.snapshot.loadOrder, 20);
-        if (conflicts.empty()) {
-            size_t moved = 0;
-            for (auto& i : report.items)
-                if (i.affectsBuild) {
-                    i.affectsBuild = false;
-                    ++moved;
-                }
-            report.reasons.clear();
-            report.status = BuildStatus::ChangesDetected;
-            spdlog::info("{} plugins moved since the build; none now loads before a plugin it shares a record with, "
-                         "so the build still holds", moved);
-        } else {
-            report.reasons = conflicts;
-        }
     }
     // A rebuild is recommended, but the build is still reopened (to open, check and, at the user's choice, apply).
     std::vector<std::string> rebuildReasons;
@@ -1157,10 +1175,18 @@ bool Pipeline::compile(ProgressSink& progress)
     std::map<std::string, std::string> isolatedPatchRecords; // record label -> finding
     if (autoMerge_)
         autoMerge_->keptOut.clear();
+    // The rounds compile the same load order again with plugins set aside: each hands the next its merges and
+    // the previous build's FormID map instead of reading them from the cache and the file again.
+    CompileReuse reuse;
     for (int round = 0;; ++round) {
         DependencyEngine::evaluateEligibility(*session_, analysisOptions(), dependencies_ ? &*dependencies_ : nullptr);
-        compiled_ = CompilationEngine::compile(*session_, options, progress);
+        const auto roundStart = std::chrono::steady_clock::now();
+        compiled_ = CompilationEngine::compile(*session_, options, progress, &reuse);
+        const double compileSeconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - roundStart).count();
         validation_ = ValidationEngine::validate(*session_, *compiled_, progress);
+        const double validateSeconds =
+            std::chrono::duration<double>(std::chrono::steady_clock::now() - roundStart).count() - compileSeconds;
         size_t isolated = 0;
         // Master Redirection: a plugin whose copy cannot be written faithfully is not redirected, so its
         // masters stay in the load order (fail closed) and the compilation runs again.
@@ -1274,6 +1300,10 @@ bool Pipeline::compile(ProgressSink& progress)
                 }
             }
         }
+        spdlog::info("Compile round {}: compiled in {:.1f} s, validated in {:.1f} s, checks after it {:.1f} s",
+                     round + 1, compileSeconds, validateSeconds,
+                     std::chrono::duration<double>(std::chrono::steady_clock::now() - roundStart).count() -
+                         compileSeconds - validateSeconds);
         if (isolated && round < 8)
             continue;
         if (!validation_->critical() || !config_.autoIsolate || round >= 8)
@@ -1605,6 +1635,54 @@ bool Pipeline::compile(ProgressSink& progress)
             }
         }
     }
+    // New records of the build in use that this one does not write: saves made with it lose them, whatever
+    // keeps their FormIDs. Grouped by plugin and why, so the cause is plain (a mod removed, a plugin now kept in
+    // the load order, a record its update removed).
+    if (!compiled_->lostFromPrevious.empty()) {
+        const bool inUse = std::any_of(session_->earlierBuilds.begin(), session_->earlierBuilds.end(),
+                                       [](const EarlierBuild& b) { return b.active; }) ||
+                           std::any_of(session_->plugins.begin(), session_->plugins.end(),
+                                       [](const PluginInfo& p) { return p.reactivated; });
+        using Why = CompiledOutput::LostRecord::Why;
+        std::map<std::pair<std::string, Why>, std::pair<size_t, std::string>> byPlugin; // count, example
+        for (const auto& l : compiled_->lostFromPrevious) {
+            auto& [n, example] = byPlugin[{l.sourcePlugin, l.why}];
+            if (n++ == 0) {
+                char id[16];
+                std::snprintf(id, sizeof(id), "%06X", l.objectId);
+                example = (l.editorId.empty() ? std::string() : l.editorId + " ") + "[" + l.outputPlugin + ":" + id + "]";
+            }
+        }
+        spdlog::info("{} new records of the previous build are not in this one ({} plugins)",
+                     compiled_->lostFromPrevious.size(), byPlugin.size());
+        if (inUse)
+            for (const auto& [k, v] : byPlugin) {
+                const auto& [plugin, why] = k;
+                const auto& [n, example] = v;
+                const std::string count = std::to_string(n) + " new record" + (n == 1 ? "" : "s");
+                const char* are = n == 1 ? "is" : "are";
+                const char* them = n == 1 ? "it" : "them";
+                std::string text;
+                switch (why) {
+                case Why::PluginGone:
+                    text = plugin + " is no longer in the load order: its " + count + " (e.g. " + example +
+                           ") in the build in use " + are + " not in this build";
+                    break;
+                case Why::PluginNotCompiled:
+                    text = plugin + " stays in the load order in this build: its " + count + " (e.g. " + example +
+                           ") " + are + " back under its own FormIDs, not the ones the build in use gave " + them;
+                    break;
+                case Why::RecordGone:
+                    text = plugin + " no longer has " + count + " the build in use placed (e.g. " + example +
+                           "; removed by an update of the mod, or no longer compiled)";
+                    break;
+                }
+                validation_->fail(Severity::Warning, "Save Impact",
+                                  text + ". Saves made with the build in use lose " + them +
+                                      " (items, NPCs, placed objects, quests). Keep the build in use for those saves, "
+                                      "or start a new game");
+            }
+    }
     lastCompileInputs_ = compileInputs();
     return finishCompile();
 }
@@ -1721,31 +1799,41 @@ namespace {
 // Pairs of plugins that edit the same record and whose order differs from `oldOrder` (active plugins at
 // the build): only such a move can change which version of a record wins. A move between plugins that
 // share no record changes nothing the build decided. Up to `limit` pairs, as "A before B (now after)".
-std::vector<std::string> conflictingMoves(const Session& s, const std::vector<std::string>& oldOrder, size_t limit)
+std::vector<std::string> conflictingMoves(const Session& s, const std::vector<std::string>& oldOrder,
+                                          const std::vector<std::string>& newOrder, size_t limit)
 {
-    std::unordered_map<std::string, int> oldPos;
+    std::unordered_map<std::string, int> oldPos, newPos;
     for (size_t i = 0; i < oldOrder.size(); ++i)
         oldPos.emplace(toLower(oldOrder[i]), static_cast<int>(i));
-    std::vector<int> posOf(s.plugins.size(), -1);
-    for (const auto& p : s.plugins)
-        if (p.active)
-            if (auto it = oldPos.find(toLower(p.name)); it != oldPos.end())
-                posOf[p.index] = it->second;
+    for (size_t i = 0; i < newOrder.size(); ++i)
+        newPos.emplace(toLower(newOrder[i]), static_cast<int>(i));
+    std::vector<int> oldOf(s.plugins.size(), -1), newOf(s.plugins.size(), -1);
+    for (const auto& p : s.plugins) {
+        const auto name = toLower(p.name);
+        if (auto it = oldPos.find(name); it != oldPos.end())
+            oldOf[p.index] = it->second;
+        if (auto it = newPos.find(name); it != newPos.end())
+            newOf[p.index] = it->second;
+    }
     std::set<std::pair<PluginIndex, PluginIndex>> pairs;
+    std::vector<PluginIndex> editors;
     for (const auto& g : s.groups) {
         if (g.size() < 2)
             continue;
+        // The plugins that edit this record and were in both load orders, in today's order.
+        editors.clear();
+        for (const auto& inst : s.instances(g))
+            if (inst.plugin < oldOf.size() && oldOf[inst.plugin] >= 0 && newOf[inst.plugin] >= 0)
+                editors.push_back(inst.plugin);
+        std::sort(editors.begin(), editors.end(), [&](PluginIndex a, PluginIndex b) { return newOf[a] < newOf[b]; });
         int maxOld = -1;
         PluginIndex maxPlugin = kInvalidPlugin;
-        for (const auto& inst : s.instances(g)) { // in today's load order
-            const int op = inst.plugin < posOf.size() ? posOf[inst.plugin] : -1;
-            if (op < 0)
-                continue; // not in the build's load order (an output, or new since)
-            if (op < maxOld)
-                pairs.insert({maxPlugin, inst.plugin});
+        for (auto pi : editors) {
+            if (oldOf[pi] < maxOld)
+                pairs.insert({maxPlugin, pi});
             else {
-                maxOld = op;
-                maxPlugin = inst.plugin;
+                maxOld = oldOf[pi];
+                maxPlugin = pi;
             }
         }
         if (pairs.size() >= limit)

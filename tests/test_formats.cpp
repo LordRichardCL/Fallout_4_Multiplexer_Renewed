@@ -834,6 +834,35 @@ TEST(zip_package_reads_back_entry_by_entry)
     // Cut short (as a copy that did not finish): no end record.
     writeFile(dir / "Cut.zip", slurp(dir / "Package.zip").substr(0, 200000));
     CHECK(!verifyZip(dir / "Cut.zip").ok());
+
+    // Entries larger than the pieces they are read in (4 MB), stored and deflated, checked several at a time.
+    auto big = dir / "Big";
+    std::filesystem::create_directories(big);
+    std::string stored;
+    for (int i = 0; i < 9 * 1024 * 1024; ++i) {
+        x = x * 1103515245u + 12345u;
+        stored.push_back(static_cast<char>(x >> 24));
+    }
+    writeFile(big / "huge - Textures.ba2", stored); // stored
+    std::string text;
+    for (int i = 0; text.size() < 11u * 1024 * 1024; ++i)
+        text += "record " + std::to_string(uint64_t(i) * 7919 % 100003) + "\n";
+    writeFile(big / "huge.txt", text); // deflated
+    for (int i = 0; i < 12; ++i)
+        writeFile(big / ("small" + std::to_string(i) + ".esp"), std::string(1000 + i, char('a' + i)));
+    writeZip(dir / "Big.zip", big, "Data/");
+    auto bigOk = verifyZip(dir / "Big.zip");
+    CHECK(bigOk.ok());
+    CHECK_EQ(bigOk.entries, size_t(14));
+    // A byte of the deflated text changed: it no longer inflates, or its CRC differs; named either way.
+    bytes = slurp(dir / "Big.zip");
+    const auto textAt = bytes.find("Data/huge.txt");
+    CHECK(textAt != std::string::npos);
+    bytes[textAt + 13 + 5 * 1024 * 1024 / 4] ^= 0x21;
+    writeFile(dir / "BigDamaged.zip", bytes);
+    auto bigBad = verifyZip(dir / "BigDamaged.zip");
+    CHECK_EQ(bigBad.problems.size(), size_t(1));
+    CHECK(!bigBad.problems.empty() && bigBad.problems[0].find("Data/huge.txt") != std::string::npos);
 }
 
 // A previs file's object ID table, found through its header (0x40 count, 0x50 offset); anything that

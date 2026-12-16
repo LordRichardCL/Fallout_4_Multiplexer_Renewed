@@ -1946,3 +1946,120 @@ TEST(world_overrides_compile_with_their_cell)
         CHECK(check.problems.empty());
     }
 }
+
+// The validation rounds hand each compile the merges and the previous build's FormID map the one before read or
+// made (CompileReuse): what it writes is exactly what a compile reading them afresh writes, and a FormID map that
+// changed since is read again.
+TEST(compile_rounds_reuse_merges_and_the_formid_map_without_changing_the_output)
+{
+    namespace fs = std::filesystem;
+    auto root = buildInstall("compile_reuse");
+    auto cfg = configFor(root);
+    fs::path formMap;
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        auto result = p.exportOutputs();
+        for (const auto& f : fs::recursive_directory_iterator(result.packageRoot))
+            if (f.path().filename() == "Multiplexer_FormMap.tsv")
+                formMap = f.path();
+    }
+    CHECK(!formMap.empty());
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK(p.compile());
+    auto& s = p.session();
+    CompileOptions opts = p.compiledOutput()->options;
+    opts.previousFormMap = formMap;
+    auto fingerprint = [&](const CompiledOutput& c) {
+        std::string out;
+        for (const auto& e : c.records) {
+            CachedMerge m;
+            m.fields = e.fields;
+            const auto bytes = serializeMerge(s, m);
+            out += s.formLabel(e.key) + " " + std::to_string(e.output) + " " + std::to_string(e.objectId) + " " +
+                   std::to_string(e.merged) + " " + std::to_string(fnv1a64(bytes.data(), bytes.size())) + "\n";
+        }
+        for (const auto& m : c.mappings)
+            out += m.sourcePlugin + " " + std::to_string(m.sourceObjectId) + " -> " + m.outputPlugin + " " +
+                   std::to_string(m.objectId) + "\n";
+        return out;
+    };
+    const auto fresh = CompilationEngine::compile(s, opts);
+    CHECK(fresh.mergesReused + fresh.mergesComputed > 0);
+    CompileReuse reuse;
+    const auto first = CompilationEngine::compile(s, opts, nullProgress(), &reuse);
+    CHECK(!reuse.merges.empty());
+    CHECK(reuse.formMap != nullptr);
+    const auto map = reuse.formMap;
+    const auto second = CompilationEngine::compile(s, opts, nullProgress(), &reuse);
+    CHECK(reuse.formMap == map); // not read again
+    CHECK_EQ(second.mergesComputed, size_t(0));
+    CHECK_EQ(fingerprint(first), fingerprint(fresh));
+    CHECK_EQ(fingerprint(second), fingerprint(fresh));
+    // Without the build cache the rounds still hand their merges on.
+    auto* cache = s.cache;
+    s.cache = nullptr;
+    CompileReuse uncached;
+    CompilationEngine::compile(s, opts, nullProgress(), &uncached);
+    const auto again = CompilationEngine::compile(s, opts, nullProgress(), &uncached);
+    s.cache = cache;
+    CHECK_EQ(again.mergesComputed, size_t(0));
+    CHECK_EQ(fingerprint(again), fingerprint(fresh));
+    // The FormID map changed since (a line fewer): read again.
+    std::ifstream in(formMap);
+    std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    in.close();
+    text.erase(text.find_last_of('\n', text.size() - 2) + 1);
+    writeFile(formMap, text);
+    CompilationEngine::compile(s, opts, nullProgress(), &reuse);
+    CHECK(reuse.formMap != map);
+}
+
+// New records of the build in use that a rebuild no longer writes are named, by plugin and why, since saves made
+// with that build lose them: a mod removed, and a mod whose update dropped a record.
+TEST(rebuild_names_records_of_the_build_in_use_it_no_longer_writes)
+{
+    namespace fs = std::filesystem;
+    auto root = buildInstall("save_impact");
+    auto data = root / "Game" / "Data";
+    writePlugin(data / "ModD.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModD_Keyword")})});
+    writePlugin(data / "ModE.esp", {"Fallout4.esm"},
+                {record("KYWD", 0x01000800, {zs("EDID", "ModE_Keyword")}),
+                 record("KYWD", 0x01000801, {zs("EDID", "ModE_Other")})});
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModD.esp\n*ModE.esp\n");
+    auto cfg = configFor(root);
+    cfg.exportOptions.outputDirectory = data; // installed: the build is in use once plugins.txt switches over
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        auto result = p.exportOutputs();
+        fs::copy_file(result.pluginsTxt, root / "plugins.txt", fs::copy_options::overwrite_existing);
+    }
+    // ModD is uninstalled; ModE's update drops ModE_Other.
+    fs::remove(data / "ModD.esp");
+    writePlugin(data / "ModE.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModE_Keyword")})});
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    p.compile();
+    std::vector<std::string> impact;
+    for (const auto& is : p.validation()->issues)
+        if (is.category == "Save Impact")
+            impact.push_back(is.message);
+    CHECK_EQ(impact.size(), size_t(2));
+    auto has = [&](const std::string& a, const std::string& b) {
+        for (const auto& m : impact)
+            if (m.find(a) != std::string::npos && m.find(b) != std::string::npos)
+                return true;
+        return false;
+    };
+    CHECK(has("ModD.esp is no longer in the load order", "ModD_Keyword"));
+    CHECK(has("ModE.esp no longer has 1 new record", "ModE_Other"));
+    CHECK(has("ModD.esp", "Saves made with the build in use lose it "));
+}

@@ -4,6 +4,8 @@
 #include "util/Text.hpp"
 
 #include <algorithm>
+#include <atomic>
+#include <thread>
 #include <ctime>
 #include <fstream>
 #include <stdexcept>
@@ -259,40 +261,101 @@ bool readAt(std::ifstream& in, uint64_t at, size_t n, std::vector<uint8_t>& out)
     return static_cast<size_t>(in.gcount()) == n;
 }
 
-// Raw deflate (no zlib header), as zip entries hold it; empty and false when the data does not inflate to
-// exactly `size` bytes.
-bool rawInflate(const std::vector<uint8_t>& in, uint64_t size, std::vector<uint8_t>& out)
+struct CheckEntry {
+    std::string name;
+    uint16_t method = 0;
+    uint32_t crc = 0;
+    uint64_t packedSize = 0, size = 0, offset = 0;
+};
+
+// Checks one entry against its local header and its data (read in pieces, inflated when deflated) against the
+// recorded size and CRC-32. Empty when it is sound, else what is wrong.
+std::string checkEntry(std::ifstream& in, const CheckEntry& e, uint64_t cdStart, std::vector<uint8_t>& buf,
+                       std::vector<uint8_t>& out)
 {
-    out.assign(static_cast<size_t>(size), 0);
+    const std::string& name = e.name;
+    std::vector<uint8_t> local, lname;
+    if (!readAt(in, e.offset, 30, local) || get32(local.data()) != 0x04034b50)
+        return name + ": no local header at its recorded offset " + std::to_string(e.offset);
+    const uint16_t lNameLen = get16(local.data() + 26), lExtraLen = get16(local.data() + 28);
+    if (!readAt(in, e.offset + 30, lNameLen, lname) ||
+        std::string(reinterpret_cast<const char*>(lname.data()), lname.size()) != name)
+        return name + ": its local header names another file";
+    if (get16(local.data() + 8) != e.method)
+        return name + ": its local header gives another compression method";
+    if (e.method != 0 && e.method != 8)
+        return name + ": compression method " + std::to_string(e.method) + " (only stored and deflate are written)";
+    if (e.method == 0 && e.packedSize != e.size)
+        return name + ": stored, but its packed and unpacked sizes differ";
+    const uint64_t dataAt = e.offset + 30 + lNameLen + lExtraLen;
+    if (dataAt + e.packedSize > cdStart)
+        return name + ": its data runs into the central directory";
+
+    constexpr size_t kPiece = size_t(4) << 20;
+    buf.resize(kPiece);
+    in.clear();
+    in.seekg(static_cast<std::streamoff>(dataAt));
+    uLong crc = crc32(0L, Z_NULL, 0);
+    uint64_t left = e.packedSize, produced = 0;
     z_stream zs{};
-    if (inflateInit2(&zs, -MAX_WBITS) != Z_OK)
-        return false;
-    size_t inAt = 0, outAt = 0;
-    int rc = Z_OK;
-    while (rc == Z_OK) {
-        if (zs.avail_in == 0 && inAt < in.size()) {
-            const size_t n = std::min(kZlibPiece, in.size() - inAt);
-            zs.next_in = const_cast<Bytef*>(in.data() + inAt);
-            zs.avail_in = static_cast<uInt>(n);
-            inAt += n;
-        }
-        if (zs.avail_out == 0) {
-            if (outAt >= out.size())
-                break; // more data than recorded
-            const size_t n = std::min(kZlibPiece, out.size() - outAt);
-            zs.next_out = out.data() + outAt;
-            zs.avail_out = static_cast<uInt>(n);
-            outAt += n;
-        }
-        rc = inflate(&zs, Z_NO_FLUSH);
-        if (rc == Z_BUF_ERROR && zs.avail_in == 0 && inAt >= in.size())
-            break; // the data ends before the stream does
-        if (rc == Z_BUF_ERROR)
-            rc = Z_OK; // needs the next piece of input or output
+    if (e.method == 8) {
+        if (inflateInit2(&zs, -MAX_WBITS) != Z_OK)
+            return name + ": cannot start inflating it";
+        out.resize(kPiece);
     }
-    const uint64_t produced = zs.total_out;
-    inflateEnd(&zs);
-    return rc == Z_STREAM_END && produced == size;
+    int rc = Z_OK;
+    std::string problem;
+    while (left > 0 && problem.empty()) {
+        const size_t n = static_cast<size_t>(std::min<uint64_t>(kPiece, left));
+        in.read(reinterpret_cast<char*>(buf.data()), static_cast<std::streamsize>(n));
+        if (static_cast<size_t>(in.gcount()) != n) {
+            problem = name + ": its data is cut short";
+            break;
+        }
+        left -= n;
+        if (e.method == 0) {
+            crc = crc32(crc, buf.data(), static_cast<uInt>(n));
+            produced += n;
+            continue;
+        }
+        zs.next_in = buf.data();
+        zs.avail_in = static_cast<uInt>(n);
+        while (zs.avail_in > 0 && rc == Z_OK) {
+            zs.next_out = out.data();
+            zs.avail_out = static_cast<uInt>(out.size());
+            rc = inflate(&zs, Z_NO_FLUSH);
+            const size_t got = out.size() - zs.avail_out;
+            crc = crc32(crc, out.data(), static_cast<uInt>(got));
+            produced += got;
+            if (rc == Z_BUF_ERROR)
+                rc = Z_OK; // needs the next piece of input
+            if (produced > e.size)
+                break;
+        }
+        if (rc != Z_OK && rc != Z_STREAM_END)
+            problem = name + ": its compressed data does not inflate to " + std::to_string(e.size) + " bytes";
+    }
+    if (e.method == 8) {
+        // What is left in the stream after the last input (deflate can hold back output).
+        while (problem.empty() && rc == Z_OK && produced <= e.size) {
+            zs.next_out = out.data();
+            zs.avail_out = static_cast<uInt>(out.size());
+            rc = inflate(&zs, Z_FINISH);
+            const size_t got = out.size() - zs.avail_out;
+            crc = crc32(crc, out.data(), static_cast<uInt>(got));
+            produced += got;
+            if (got == 0 && rc != Z_STREAM_END)
+                break;
+        }
+        inflateEnd(&zs);
+        if (problem.empty() && (rc != Z_STREAM_END || produced != e.size))
+            problem = name + ": its compressed data does not inflate to " + std::to_string(e.size) + " bytes";
+    }
+    if (!problem.empty())
+        return problem;
+    if (static_cast<uint32_t>(crc) != e.crc)
+        return name + ": CRC-32 does not match (the data is damaged)";
+    return {};
 }
 
 } // namespace
@@ -359,8 +422,11 @@ ZipCheck verifyZip(const std::filesystem::path& zip, size_t maxProblems)
         problem("cannot read the central directory");
         return r;
     }
+    // The central directory first, then the entries' data, several at a time (each reads its own part of the
+    // file, in pieces: a package of 50 GB has archives of several GB in it).
     size_t at = 0;
-    std::vector<uint8_t> local, packed, data;
+    std::vector<CheckEntry> entries;
+    entries.reserve(static_cast<size_t>(std::min<uint64_t>(count, 1u << 20)));
     for (uint64_t n = 0; n < count; ++n) {
         if (at + 46 > cd.size() || get32(cd.data() + at) != 0x02014b50) {
             problem("central directory entry " + std::to_string(n + 1) + " of " + std::to_string(count) +
@@ -368,76 +434,65 @@ ZipCheck verifyZip(const std::filesystem::path& zip, size_t maxProblems)
             return r;
         }
         const uint8_t* c = cd.data() + at;
-        const uint16_t method = get16(c + 10);
-        const uint32_t crc = get32(c + 16);
-        uint64_t packedSize = get32(c + 20), size = get32(c + 24);
+        CheckEntry e;
+        e.method = get16(c + 10);
+        e.crc = get32(c + 16);
+        e.packedSize = get32(c + 20);
+        e.size = get32(c + 24);
         const uint16_t nameLen = get16(c + 28), extraLen = get16(c + 30), commentLen = get16(c + 32);
-        uint64_t offset = get32(c + 42);
+        e.offset = get32(c + 42);
         if (at + 46 + nameLen + extraLen + commentLen > cd.size()) {
             problem("central directory entry " + std::to_string(n + 1) + " runs past the directory");
             return r;
         }
-        const std::string name(reinterpret_cast<const char*>(c + 46), nameLen);
+        e.name.assign(reinterpret_cast<const char*>(c + 46), nameLen);
         // Zip64 extra field: the 64-bit values, in order, for each field set to 0xFFFFFFFF.
         for (size_t x = 0; x + 4 <= extraLen;) {
             const uint8_t* f = c + 46 + nameLen + x;
             const uint16_t id = get16(f), len = get16(f + 2);
             if (id == 0x0001) {
                 size_t k = 4;
-                if (size == k32 && k + 8 <= 4u + len) { size = get64(f + k); k += 8; }
-                if (packedSize == k32 && k + 8 <= 4u + len) { packedSize = get64(f + k); k += 8; }
-                if (offset == k32 && k + 8 <= 4u + len) { offset = get64(f + k); k += 8; }
+                if (e.size == k32 && k + 8 <= 4u + len) { e.size = get64(f + k); k += 8; }
+                if (e.packedSize == k32 && k + 8 <= 4u + len) { e.packedSize = get64(f + k); k += 8; }
+                if (e.offset == k32 && k + 8 <= 4u + len) { e.offset = get64(f + k); k += 8; }
             }
             x += 4u + len;
         }
         at += 46u + nameLen + extraLen + commentLen;
-        ++r.entries;
-        if (!readAt(in, offset, 30, local) || get32(local.data()) != 0x04034b50) {
-            problem(name + ": no local header at its recorded offset " + std::to_string(offset));
-            continue;
-        }
-        const uint16_t lNameLen = get16(local.data() + 26), lExtraLen = get16(local.data() + 28);
-        std::vector<uint8_t> lname;
-        if (!readAt(in, offset + 30, lNameLen, lname) ||
-            std::string(reinterpret_cast<const char*>(lname.data()), lname.size()) != name) {
-            problem(name + ": its local header names another file");
-            continue;
-        }
-        if (get16(local.data() + 8) != method) {
-            problem(name + ": its local header gives another compression method");
-            continue;
-        }
-        if (method != 0 && method != 8) {
-            problem(name + ": compression method " + std::to_string(method) + " (only stored and deflate are written)");
-            continue;
-        }
-        if (method == 0 && packedSize != size) {
-            problem(name + ": stored, but its packed and unpacked sizes differ");
-            continue;
-        }
-        const uint64_t dataAt = offset + 30 + lNameLen + lExtraLen;
-        if (dataAt + packedSize > cdStart) {
-            problem(name + ": its data runs into the central directory");
-            continue;
-        }
-        if (!readAt(in, dataAt, static_cast<size_t>(packedSize), packed)) {
-            problem(name + ": its data is cut short");
-            continue;
-        }
-        if (method == 8) {
-            if (!rawInflate(packed, size, data)) {
-                problem(name + ": its compressed data does not inflate to " + std::to_string(size) + " bytes");
-                continue;
-            }
-        } else {
-            data.swap(packed);
-        }
-        if (crcOf(data) != crc) {
-            problem(name + ": CRC-32 does not match (the data is damaged)");
-            continue;
-        }
-        r.bytes += size;
+        entries.push_back(std::move(e));
     }
+    r.entries = entries.size();
+    // Largest first, so no thread is left with one big archive at the end.
+    std::vector<size_t> order(entries.size());
+    for (size_t i = 0; i < order.size(); ++i)
+        order[i] = i;
+    std::stable_sort(order.begin(), order.end(),
+                     [&](size_t a, size_t b) { return entries[a].packedSize > entries[b].packedSize; });
+    std::vector<std::string> found(entries.size());
+    std::atomic<size_t> next{0};
+    std::atomic<uint64_t> bytes{0};
+    auto worker = [&] {
+        std::ifstream file(zip, std::ios::binary);
+        std::vector<uint8_t> buf, out;
+        for (size_t k = next++; k < order.size(); k = next++) {
+            const auto& e = entries[order[k]];
+            if (!file)
+                found[order[k]] = e.name + ": cannot open the archive to read it";
+            else if ((found[order[k]] = checkEntry(file, e, cdStart, buf, out)).empty())
+                bytes += e.size;
+        }
+    };
+    const unsigned threads = std::clamp(std::thread::hardware_concurrency(), 1u, 4u);
+    std::vector<std::thread> pool;
+    for (unsigned t = 1; t < std::min<size_t>(threads, entries.size()); ++t)
+        pool.emplace_back(worker);
+    worker();
+    for (auto& t : pool)
+        t.join();
+    r.bytes = bytes;
+    for (const auto& f : found) // in the archive's order
+        if (!f.empty())
+            problem(f);
     if (at != cd.size())
         problem("the central directory holds more than its " + std::to_string(count) + " entries");
     return r;

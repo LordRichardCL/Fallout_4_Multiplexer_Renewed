@@ -409,7 +409,8 @@ static EmittedRecord combineNavmeshInfos(Session& session, const CompiledOutput&
     return e;
 }
 
-CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions& opts, ProgressSink& progress)
+CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions& opts, ProgressSink& progress,
+                                         CompileReuse* reuse)
 {
     CompiledOutput out;
     out.options = opts;
@@ -542,7 +543,10 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     BuildCache* cache = session.cache;
     const auto restoreStart = std::chrono::steady_clock::now();
     const uint64_t hitsBefore = cache ? cache->merges.hits.load() : 0;
-    if (cache) {
+    // An earlier compile of this session (a validation round before) hands over what it read or made.
+    std::vector<uint8_t> fromEarlierRound(candidates.size(), 0);
+    size_t earlierRound = 0;
+    if (cache || reuse) {
         for (size_t ci = 0; ci < candidates.size(); ++ci) {
             const auto& c = candidates[ci];
             if (c.combine)
@@ -550,8 +554,25 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             uint64_t opts = (options.mergeCompatible ? 1ull : 0ull) | (static_cast<uint64_t>(c.forced + 1) << 8);
             keys[ci] = chainSignature(session, session.groups[c.group]) ^ ((opts + 1) * 0xC2B2AE3D27D4EB4FULL);
         }
+        std::vector<std::optional<std::vector<uint8_t>>> blobs(candidates.size());
+        std::vector<uint64_t> lookup = keys; // what the cache is asked for: not what the earlier round had
+        if (reuse)
+            for (size_t ci = 0; ci < candidates.size(); ++ci)
+                if (keys[ci])
+                    if (auto it = reuse->merges.find(keys[ci]); it != reuse->merges.end()) {
+                        blobs[ci] = std::move(it->second);
+                        reuse->merges.erase(it);
+                        fromEarlierRound[ci] = 1;
+                        lookup[ci] = 0;
+                        ++earlierRound;
+                    }
         // Read in the cache's own order, then decoded in parallel.
-        auto blobs = cache->getMany("merges", keys);
+        if (cache) {
+            auto read = cache->getMany("merges", lookup);
+            for (size_t ci = 0; ci < candidates.size(); ++ci)
+                if (read[ci])
+                    blobs[ci] = std::move(read[ci]);
+        }
         parallelFor(
             candidates.size(),
             [&](size_t ci) {
@@ -559,13 +580,20 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     return;
                 if (blobs[ci]) {
                     merges[ci] = deserializeMerge(session, *blobs[ci]);
-                    if (!merges[ci])
+                    if (!merges[ci] && cache && !fromEarlierRound[ci])
                         cache->merges.unreadable++;
-                    blobs[ci].reset();
                 }
-                (merges[ci] ? cache->merges.hits : cache->merges.misses)++;
+                if (cache && !fromEarlierRound[ci])
+                    (merges[ci] ? cache->merges.hits : cache->merges.misses)++;
             },
             nullProgress(), options.threads);
+        // Kept, encoded, for the next round (the readable ones: an unreadable one is made again below).
+        if (reuse) {
+            reuse->merges.clear();
+            for (size_t ci = 0; ci < candidates.size(); ++ci)
+                if (merges[ci] && blobs[ci])
+                    reuse->merges.emplace(keys[ci], std::move(*blobs[ci]));
+        }
     }
     const double restoreSeconds =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - restoreStart).count();
@@ -722,11 +750,11 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         },
         progress, options.threads);
 
-    if (cache) {
+    if (cache || reuse) {
         // Encoded in parallel, stored in one transaction.
         std::vector<size_t> which;
         for (size_t ci = 0; ci < candidates.size(); ++ci)
-            if (computed[ci])
+            if (computed[ci] && keys[ci])
                 which.push_back(ci);
         std::vector<uint64_t> putKeys(which.size());
         std::vector<std::vector<uint8_t>> blobs(which.size());
@@ -737,12 +765,20 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 blobs[k] = serializeMerge(session, *merges[which[k]]);
             },
             nullProgress(), options.threads);
-        cache->putMany("merges", putKeys, blobs);
-        // This compilation's share of the counters (a build compiles several rounds).
-        BuildCache::Counters round;
-        round.hits = cache->merges.hits.load() - hitsBefore;
-        round.misses = which.size();
-        logCacheUse("Merge cache", "chains", round, computeNanos.load(), restoreSeconds, options.threads);
+        if (cache) {
+            cache->putMany("merges", putKeys, blobs);
+            // This compilation's share of the counters (a build compiles several rounds).
+            BuildCache::Counters round;
+            round.hits = cache->merges.hits.load() - hitsBefore;
+            round.misses = which.size();
+            logCacheUse("Merge cache", "chains", round, computeNanos.load(), restoreSeconds, options.threads);
+        }
+        if (reuse)
+            for (size_t k = 0; k < which.size(); ++k)
+                reuse->merges.emplace(putKeys[k], std::move(blobs[k]));
+        if (earlierRound)
+            spdlog::info("Merge: {} chains taken from the previous validation round ({:.1f} s with the cache's)",
+                         earlierRound, restoreSeconds);
     }
     for (size_t ci = 0; ci < candidates.size(); ++ci)
         (computed[ci] ? out.mergesComputed : out.mergesReused)++;
@@ -2011,12 +2047,31 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // Allocation, FormIDs and master lists for N output plugins. Automatic: the fewest outputs whose
     // master lists all fit (tried from 1 up, doubling, then narrowed down); each try starts over.
     // The previous compilation's FormIDs, read once for every try (a large build has over a million).
-    std::map<std::pair<std::string, uint32_t>, FormMapping> previous;
-    if (!options.previousFormMap.empty() && std::filesystem::exists(options.previousFormMap)) {
-        for (auto& m : readFormMap(options.previousFormMap))
-            previous[{toLower(m.sourcePlugin), m.sourceObjectId}] = std::move(m);
-        spdlog::info("Loaded {} FormID mappings from the previous compilation", previous.size());
+    // With `reuse`, read once for all the rounds of a build too (the same file, unchanged since).
+    using PreviousMap = std::map<std::pair<std::string, uint32_t>, FormMapping>;
+    std::shared_ptr<const PreviousMap> previousHeld;
+    if (std::error_code ec; !options.previousFormMap.empty() && std::filesystem::exists(options.previousFormMap, ec)) {
+        const auto size = std::filesystem::file_size(options.previousFormMap, ec);
+        const auto time = std::filesystem::last_write_time(options.previousFormMap, ec);
+        if (reuse && reuse->formMap && reuse->formMapFile == options.previousFormMap && reuse->formMapSize == size &&
+            reuse->formMapTime == time) {
+            previousHeld = reuse->formMap;
+        } else {
+            auto map = std::make_shared<PreviousMap>();
+            for (auto& m : readFormMap(options.previousFormMap))
+                (*map)[{toLower(m.sourcePlugin), m.sourceObjectId}] = std::move(m);
+            spdlog::info("Loaded {} FormID mappings from the previous compilation", map->size());
+            previousHeld = map;
+            if (reuse) {
+                reuse->formMapFile = options.previousFormMap;
+                reuse->formMapSize = size;
+                reuse->formMapTime = time;
+                reuse->formMap = previousHeld;
+            }
+        }
     }
+    static const PreviousMap kNoPrevious;
+    const PreviousMap& previous = previousHeld ? *previousHeld : kNoPrevious;
     const size_t issuesBeforeAllocation = out.issues.size();
     auto allocate = [&](const int N) -> bool {
     out.issues.resize(issuesBeforeAllocation);
@@ -3072,6 +3127,25 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         m.sig = e.sig;
         m.editorId = e.editorId;
         out.mappings.push_back(std::move(m));
+    }
+    // The previous build's new records that are not written now.
+    for (const auto& [where, m] : previous) {
+        CompiledOutput::LostRecord lost;
+        const PluginInfo* p = session.findPlugin(where.first);
+        if (!p || !p->active)
+            lost.why = CompiledOutput::LostRecord::Why::PluginGone;
+        else if (out.indexByKey.count(FormKey{p->index, where.second}))
+            continue;
+        else if (!out.isCompiled(p->index))
+            lost.why = CompiledOutput::LostRecord::Why::PluginNotCompiled;
+        else
+            lost.why = CompiledOutput::LostRecord::Why::RecordGone;
+        lost.sourcePlugin = m.sourcePlugin;
+        lost.sourceObjectId = m.sourceObjectId;
+        lost.outputPlugin = m.outputPlugin;
+        lost.objectId = m.objectId;
+        lost.editorId = m.editorId;
+        out.lostFromPrevious.push_back(std::move(lost));
     }
     std::string lang = session.install.config.language.empty() ? "en" : session.install.config.language;
     for (auto pi : out.compiledPlugins) {

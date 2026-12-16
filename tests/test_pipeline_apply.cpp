@@ -678,6 +678,10 @@ TEST(last_build_reopens_after_a_resort_unless_record_editors_swap)
         q.scan();
         CHECK(q.restoredBuild() != nullptr);
         CHECK(q.rebuildRecommended().empty()); // moves between plugins sharing no record: the build holds
+        // The scan's own change report and a Pre-Check say the same (not only reopening the build).
+        CHECK(q.changes().status == BuildStatus::ChangesDetected);
+        CHECK(q.checkForChanges().status == BuildStatus::ChangesDetected);
+        CHECK(q.rebuildRecommended().empty());
         if (!q.restoredBuild()) {
             std::printf("    %s\n", q.restoreProblem().c_str());
             for (const auto& d : q.restoreDetails())
@@ -697,6 +701,15 @@ TEST(last_build_reopens_after_a_resort_unless_record_editors_swap)
         if (!named)
             for (const auto& d : q.rebuildRecommended())
                 std::printf("      %s\n", d.c_str());
+        const ChangeReport scanned = q.changes();
+        const ChangeReport checked = q.checkForChanges();
+        for (const auto* r : {&scanned, &checked}) {
+            CHECK(r->status == BuildStatus::RequiresRebuild);
+            bool pair = false;
+            for (const auto& d : r->reasons)
+                pair |= d.find("ModC.esp now loads before ModB.esp") != std::string::npos;
+            CHECK(pair);
+        }
     }
 }
 

@@ -276,7 +276,8 @@ private:
     // start of each scan and when the app replaced its pipeline).
     void releaseResults();
     ChangeReport finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,
-                                    uint64_t settings);
+                                    uint64_t settings,
+                                    bool recordsCurrent = false);
 
     PipelineConfig config_;
     std::unique_ptr<Session> session_;

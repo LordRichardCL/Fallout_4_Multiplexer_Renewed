@@ -293,7 +293,7 @@ The options come in cards, top to bottom, each answering one question:
 - **The game's own `Data` folder** as the output folder writes the plugins there directly, as before (no export folders, no zip).
 - Multiplexer's own results database and build cache, wherever they are, are never put in a zip.
 
-After writing `Multiplexer Output.zip`, the export reads it back the way an extractor does (7-Zip, which Vortex uses): every file's header, data and CRC. A zip that fails is renamed `Multiplexer Output.zip.damaged`, the log says which files failed, and Apply to Game does not offer it. To check a zip yourself, for example one Vortex calls damaged: `fo4mx verify-zip "<path>\Multiplexer Output.zip"` (exit code 2 when damaged).
+After writing `Multiplexer Output.zip`, the export reads it back the way an extractor does (7-Zip, which Vortex uses): every file's header, data and CRC, several files at a time and each in pieces of 4 MB (an archive of several GB in the zip needs no more memory than a small file). A zip that fails is renamed `Multiplexer Output.zip.damaged`, the log says which files failed, and Apply to Game does not offer it. To check a zip yourself, for example one Vortex calls damaged: `fo4mx verify-zip "<path>\Multiplexer Output.zip"` (exit code 2 when damaged).
 
 Install `Multiplexer Output.zip` like any other mod, and make it win over every other mod (install it last):
 - **Vortex:** let **Apply to Game** copy it to Vortex's downloads folder (see below), or drag the zip onto the Mods page; install and enable it, and let it win every file conflict (load after all other mods).
@@ -559,8 +559,10 @@ The first build after a part was emptied computes that part in full and stores i
 Pre-Check compares your mod space with the last exported build (file sizes and dates; a few seconds). It runs when you press **Pre-Check** (status bar, Dashboard or Changes page), never by itself unless you turn that on: when the app starts with earlier results, the status bar says *Pre-Check is recommended*, and the Last build card shows what the previous check found until you check again. While it is open it watches `plugins.txt`, Mod Organizer 2's mod list and load order, and the mods and Data folders. A few seconds after one of them changes, the status bar says *Pre-Check is recommended* with a **Pre-Check** button: nothing runs until you press it, so installing or sorting several mods in a row does not keep starting checks. What the app writes itself (Apply to Game, Switch Back, Export) does not count as a change. To have it check by itself at start-up and after each change (quietly: one line in the status bar), turn on Settings → Scan → *Pre-Check automatically when your mods change*. A mod updated inside its own folder is only noticed at the next start or **Pre-Check**. The Dashboard's status line shows:
 
 - **Your game is up to date** (Up To Date): nothing that matters changed.
-- **Some files changed** (Changes Detected): only assets changed (new textures, an updated loose-file mod). The compiled plugins are still correct.
-- **Your mods changed: rebuild needed** (Requires Rebuild): plugins were added, removed, updated or reordered, compilation settings changed, or a generated plugin was deleted or edited.
+- **Some files changed** (Changes Detected): only assets changed (new textures, an updated loose-file mod), or plugins were only re-sorted in ways that change nothing the build decided. The compiled plugins are still correct.
+- **Your mods changed: rebuild needed** (Requires Rebuild): plugins were added, removed or updated, two plugins that edit the same record swapped places (the reasons name them), compilation settings changed, or a generated plugin was deleted or edited.
+
+A **re-sort** (LOOT, Vortex's or MO2's sorting) moves plugins, but a move only matters when it changes which version of a record wins: two plugins that edit the same record swapping places. With the load order scanned and nothing else changed, Pre-Check, a scan and reopening the last build all check the moves record by record: moves between plugins that share no record leave the build as it is (each move is listed with "no effect on the build"), and a swap that changes a winner asks for a rebuild and names the pair. The rebuild reuses everything else from the build cache, and records keep their FormIDs.
 
 **Changes** lists every added, removed and updated mod, plugin and archive, load order moves, and whether each one requires a rebuild. It also shows which record types the changed plugins contain and which compiled types are unaffected. **Pre-Check** re-runs the comparison at any time.
 
@@ -570,7 +572,8 @@ Pre-Check compares your mod space with the last exported build (file sizes and d
 - unchanged override chains are not re-analysed or re-merged;
 - output plugins whose content is identical are not rewritten;
 - outputs the new build no longer needs are removed;
-- records keep their FormIDs (`Multiplexer_FormMap.tsv`); a record that must move is reported as a *FormID Stability* warning.
+- records keep their FormIDs (`Multiplexer_FormMap.tsv`); a record that must move is reported as a *FormID Stability* warning;
+- new records of the build in use that the rebuild no longer writes get a *Save Impact* warning per plugin, saying why: the mod was removed, its plugin stays in the load order now (its records are back under their own FormIDs), or its update dropped the record. Saves made with the build in use lose those records; keep that build for them, or start a new game.
 
 Compile into the same output folder each time.
 
@@ -594,6 +597,7 @@ The checks you are most likely to see:
 | Check | Severity | What it means | What to do |
 |---|---|---|---|
 | **Kept Out Automatically** | Warning | A plugin stays in the load order because one of its records could not be written safely. The message names the record and why. | Usually nothing: the game shows that plugin as before. |
+| **Save Impact** | Warning | New records of the build you play with are not in this build (a mod removed, a plugin now kept in the load order, a record a mod's update dropped), so saves made with it lose them. | Keep the build in use for those saves, or start a new game; put the mod back if it was removed by mistake. |
 | **FormID Stability** | Error or Warning | Records of the build you play with would get other FormIDs, so saves made with it would lose them. | Compile anyway only for a new game (the Compilation page asks), or undo the change that moves them. |
 | **Returning Plugins** | Error | A plugin the last build compiled would come back into the load order unasked. | Allow it back, exclude it, or remove what keeps it out. |
 | **Build Comparison** | Info | One line comparing this build with the previous one. The **Compilation Report** has the full section *Changes since the previous build*. | Read it before you rebuild during a playthrough. |
