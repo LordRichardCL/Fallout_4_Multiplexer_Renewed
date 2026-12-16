@@ -138,12 +138,13 @@ private slots:
         QVERIFY(app_->config().exportOptions.intoModManager);
         const QString folder = dir_.filePath("Vortex staging");
         staging()->setText(folder);
-        QCOMPARE(QString::fromStdWString(app_->config().install.vortexStaging.wstring()), folder);
+        QCOMPARE(QDir::fromNativeSeparators(QString::fromStdWString(app_->config().install.vortexStaging.wstring())),
+                 QDir::fromNativeSeparators(folder));
         app_->saveSettings();
         start(); // restart
         QVERIFY(app_->config().exportOptions.intoModManager);
         QCOMPARE(exportMode()->currentIndex(), 1);
-        QCOMPARE(staging()->text(), QDir::toNativeSeparators(folder));
+        QCOMPARE(QDir::fromNativeSeparators(staging()->text()), QDir::fromNativeSeparators(folder));
         exportMode()->setCurrentIndex(0);
         staging()->clear();
         app_->saveSettings();

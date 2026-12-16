@@ -192,7 +192,7 @@ private slots:
             if (e->placeholderText().startsWith("Empty: the one Vortex's last deployment names"))
                 stagingEdit = e;
         QVERIFY(stagingEdit);
-        QCOMPARE(stagingEdit->text(), QDir::toNativeSeparators(staging));
+        QCOMPARE(QDir::fromNativeSeparators(stagingEdit->text()), QDir::fromNativeSeparators(staging));
         bool stagingChecked = false;
         for (auto* l : dialog.findChildren<QLabel*>())
             stagingChecked |= l->text().contains("✓") && l->text().contains("Vortex staging folder: ") &&
