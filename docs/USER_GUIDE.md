@@ -516,7 +516,7 @@ CELL, WRLD, REFR, ACHR, LAND and the placed hazards, projectiles, missiles and a
 
 You do not need to switch back to the original load order to rebuild. Scans recognise the app's own files: Dummy plugins and patches are never read as sources, an archive loader is looked through to the original plugin underneath it, and plugins an earlier build compiled count as active sources in their original position even though they are disabled now. **Changes** and **Rebuild** therefore work straight from the switched-over load order.
 
-What an earlier build compiled is not only kept in the results database (which a new version of the app clears, and **Reset to Fresh State** deletes). Every output of an earlier build in the load order, enabled or not and under whatever name prefix it was built, is matched with a record of the plugins it compiled:
+What an earlier build compiled is not only kept in the results database (which **Reset to Fresh State** deletes, as does a new version of the app that changes the layout of the database). Every output of an earlier build in the load order, enabled or not and under whatever name prefix it was built, is matched with a record of the plugins it compiled:
 
 1. `Multiplexer_CompiledPlugins.txt`, installed with the outputs (it is in the package's `Data` folder);
 2. the export folders in the Output folder (also exports written before that file existed: their `Multiplexer_DisablePlugins.txt` and the plugins in their `Data` folder);
@@ -546,7 +546,7 @@ Validation shows the same counts as one *Build Comparison* line. Saves made with
 
 ## Starting fresh
 
-**Settings → Reset to Fresh State…** removes everything the app has stored: settings and folders, exclusions, conflict resolutions, the results database, the build cache and the logs. The Setup screen then opens as on a first start. Your mods, your load order and the generated plugins in the output folder are not touched.
+**Settings → Reset to Fresh State…** removes everything the app has stored: settings and folders, exclusions, conflict resolutions, the results database, the build cache and the logs. The Setup screen then opens as on a first start. Your mods, your load order and the generated plugins in the output folder are not touched. You do not need it after installing a new version of the app: what is still valid is kept and the rest is redone (see below). Use it to start over from the Setup screen; the next build then scans, analyses and compiles from scratch, which takes much longer on a large load order.
 
 When you start a **new build** of the app for the first time, it keeps the previous build's results and checks them against your mods (only a new layout of the results database clears them; your settings, conflict resolutions and the record of your last build are always kept). The scan's tables (records, assets, references: about a million rows on a large load order, minutes to write) are written again only when what they would hold changed: the scan hashes the rows it would write (a few seconds) and keeps the tables when the hash, and the code that writes them, are the same. The **build cache** (the `.cache.sqlite` file next to the results database, which makes rescans and recompiles fast) is checked part by part instead of thrown away:
 

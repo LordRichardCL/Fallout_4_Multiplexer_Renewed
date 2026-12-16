@@ -284,8 +284,10 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     auto* reset = makeButton("Reset to Fresh State…", "Danger", "block");
     rl->addWidget(makeOptionRow("Reset to fresh state", "Forget everything this app has stored. Your outputs are kept.",
                                 "Forget settings, folders, exclusions, conflict resolutions, the results database, the "
-                                "build cache and the logs. Use it after installing a new version, or when results look "
-                                "stale. Generated plugins and reports in your output folder are not deleted.",
+                                "build cache and the logs. Not needed after installing a new version: the app keeps what is "
+                                "still valid and redoes the rest. Use it to start over from the Setup screen, or if results "
+                                "still look wrong after a new Scan. The next build then scans, analyses and compiles from scratch. "
+                                "Generated plugins and reports in your output folder are not deleted.",
                                 {reset}));
 
     status_ = new QLabel;
