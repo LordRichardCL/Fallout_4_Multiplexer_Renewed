@@ -29,6 +29,9 @@ struct InstallConfig {
     // Vortex: its staging folder for Fallout 4 (Vortex: Settings > Mods > Mod Staging Folder), where every
     // installed mod has its own folder. Empty: the one Vortex's last deployment names (vortex.deployment.json).
     std::filesystem::path vortexStaging;
+    // Plugins an earlier build compiled that the user keeps switched off: not read as sources again, and Apply to
+    // Game leaves them off (otherwise a plugin a build switched off is switched back on when it no longer compiles).
+    std::vector<std::string> keepSwitchedOff;
     bool operator==(const InstallConfig&) const = default;
 };
 
@@ -43,6 +46,9 @@ struct PluginListEntry {
     std::string name;
     bool active = false;
     bool implicit = false; // always loaded by the engine (base game, DLC, Creation Club)
+    // Listed under its ghost file name ("Example.esp.ghost", as Vortex lists a ghosted plugin); `name` is the
+    // plugin's own name ("Example.esp").
+    bool ghostListed = false;
 };
 
 struct ResolvedInstall {
@@ -65,6 +71,11 @@ struct ResolvedInstall {
     // mod's own files, also those that lose a conflict and are therefore not in the Data folder.
     std::filesystem::path vortexStaging;
     std::vector<std::string> warnings;
+    // The load order files as read: plugins.txt, and the loadorder.txt beside it (Mod Organizer 2, Vortex;
+    // empty when there is none), each as "<name>" / "*<name>" per plugin line, lowercase, ".ghost" taken off.
+    // Apply to Game compares them with the files as they are then, so changes made since are not overwritten.
+    std::vector<std::string> pluginsTxtAtScan;
+    std::vector<std::string> loadOrderTxtAtScan;
 
     // Archives the engine loads from INI settings, in load order.
     std::vector<std::string> iniArchives() const;
@@ -86,7 +97,13 @@ void populateVfs(const ResolvedInstall& install, VirtualFileSystem& vfs, Progres
 // is wherever the user installed MO2 and cannot be found this way. Never chosen between: the user picks.
 std::vector<std::filesystem::path> findMo2Instances();
 
-// Parses a plugins.txt (asterisk format). Lines without '*' are inactive.
+// Parses a plugins.txt (asterisk format). Lines without '*' are inactive. A line naming a ghost file
+// ("Example.esp.ghost") is that plugin ("Example.esp"), with `ghostListed` set.
 std::vector<PluginListEntry> parsePluginsTxt(const std::string& text);
+// A plugin line's plugin name: "Example.esp.ghost" -> "Example.esp"; any other name as it is.
+std::string withoutGhostSuffix(std::string name);
+// The plugin lines of a plugins.txt or loadorder.txt, for comparing two versions of it: "<name>" or "*<name>"
+// (with `flags`: plugins.txt), lowercase, without ".ghost"; comments and empty lines left out.
+std::vector<std::string> loadOrderLines(const std::string& text, bool flags);
 
 } // namespace fo4mx

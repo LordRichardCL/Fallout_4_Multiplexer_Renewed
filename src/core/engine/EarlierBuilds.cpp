@@ -1,5 +1,7 @@
 #include "engine/EarlierBuilds.hpp"
 
+#include <algorithm>
+
 #include "engine/Exporter.hpp"
 #include "engine/Session.hpp"
 #include "util/Text.hpp"
@@ -169,7 +171,10 @@ void apply(Session& session, const std::vector<BuildRecord>& given)
                 session.reactivate.insert(key);
                 const auto* q = session.findPlugin(key);
                 // What the scanner reads as a source again: installed, readable, switched off.
-                if (q && !q->active && !q->generated && !q->implicit && q->error.empty())
+                const bool keptOff = std::any_of(session.install.config.keepSwitchedOff.begin(),
+                                                 session.install.config.keepSwitchedOff.end(),
+                                                 [&](const std::string& n) { return iequals(n, name); });
+                if (q && !q->active && !q->generated && !q->implicit && q->error.empty() && !keptOff)
                     b.switchedOff.push_back(q->name);
             }
         }

@@ -118,6 +118,9 @@ public:
     void deleteOlderBuilds(int keep);
 
     QStringList excludedPlugins() const;
+    // Plugins an earlier build compiled that stay switched off (InstallConfig::keepSwitchedOff), saved at once.
+    QStringList keepSwitchedOff() const;
+    void setKeepSwitchedOff(const QString& plugin, bool off);
     void setExcluded(const QString& plugin, bool excluded);
     // Master Redirection: plugins kept as they are (never redirected). Saved at once.
     QStringList notRedirected() const;

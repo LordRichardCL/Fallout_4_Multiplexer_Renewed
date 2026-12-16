@@ -119,6 +119,18 @@ std::optional<AppliedRecord> latest(const fs::path& recordDirectory)
     return fromJson(all.asArray().back());
 }
 
+bool leftByLatestApply(const fs::path& recordDirectory, const fs::path& file)
+{
+    const auto last = latest(recordDirectory);
+    if (!last || last->switchedBack)
+        return false;
+    std::error_code ec;
+    for (const auto& f : last->files)
+        if (f.kind == AppliedFile::Kind::Written && !f.hashAfter.empty() && fs::equivalent(f.target, file, ec))
+            return currentHash(file) == f.hashAfter;
+    return false;
+}
+
 Plan plan(FileTransaction& tx, const fs::path& recordDirectory)
 {
     Plan p;

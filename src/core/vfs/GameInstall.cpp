@@ -209,8 +209,14 @@ ResolvedInstall resolveMo2(const InstallConfig& config)
     }
 
     out.pluginsFile = config.pluginsFile.empty() ? out.profilePath / "plugins.txt" : config.pluginsFile;
-    auto recorded = parsePluginsTxt(readText(out.pluginsFile));
-    auto loadOrder = readLines(out.profilePath / "loadorder.txt");
+    const auto pluginsText = readText(out.pluginsFile);
+    auto recorded = parsePluginsTxt(pluginsText);
+    const auto loadOrderText = readText(out.profilePath / "loadorder.txt");
+    std::vector<std::string> loadOrder;
+    for (const auto& line : readLines(out.profilePath / "loadorder.txt"))
+        loadOrder.push_back(withoutGhostSuffix(line)); // a ghosted plugin keeps its place
+    out.pluginsTxtAtScan = loadOrderLines(pluginsText, true);
+    out.loadOrderTxtAtScan = loadOrderLines(loadOrderText, false);
 
     // Profile-local INIs if enabled, otherwise the global ones.
     IniFile profileSettings;
@@ -263,7 +269,10 @@ ResolvedInstall resolveDirect(const InstallConfig& config)
     out.dataPath = out.gamePath / "Data";
     out.pluginsFile = config.pluginsFile.empty() ? platform::fallout4LocalAppDataDir() / "plugins.txt"
                                                  : config.pluginsFile;
-    auto recorded = parsePluginsTxt(readText(out.pluginsFile));
+    const auto pluginsText = readText(out.pluginsFile);
+    auto recorded = parsePluginsTxt(pluginsText);
+    out.pluginsTxtAtScan = loadOrderLines(pluginsText, true);
+    out.loadOrderTxtAtScan = loadOrderLines(readText(out.pluginsFile.parent_path() / "loadorder.txt"), false);
     if (recorded.empty())
         out.warnings.push_back("plugins.txt not found or empty: " + pathToUtf8(out.pluginsFile));
     loadGameInis(out, config.iniDirectory.empty() ? platform::fallout4DocumentsDir() : config.iniDirectory);
@@ -300,6 +309,14 @@ std::vector<fs::path> findMo2Instances()
     return out;
 }
 
+std::string withoutGhostSuffix(std::string name)
+{
+    constexpr std::string_view ghost = ".ghost";
+    if (name.size() > ghost.size() && iendsWith(name, ghost))
+        name.resize(name.size() - ghost.size());
+    return name;
+}
+
 std::vector<PluginListEntry> parsePluginsTxt(const std::string& text)
 {
     std::vector<PluginListEntry> out;
@@ -314,8 +331,26 @@ std::vector<PluginListEntry> parsePluginsTxt(const std::string& text)
             e.active = true;
             t = t.substr(1);
         }
-        e.name = t;
+        e.name = withoutGhostSuffix(t);
+        e.ghostListed = e.name.size() != t.size();
         out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::vector<std::string> loadOrderLines(const std::string& text, bool flags)
+{
+    std::vector<std::string> out;
+    std::istringstream in(text);
+    std::string line;
+    while (std::getline(in, line)) {
+        auto t = trim(line);
+        if (t.empty() || t[0] == '#')
+            continue;
+        const bool active = flags && t[0] == '*';
+        if (active)
+            t = t.substr(1);
+        out.push_back((active ? "*" : "") + toLower(withoutGhostSuffix(t)));
     }
     return out;
 }

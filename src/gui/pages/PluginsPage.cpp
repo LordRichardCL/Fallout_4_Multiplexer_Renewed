@@ -134,6 +134,13 @@ PluginsPage::PluginsPage(AppController* app, QWidget* parent) : Page(app, parent
                           "Its compiled masters then stay in the load order with it.");
     redirect_->setEnabled(false);
     sl->addWidget(redirect_);
+    keepOff_ = makeButton("Keep switched off", nullptr, "block");
+    keepOff_->setToolTip(
+        "For a plugin an earlier build compiled: Apply to Game switched it off, and a rebuild that no longer compiles "
+        "it switches it back on. Keep it switched off instead: it is no longer read as a source, and Apply leaves it "
+        "off. Takes effect at the next Rebuild.");
+    keepOff_->setVisible(false);
+    sl->addWidget(keepOff_);
     split->addWidget(side);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
@@ -149,6 +156,12 @@ PluginsPage::PluginsPage(AppController* app, QWidget* parent) : Page(app, parent
             return;
         bool excluded = app_->excludedPlugins().contains(selectedPlugin_, Qt::CaseInsensitive);
         app_->setExcluded(selectedPlugin_, !excluded);
+    });
+    connect(keepOff_, &QPushButton::clicked, this, [this] {
+        if (selectedPlugin_.isEmpty())
+            return;
+        const bool off = app_->keepSwitchedOff().contains(selectedPlugin_, Qt::CaseInsensitive);
+        app_->setKeepSwitchedOff(selectedPlugin_, !off);
     });
     connect(redirect_, &QPushButton::clicked, this, [this] {
         if (selectedPlugin_.isEmpty())
@@ -449,11 +462,12 @@ void PluginsPage::reload()
                               .arg(held.isEmpty() ? "0" : held, all.isEmpty() ? "0" : all));
         exclude_->setEnabled(false);
         redirect_->setEnabled(false);
+        keepOff_->setVisible(false);
         return;
     }
     details_->setHtml("<p style='color:#8aa196'>Select a plugin to see its details.</p>");
     exclude_->setEnabled(false);
-    redirect_->setEnabled(false);
+    redirect_->setEnabled(false);    keepOff_->setVisible(false);
 }
 
 QString PluginsPage::exportText()
@@ -715,6 +729,15 @@ void PluginsPage::showDetails(int row)
     redirect_->setVisible(app_->config().compile.redirectMasters || kept);
     redirect_->setText(kept ? "Allow Master Redirection" : "Keep as it is (no redirection)");
     redirect_->setEnabled(!app_->busy() && q.value(19).toInt() && !q.value(22).toInt());
+    // Plugins an earlier build compiled (switched off by Apply, read again as sources), or kept off already.
+    const bool keptOff = app_->keepSwitchedOff().contains(selectedPlugin_, Qt::CaseInsensitive);
+    bool compiledBefore = false;
+    if (auto* p = app_->pipeline(); p && p->scanned())
+        if (const auto* info = p->session().findPlugin(selectedPlugin_.toStdString()))
+            compiledBefore = info->reactivated;
+    keepOff_->setVisible(keptOff || compiledBefore);
+    keepOff_->setText(keptOff ? "Allow switching back on" : "Keep switched off");
+    keepOff_->setEnabled(!app_->busy());
 }
 
 } // namespace gui

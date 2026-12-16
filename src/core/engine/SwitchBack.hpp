@@ -37,6 +37,10 @@ struct AppliedRecord {
 // Records a successful Apply to Game (only operations that changed something). Appends to the record file.
 void record(const FileTransaction& applied, const std::filesystem::path& recordDirectory, const std::string& build);
 
+// Whether `file` is as the latest Apply recorded in `recordDirectory` left it (and that Apply was not switched
+// back): its changes since a scan are this app's own.
+bool leftByLatestApply(const std::filesystem::path& recordDirectory, const std::filesystem::path& file);
+
 // The latest Apply recorded in `recordDirectory`, if any.
 std::optional<AppliedRecord> latest(const std::filesystem::path& recordDirectory);
 

@@ -135,9 +135,17 @@ void Pipeline::openCache()
     }
 }
 
+std::vector<std::string> Pipeline::selectionKey() const
+{
+    auto key = config_.analysis.selectionKey();
+    for (const auto& name : config_.install.keepSwitchedOff) // they are no longer sources
+        key.push_back("off:" + toLower(name));
+    return key;
+}
+
 uint64_t Pipeline::currentSettingsHash() const
 {
-    return ChangeDetector::settingsHash(*session_, config_.compile, config_.analysis.selectionKey());
+    return ChangeDetector::settingsHash(*session_, config_.compile, selectionKey());
 }
 
 // The build is in use when it replaces the plugins it compiled in the load order: saves are being made with it. A plugin
@@ -364,7 +372,7 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
             workspace_.analysisCurrent = workspace_.analysisNote.empty();
         }
     }
-    uint64_t settings = ChangeDetector::settingsHash(config_.compile, config_.analysis.selectionKey(),
+    uint64_t settings = ChangeDetector::settingsHash(config_.compile, selectionKey(),
                                                      definitionsId(definitions(config_)),
                                                      std::move(resolutions));
     // The scanned records are the plugins as they are now when nothing but the load order changed since the scan.
@@ -561,7 +569,7 @@ void Pipeline::scan(ProgressSink& progress)
         CompileOptions effective = config_.compile;
         effective.forcedWinners = std::move(forced);
         changes_ = finishChangeReport(build, std::move(snapshot),
-                                      ChangeDetector::settingsHash(*session_, effective, config_.analysis.selectionKey()),
+                                      ChangeDetector::settingsHash(*session_, effective, selectionKey()),
                                       true);
         w.writeChanges(changes_);
     }
@@ -896,7 +904,7 @@ void Pipeline::analyse(ProgressSink& progress)
 std::string Pipeline::analysisInputsKey()
 {
     std::string text = definitionsId(definitions(config_));
-    for (const auto& s : config_.analysis.selectionKey())
+    for (const auto& s : selectionKey())
         text += "\n" + s;
     if (db_)
         for (const auto& r : db::DatabaseWriter(*db_).resolutionStrings())

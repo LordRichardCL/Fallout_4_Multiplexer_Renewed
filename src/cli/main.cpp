@@ -158,6 +158,8 @@ Install selection:
   --profile NAME       MO2 profile (default: the selected profile)
   --vortex             Vortex-managed install (reads vortex.deployment.json)
   --vortex-staging DIR Vortex's staging folder for Fallout 4 (default: the one its last deployment names)
+  --keep-off PLUGIN    a plugin an earlier build compiled that stays switched off: not read as a source
+                       again, and not switched back on (repeatable)
   --game DIR           Fallout 4 folder (required for Vortex / standalone)
   --plugins FILE       plugins.txt to use
   --ini-dir DIR        folder containing Fallout4.ini / Fallout4Custom.ini
@@ -335,6 +337,7 @@ PipelineConfig makeConfig(const Args& a)
     cfg.exportOptions.intoModManager = a.has("--into-mod-manager");
     if (a.has("--vortex-staging"))
         in.vortexStaging = utf8ToPath(a.get("--vortex-staging"));
+    in.keepSwitchedOff = a.all("--keep-off");
 
     auto& c = cfg.compile;
     const std::string outputs = a.get("--outputs", "20");

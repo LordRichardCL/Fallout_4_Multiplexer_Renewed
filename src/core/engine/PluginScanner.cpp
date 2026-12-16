@@ -214,9 +214,17 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
     }
     // Outputs of earlier builds in the load order: the plugins they compiled are still sources.
     earlier::apply(session, session.buildRecords);
-    // Plugins the last build compiled are still sources, in their recorded position.
+    // Plugins the last build compiled are still sources, in their recorded position, unless the user keeps
+    // them switched off.
+    std::unordered_set<std::string> keepOff;
+    for (const auto& name : session.install.config.keepSwitchedOff)
+        keepOff.insert(toLower(name));
     for (auto& p : session.plugins)
         if (!p.active && !p.generated && p.error.empty() && session.reactivate.count(p.key)) {
+            if (keepOff.count(p.key)) {
+                spdlog::info("{} was compiled by an earlier build and is kept switched off (Plugins page)", p.name);
+                continue;
+            }
             p.active = true;
             p.reactivated = true;
         }

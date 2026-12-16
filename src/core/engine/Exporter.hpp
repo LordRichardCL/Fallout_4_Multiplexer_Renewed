@@ -94,7 +94,19 @@ public:
     static void planProfile(FileTransaction& tx, const Session& session, const CompiledOutput& compiled,
                             const std::filesystem::path& pluginsTxt);
 
+    // The plugins.txt Apply to Game writes: the one the install uses (session.install.pluginsFile) changed only
+    // where the build needs it (see updatedLoadOrderFile); written whole, in the session's order, when that file
+    // has no plugin lines.
     static std::string proposedPluginsTxt(const Session& session, const CompiledOutput& compiled);
+    // A load order file (`flags`: plugins.txt, with '*' for enabled; else loadorder.txt) changed only where the
+    // build needs it: compiled plugins switched off, plugins an earlier build compiled and this one keeps switched
+    // back on (unless the user keeps them off), and the outputs (then Master Redirection's copies) enabled at the
+    // end. Every other line stays as it is, in its place: inactive plugins, entries whose file is not installed,
+    // the base game's, comments, and a ghosted plugin's "Example.esp.ghost". Plugins follow the session's order
+    // (the file's order when it was scanned); lines that are not the session's plugins stay after the line they
+    // followed.
+    static std::string updatedLoadOrderFile(const Session& session, const CompiledOutput& compiled,
+                                            const std::string& current, bool flags);
 
     // The SResourceArchiveList2 value the build needs: the current value, without archives an
     // earlier build in `outputDirectory` registered but this one no longer needs, plus the

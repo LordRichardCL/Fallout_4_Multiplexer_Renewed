@@ -330,6 +330,9 @@ void AppController::loadSettings()
     in.runtime = static_cast<RuntimeProfile>(s.value("install/runtime", 0).toInt());
     in.vortexDownloads = toPath(s.value("vortex/downloadsFolder").toString());
     in.vortexStaging = toPath(s.value("vortex/stagingFolder").toString());
+    in.keepSwitchedOff.clear();
+    for (const auto& name : s.value("install/keepSwitchedOff").toStringList())
+        in.keepSwitchedOff.push_back(ss(name));
 
     auto& c = config_.compile;
     c.outputCount = s.value("compile/outputCount", 20).toInt();
@@ -428,6 +431,7 @@ void AppController::saveSettings()
     s.setValue("install/runtime", int(in.runtime));
     s.setValue("vortex/downloadsFolder", toQString(in.vortexDownloads));
     s.setValue("vortex/stagingFolder", toQString(in.vortexStaging));
+    s.setValue("install/keepSwitchedOff", keepSwitchedOff());
 
     const auto& c = config_.compile;
     s.setValue("compile/outputCount", c.outputCount);
@@ -574,6 +578,34 @@ void AppController::setRedirect(const QString& plugin, bool allowed)
         pipeline_->refreshEligibility();
         emit dataChanged();
     }
+}
+
+QStringList AppController::keepSwitchedOff() const
+{
+    QStringList out;
+    for (const auto& n : config_.install.keepSwitchedOff)
+        out << qs(n);
+    return out;
+}
+
+void AppController::setKeepSwitchedOff(const QString& plugin, bool off)
+{
+    auto& list = config_.install.keepSwitchedOff;
+    const auto key = toLower(ss(plugin));
+    list.erase(std::remove_if(list.begin(), list.end(), [&](const std::string& p) { return toLower(p) == key; }),
+               list.end());
+    if (off)
+        list.push_back(ss(plugin));
+    // Saved at once, like an exclusion. It changes what is read as a source: the next scan (a Rebuild) uses it,
+    // and Apply to Game waits for that rebuild.
+    QSettings().setValue("install/keepSwitchedOff", keepSwitchedOff());
+    emit settingsChanged();
+    if (pipeline_ && !busy_) {
+        pipeline_->config().install.keepSwitchedOff = list;
+        if (pipeline_->scanned()) // Apply to Game reads it from the scanned install
+            pipeline_->session().install.config.keepSwitchedOff = list;
+    }
+    emit dataChanged();
 }
 
 void AppController::setExcluded(const QString& plugin, bool excluded)

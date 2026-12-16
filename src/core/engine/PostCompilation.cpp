@@ -1,4 +1,6 @@
 #include "engine/PostCompilation.hpp"
+#include <tuple>
+#include "engine/SwitchBack.hpp"
 
 #include "engine/AutoMerger.hpp"
 #include "engine/CompilationEngine.hpp"
@@ -114,6 +116,54 @@ void loadOrderAfterSwitch(const Session& session, const CompiledOutput& c, const
     if (d.outputsOutOfOrder)
         d.warnings.push_back("The outputs are not in their own order (" + join(outputs, ", ") +
                              "; " + outputs.back() + " last): Apply to Game puts them back");
+}
+
+// What changed in a load order file between two readings (loadOrderLines): plugins enabled, disabled, added,
+// removed, and the first one whose place changed. At most `limit` entries.
+std::vector<std::string> loadOrderChanges(const std::vector<std::string>& before, const std::vector<std::string>& after,
+                                          size_t limit = 6)
+{
+    auto split = [](const std::vector<std::string>& lines, std::vector<std::string>& order,
+                    std::unordered_map<std::string, bool>& active) {
+        for (const auto& l : lines) {
+            const bool on = !l.empty() && l[0] == '*';
+            const std::string name = on ? l.substr(1) : l;
+            if (active.emplace(name, on).second)
+                order.push_back(name);
+        }
+    };
+    std::vector<std::string> oldOrder, newOrder;
+    std::unordered_map<std::string, bool> was, now;
+    split(before, oldOrder, was);
+    split(after, newOrder, now);
+    std::vector<std::string> out;
+    auto add = [&](std::string s) {
+        if (out.size() < limit)
+            out.push_back(std::move(s));
+    };
+    for (const auto& n : newOrder) {
+        auto it = was.find(n);
+        if (it == was.end())
+            add(n + " added" + (now[n] ? " (enabled)" : ""));
+        else if (it->second != now[n])
+            add(n + (now[n] ? " enabled" : " disabled"));
+    }
+    for (const auto& n : oldOrder)
+        if (!now.count(n))
+            add(n + " removed");
+    std::vector<std::string> a, b;
+    for (const auto& n : oldOrder)
+        if (now.count(n))
+            a.push_back(n);
+    for (const auto& n : newOrder)
+        if (was.count(n))
+            b.push_back(n);
+    for (size_t i = 0; i < a.size() && i < b.size(); ++i)
+        if (a[i] != b[i]) {
+            add(b[i] + " moved (the order changed)");
+            break;
+        }
+    return out;
 }
 
 } // namespace
@@ -651,6 +701,67 @@ ApplyPlan PostCompilation::planApply(FileTransaction& tx, const Session& session
                     fs::exists(o.recorderZipTo, ec));
             plan.copiesRecorderZip = true;
         }
+    }
+    // The load order as it is now against the one scanned: Apply writes the scanned order and states, so a
+    // change made since (a plugin enabled or disabled, a re-sort) would be undone. Unless the change is this
+    // app's own last Apply, or Apply would not touch the file, it waits for a scan.
+    if (o.switchLoadOrder && !session.install.pluginsFile.empty()) {
+        const auto& pluginsTxt = session.install.pluginsFile;
+        const auto loadOrderTxt = pluginsTxt.parent_path() / "loadorder.txt";
+        // What Apply sets anyway is left out of the comparison: this app's outputs (this build's, earlier ones'
+        // and Master Redirection's copies) and whether the plugins this build compiles are enabled.
+        std::unordered_set<std::string> ours, switched;
+        for (const auto& op : c.outputs)
+            ours.insert(toLower(op.name));
+        for (const auto& rp : c.redirected)
+            ours.insert(toLower(rp.name));
+        for (const auto& p : session.plugins) {
+            if (p.generated)
+                ours.insert(p.key);
+            if (c.isCompiled(p.index) && !c.hasArchiveLoader(p.index))
+                switched.insert(p.key);
+        }
+        auto userPart = [&](const std::vector<std::string>& lines) {
+            std::vector<std::string> out;
+            for (const auto& l : lines) {
+                const bool on = !l.empty() && l[0] == '*';
+                const std::string name = on ? l.substr(1) : l;
+                if (!ours.count(name))
+                    out.push_back(switched.count(name) ? name : l);
+            }
+            return out;
+        };
+        std::vector<std::string> changed;
+        for (const auto& [file, flags, atScan] :
+             {std::tuple{pluginsTxt, true, &session.install.pluginsTxtAtScan},
+              std::tuple{loadOrderTxt, false, &session.install.loadOrderTxtAtScan}}) {
+            std::error_code ec;
+            if (!fs::exists(file, ec))
+                continue;
+            const std::string text = slurp(file);
+            const auto now = userPart(loadOrderLines(text, flags));
+            const auto then = userPart(*atScan);
+            if (now == then || switch_back::leftByLatestApply(recordDirectory, file) ||
+                Exporter::updatedLoadOrderFile(session, c, text, flags) == text)
+                continue;
+            for (auto& ch : loadOrderChanges(then, now))
+                changed.push_back(pathToUtf8(file.filename()) + ": " + ch);
+        }
+        std::vector<std::string> keptOff;
+        for (const auto& name : session.install.config.keepSwitchedOff)
+            if (const auto* p = session.findPlugin(name); p && p->active && !c.isCompiled(p->index))
+                keptOff.push_back(p->name);
+        if (!keptOff.empty())
+            plan.check.blockers.push_back(
+                join(keptOff, ", ") + (keptOff.size() == 1 ? " is" : " are") +
+                " set to stay switched off, but this build was made with " + (keptOff.size() == 1 ? "it" : "them") +
+                " in the load order (other plugins or the outputs may need " + (keptOff.size() == 1 ? "it" : "them") +
+                "). Rebuild first; the rebuild leaves " + (keptOff.size() == 1 ? "it" : "them") + " out");
+        if (!changed.empty())
+            plan.check.blockers.push_back(
+                "Your load order changed since the scan (" + join(changed, "; ") +
+                "). Applying now would undo that. Scan again (the build reopens, if it still fits) and Apply then: "
+                "your changes are kept");
     }
     if (!plan.check.blockers.empty())
         return plan; // nothing else is planned: the caller shows the blockers

@@ -28,6 +28,7 @@
 #include <QProgressBar>
 #include <QDateTime>
 #include <QScrollArea>
+#include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSqlQuery>
 #include <QSplitter>
@@ -1512,6 +1513,9 @@ void CompilationPage::reviewReturning()
         "as a master), then compile again.");
     intro->setWordWrap(true);
     l->addWidget(intro);
+    // One tick for every plugin listed (a large load order can list hundreds).
+    auto* all = new QCheckBox(QString("Tick all %1").arg(rows.size()));
+    l->addWidget(all);
     auto* scroll = new QScrollArea;
     scroll->setWidgetResizable(true);
     auto* body = new QWidget;
@@ -1533,10 +1537,27 @@ void CompilationPage::reviewReturning()
     auto* allow = buttons->addButton("Allow ticked and compile again", QDialogButtonBox::AcceptRole);
     buttons->addButton("Not now", QDialogButtonBox::RejectRole);
     allow->setEnabled(false);
+    // The individual ticks decide: "Tick all" shows whether every one is ticked, and the button needs one.
+    auto refresh = [allow, all, &boxes] {
+        const auto ticked = static_cast<size_t>(
+            std::count_if(boxes.begin(), boxes.end(), [](const auto& b) { return b.first->isChecked(); }));
+        allow->setEnabled(ticked > 0);
+        const QSignalBlocker quiet(all);
+        all->setCheckState(ticked == 0                                  ? Qt::Unchecked
+                           : ticked == boxes.size() ? Qt::Checked
+                                                    : Qt::PartiallyChecked);
+    };
     for (auto& [box, name] : boxes)
-        connect(box, &QCheckBox::toggled, allow, [allow, &boxes] {
-            allow->setEnabled(std::any_of(boxes.begin(), boxes.end(), [](const auto& b) { return b.first->isChecked(); }));
-        });
+        connect(box, &QCheckBox::toggled, allow, refresh);
+    connect(all, &QCheckBox::clicked, &dlg, [&boxes, all, refresh] {
+        // A click on a partly ticked box ticks everything; on a full one, clears everything.
+        const bool on = all->checkState() != Qt::Unchecked;
+        for (auto& [box, name] : boxes) {
+            const QSignalBlocker quiet(box);
+            box->setChecked(on);
+        }
+        refresh();
+    });
     connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
     connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
     l->addWidget(buttons);

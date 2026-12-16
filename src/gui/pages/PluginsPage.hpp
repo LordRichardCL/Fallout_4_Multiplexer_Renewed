@@ -60,6 +60,7 @@ private:
     QTextBrowser* details_;
     QPushButton* exclude_;
     QPushButton* redirect_ = nullptr;
+    QPushButton* keepOff_ = nullptr;
     QString selectedPlugin_;
     bool generatedMode_ = false;
     QCheckBox* showInactive_;

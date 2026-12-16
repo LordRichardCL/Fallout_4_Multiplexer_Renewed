@@ -278,6 +278,8 @@ private:
     // session (a large load order holds millions of records: freeing them took a noticeable time at the
     // start of each scan and when the app replaced its pipeline).
     void releaseResults();
+    // The plugin selection for change detection: the analysis options' and the plugins kept switched off.
+    std::vector<std::string> selectionKey() const;
     static std::vector<std::string> saveWarnings(const InstallSnapshot& build, const InstallSnapshot& current,
                                                  const ChangeReport& report);
     ChangeReport finishChangeReport(const std::optional<InstallSnapshot>& build, InstallSnapshot current,
