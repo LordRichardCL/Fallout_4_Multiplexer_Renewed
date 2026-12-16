@@ -270,21 +270,32 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
     for (auto* list : {&implicitList, &masters, &others})
         session.loadOrder.insert(session.loadOrder.end(), list->begin(), list->end());
 
-    int fullIndex = 0, lightIndex = 0;
+    // Plugins compiled by the last build are switched back on here only to be read as sources: the game does not
+    // load them, so they do not count against its limits.
+    int fullIndex = 0, lightIndex = 0, fullInGame = 0, lightInGame = 0;
     for (size_t i = 0; i < session.loadOrder.size(); ++i) {
         auto& p = session.plugins[session.loadOrder[i]];
         p.loadOrder = static_cast<int32_t>(i);
         char buf[16];
-        if (p.isLight())
+        if (p.isLight()) {
             std::snprintf(buf, sizeof(buf), "FE %03X", lightIndex++);
-        else
+            lightInGame += p.reactivated ? 0 : 1;
+        } else {
             std::snprintf(buf, sizeof(buf), "%02X", fullIndex++);
+            fullInGame += p.reactivated ? 0 : 1;
+        }
         p.loadOrderHex = buf;
     }
-    if (fullIndex > 254)
-        spdlog::error("Load order has {} full plugins; Fallout 4 supports at most 254", fullIndex);
-    if (lightIndex > 4096)
-        spdlog::error("Load order has {} light plugins; Fallout 4 supports at most 4096", lightIndex);
+    auto checkLimit = [](const char* kind, int read, int inGame, int limit) {
+        if (inGame > limit)
+            spdlog::error("Load order has {} {} plugins; Fallout 4 supports at most {}", inGame, kind, limit);
+        else if (read > limit)
+            spdlog::info("Reading {} {} plugins, {} of them switched off since the last build compiled them; the game "
+                         "loads {} (at most {})",
+                         read, kind, read - inGame, inGame, limit);
+    };
+    checkLimit("full", fullIndex, fullInGame, 254);
+    checkLimit("light", lightIndex, lightInGame, 4096);
 
     // Masters.
     for (auto& p : session.plugins) {
