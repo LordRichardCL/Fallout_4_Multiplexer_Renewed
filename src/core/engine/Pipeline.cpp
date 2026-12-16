@@ -272,7 +272,10 @@ void Pipeline::scan(ProgressSink& progress)
     // by the scan and comes before these.
     {
         log::StepTimer t("scan: reading the records of earlier exports");
-        session_->buildRecords = earlier::recordsFromExports(outputLocation());
+        session_->buildRecords.clear();
+        for (const auto& loc : exportLocations())
+            for (auto& r : earlier::recordsFromExports(loc))
+                session_->buildRecords.push_back(std::move(r));
     }
     if (fromDatabase)
         session_->buildRecords.push_back(std::move(*fromDatabase));
@@ -311,8 +314,9 @@ void Pipeline::scan(ProgressSink& progress)
             session_->registeredArchives.insert(a);
     }
     // Apply to Game keeps its record of the archives it added beside the exports (never inside one).
-    for (const auto& a : Exporter::registeredArchives(outputLocation().root))
-        session_->registeredArchives.insert(a);
+    for (const auto& loc : exportLocations())
+        for (const auto& a : Exporter::registeredArchives(loc.root))
+            session_->registeredArchives.insert(a);
     // Also from the oldest backup of Fallout4Custom.ini (written before this app first changed it):
     // archives of active plugins in today's list that were not in that list were added since. This
     // holds when the output folder and the database were deleted between builds.
@@ -925,6 +929,9 @@ std::string Pipeline::loaderMod(std::string* off) const
     std::string mod;
     if (!config_.archiveLoaders) {
         why = "archive loaders are turned off";
+    } else if (session_->install.config.kind != InstallKind::ModOrganizer2 && config_.exportOptions.intoModManager) {
+        why = std::string("archive loaders are only written into a mod in Mod Organizer 2's mods folder (") +
+              installKindName(session_->install.config.kind) + " here)";
     } else if (session_->install.config.kind != InstallKind::ModOrganizer2) {
         why = std::string("the output is the installable package, the same for every mod manager (") +
               installKindName(session_->install.config.kind) +
@@ -1650,7 +1657,20 @@ std::vector<std::filesystem::path> Pipeline::workingFiles() const
 
 output::Location Pipeline::outputLocation() const
 {
-    return output::locate(*session_, config_.exportOptions.outputDirectory);
+    return output::locate(*session_, config_.exportOptions.outputDirectory, config_.exportOptions.intoModManager);
+}
+
+std::vector<output::Location> Pipeline::exportLocations() const
+{
+    std::vector<output::Location> out{outputLocation()};
+    const auto other =
+        output::locate(*session_, config_.exportOptions.outputDirectory, !config_.exportOptions.intoModManager);
+    auto key = [](const std::filesystem::path& p) {
+        return toLower(pathToUtf8(std::filesystem::absolute(p).lexically_normal().generic_u8string()));
+    };
+    if (!other.root.empty() && key(other.root) != key(out.front().root))
+        out.push_back(other);
+    return out;
 }
 
 std::filesystem::path Pipeline::previousBuildDirectory() const
@@ -1658,8 +1678,28 @@ std::filesystem::path Pipeline::previousBuildDirectory() const
     const auto loc = outputLocation();
     if (loc.layout == output::Layout::GameData)
         return loc.root;
-    if (auto latest = output::latestRun(loc))
-        return output::dataDir(*latest, loc.layout);
+    // The latest export of either choice (package, or straight into the mod manager): the newest FormID
+    // map, so switching between them keeps every FormID.
+    {
+        std::filesystem::path best;
+        std::filesystem::file_time_type bestTime{};
+        for (const auto& l : exportLocations()) {
+            if (l.layout == output::Layout::GameData)
+                continue;
+            const auto latest = output::latestRun(l);
+            if (!latest)
+                continue;
+            const auto dir = output::dataDir(*latest, l.layout);
+            std::error_code ec;
+            const auto t = std::filesystem::last_write_time(dir / "Multiplexer_FormMap.tsv", ec);
+            if (best.empty() || (!ec && t > bestTime)) {
+                best = dir;
+                bestTime = ec ? std::filesystem::file_time_type{} : t;
+            }
+        }
+        if (!best.empty())
+            return best;
+    }
     // Before export folders: the single output folder earlier versions wrote (only ever read).
     std::vector<std::filesystem::path> legacy;
     if (!config_.exportOptions.outputDirectory.empty())
@@ -1871,8 +1911,19 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
     }
     // Every file is in Data now: zip it into the installable package. Not when the output folder is the
     // game's own Data folder: a package of it would hold the whole game.
+    if (config_.exportOptions.intoModManager && location.layout != output::Layout::ModFolder)
+        spdlog::warn("Export straight into the mod manager is on, but {}: exported as the package with its zip "
+                     "instead",
+                     session_->install.config.kind == InstallKind::Standalone
+                         ? std::string("there is no mod manager (Standalone)")
+                     : session_->install.config.kind == InstallKind::Vortex
+                         ? "Vortex's staging folder is unknown (set it in Settings, or deploy once in Vortex)"
+                         : std::string("Mod Organizer 2's mods folder is unknown"));
     if (location.layout == output::Layout::GameData)
         spdlog::warn("No Multiplexer Output.zip: the output folder is the game's Data folder");
+    else if (config_.exportOptions.intoModManager && location.layout == output::Layout::ModFolder)
+        spdlog::info("No Multiplexer Output.zip: exported straight into {}'s mods as the mod \"{}\"",
+                     installKindName(session_->install.config.kind), result.runName);
     else if (config_.exportOptions.writeZip) {
         try {
             Exporter::writePackageZip(result, workingFiles());

@@ -265,6 +265,7 @@ private:
     struct CachedLocation {
         fo4mx::InstallConfig install;
         std::filesystem::path outputDirectory;
+        bool intoModManager = false;
         fo4mx::output::Location location;
     };
     mutable std::optional<CachedLocation> cachedLocation_;

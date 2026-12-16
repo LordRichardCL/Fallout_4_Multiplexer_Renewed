@@ -10,6 +10,8 @@
 namespace fo4mx {
 
 class Session;
+struct ResolvedInstall;
+enum class InstallKind : uint8_t;
 
 // Every export writes into a folder of its own, "Multiplexer Output DDMMYY HHMMSS", inside the
 // output root (the Output folder setting; default "<game>\Multiplexer Output"). It is written as
@@ -41,7 +43,17 @@ struct Location {
 // - anything else: that folder.
 Location locate(const std::filesystem::path& configured, const std::filesystem::path& gamePath,
                 const std::filesystem::path& gameData, const std::filesystem::path& modsPath);
-Location locate(const Session& session, const std::filesystem::path& configured);
+// Exporting straight into the mod manager (`intoModManager`): its own folder of mods, each export a mod
+// there with no zip (ModFolder). Used when that folder is known; otherwise as without it.
+Location locate(const ResolvedInstall& install, const std::filesystem::path& configured, bool intoModManager);
+Location locate(const Session& session, const std::filesystem::path& configured, bool intoModManager = false);
+
+// The mod manager's own folder of mods: Mod Organizer 2's mods folder, Vortex's staging folder (when it
+// exists). Empty for a Standalone install or when it is unknown.
+std::filesystem::path modManagerFolder(const ResolvedInstall& install);
+// The mod an export folder is to the mod manager (its name, when it is a folder directly in
+// modManagerFolder()); empty otherwise.
+std::string modManagerModName(const ResolvedInstall& install, const std::filesystem::path& exportFolder);
 
 // "Multiplexer Output DDMMYY HHMMSS" or "... (n)": an export folder's name (without .tmp).
 bool isRunName(const std::string& name);
@@ -89,6 +101,9 @@ struct CleanupResult {
 };
 // `protect`: exports never deleted besides the latest, each given by its folder or any path inside it (the
 // one the game uses, when that is not the latest).
+// Why older exports under `location` must not be deleted by this app (empty: they may be): exported
+// straight into Vortex's staging folder, each is a mod Vortex manages, which it removes with its folder.
+std::string cleanupRefused(InstallKind kind, const Location& location);
 CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished,
                           const std::vector<std::filesystem::path>& protect = {});
 

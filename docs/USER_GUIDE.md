@@ -17,7 +17,7 @@
 The **Setup** screen opens when the app starts.
 
 1. **How are your mods installed?** Mod Organizer 2, Vortex, or manually.
-2. **Folders.** The Fallout 4 folder (**Find** reads it from the registry), the MO2 instance (**Find** looks in `%LOCALAPPDATA%\ModOrganizer`) and profile, and the output folder for the generated plugins. Leave the output folder empty to choose it automatically.
+2. **Folders.** The Fallout 4 folder (**Find** reads it from the registry), the MO2 instance (**Find** looks in `%LOCALAPPDATA%\ModOrganizer`) and profile, and the output folder for the generated plugins. Leave the output folder empty to choose it automatically. With Vortex: its downloads folder, and its **staging folder** (where Vortex keeps each installed mod; Vortex shows it in Settings → Mods → *Mod Staging Folder*). Leave the staging folder empty to use the one Vortex's last deployment names, or press **Find** to fill that in. **Exports** chooses how each export reaches your mod manager: the package with `Multiplexer Output.zip` (the default), or straight into the mod manager as a mod, with no zip (see [Exporting straight into the mod manager](#exporting-straight-into-the-mod-manager-no-zip)).
 3. **Load order.** Leave `plugins.txt` empty to use the one your mod manager uses, or select another file.
 
 The **Checks** list confirms that the game, the mod manager and the load order were found. The right-hand side shows the exact load order that will be used, with inactive plugins greyed out. **Save and Continue** is available once every check passes. **Skip for Now** opens the app without saving.
@@ -300,7 +300,17 @@ Install `Multiplexer Output.zip` like any other mod, and make it win over every 
 - **Mod Organizer 2:** *Install a new mod from an archive*, enable it, and keep it at the bottom of the left pane.
 - **Manual:** extract the zip into the game folder (its Data folder merges with the game's).
 
-The package is identical for every mod manager; only these instructions differ. (Advanced: an output folder set to a mod inside Mod Organizer 2's mods folder is used as the mod directly, without a zip; then compiled plugins that have archives get archive loaders instead of loose copies and INI entries. That is the only case where the generated files differ, because only there can the app check that the output mod overrides the original plugins.)
+The package is identical for every mod manager; only these instructions differ. (Advanced: an output folder set to a mod inside Mod Organizer 2's mods folder is used as the mod directly, and the zip is still written inside it; then compiled plugins that have archives get archive loaders instead of loose copies and INI entries. That is the only case where the generated files differ, because only there can the app check that the output mod overrides the original plugins. Exporting straight into Mod Organizer 2, below, does the same without the zip.)
+
+### Exporting straight into the mod manager (no zip)
+
+On a large load order the zip is mostly a second copy of every file (50 GB on a load order of 3,000 plugins), written after the export and read back to check it, about 8 minutes per export, and then installing it copies everything a third time. **Exports: Straight into the mod manager as a mod (no zip)** (on the Setup screen, or the Compilation page under Output; command line: `--into-mod-manager`) writes each export as a mod of its own, `Multiplexer Output DDMMYY HHMMSS`, directly into your mod manager's own folder of mods, and writes no zip:
+
+- **Vortex:** into its staging folder (set on the Setup screen or in Settings → Installation; command line `--vortex-staging DIR`; empty: the one Vortex's last deployment names in `vortex.deployment.json`). Then: start Vortex, or if it is open, restart it or press Refresh on its Mods page, so it lists the new mod; enable it, disable (or remove) earlier `Multiplexer Output` mods, let it win every file conflict and **Deploy**; close Vortex; then **Apply to Game**. Remove older export mods in Vortex (Mods page, *Remove*): this app does not delete them there, because they are Vortex's mods.
+- **Mod Organizer 2:** into its mods folder. Press Refresh (F5) in Mod Organizer 2 so it lists the mod, close it, then **Apply to Game**, which enables the new mod and turns earlier export mods off. As with an output folder inside the mods folder, compiled plugins that have archives get archive loaders.
+- **No mod manager:** there is nothing to export into; exports stay the package with its zip.
+
+Until the mod manager's folder is known (Vortex before its first deployment, with no staging folder set), exports are the package with its zip and the log says why. `Multiplexer_Instructions.txt` in each export gives the steps for the way it was exported. Switching between the two keeps the previous build: the next build reads the newest earlier export of either kind, so every FormID stays the same.
 
 Files the game reads (they mirror the `Data` folder layout because the game finds them by path):
 

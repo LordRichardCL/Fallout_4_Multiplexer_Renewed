@@ -52,6 +52,7 @@ private:
     QWidget* mo2Rows_;
     QWidget* vortexRows_;
     QLineEdit* vortexDownloads_;
+    QLineEdit* vortexStaging_;
     bool loading_ = false; // load() is setting the controls: no write-back
 };
 

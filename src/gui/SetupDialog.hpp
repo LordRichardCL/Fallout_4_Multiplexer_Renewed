@@ -60,6 +60,11 @@ private:
     QLabel* downloadsLabel_;
     QLabel* mo2Downloads_;      // MO2: its own downloads folder, read from ModOrganizer.ini
     QLabel* checkDownloads_;
+    QWidget* stagingRow_;       // Vortex: its staging folder, where an export can go straight in as a mod
+    QLineEdit* staging_;
+    QLabel* stagingLabel_;
+    QLabel* checkStaging_;
+    QComboBox* exportMode_;     // exports: the package with its zip (the default), or straight into the mod manager
     QLabel* pluginsDefault_;
     QLabel* checkGame_;
     QLabel* checkManager_;

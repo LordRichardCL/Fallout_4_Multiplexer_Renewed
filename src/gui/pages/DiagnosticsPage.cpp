@@ -267,11 +267,7 @@ std::filesystem::path DiagnosticsPage::packageRoot() const
     auto* p = app_->pipeline();
     if (p && p->exportResult())
         return p->exportResult()->packageRoot;
-    const auto& c = app_->config();
-    const auto mods = p && p->scanned() ? p->session().install.modsPath : std::filesystem::path();
-    const auto loc = fo4mx::output::locate(c.exportOptions.outputDirectory, c.install.gamePath,
-                                           c.install.gamePath.empty() ? std::filesystem::path() : c.install.gamePath / "Data",
-                                           mods);
+    const auto loc = app_->outputLocation(); // the Output folder, or the mod manager's folder of mods
     if (auto latest = fo4mx::output::latestRun(loc))
         return *latest;
     return loc.root;

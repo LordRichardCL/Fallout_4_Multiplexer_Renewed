@@ -5,6 +5,7 @@
 #include "AppController.hpp"
 #include "Format.hpp"
 #include "MainWindow.hpp"
+#include "SetupDialog.hpp"
 #include "pages/DiagnosticsPage.hpp"
 #include "pages/ConflictsPage.hpp"
 #include "pages/DashboardPage.hpp"
@@ -141,6 +142,75 @@ private slots:
     {
         window_.reset();
         app_.reset();
+    }
+
+    // The start-up screen: with Vortex, its staging folder can be given (checked as Vortex's) and exports
+    // can go straight into it; a Standalone install always gets the package with its zip.
+    void setup_screen_takes_vortex_staging_and_the_export_choice()
+    {
+        const QString game = dir_.filePath("SetupGame");
+        QDir().mkpath(game + "/Data");
+        QFile esm(game + "/Data/Fallout4.esm");
+        QVERIFY(esm.open(QIODevice::WriteOnly));
+        esm.close();
+        QFile plugins(dir_.filePath("setup_plugins.txt"));
+        QVERIFY(plugins.open(QIODevice::WriteOnly));
+        plugins.write("*Weapons.esp\n");
+        plugins.close();
+        const QString staging = dir_.filePath("Vortex staging");
+        QDir().mkpath(staging);
+        QFile marker(staging + "/__vortex_staging_folder");
+        QVERIFY(marker.open(QIODevice::WriteOnly));
+        marker.close();
+        auto& in = app_->config().install;
+        in.kind = fo4mx::InstallKind::Vortex;
+        in.gamePath = gui::toPath(game);
+        in.pluginsFile = gui::toPath(dir_.filePath("setup_plugins.txt"));
+        in.vortexStaging = gui::toPath(staging);
+        app_->config().exportOptions.intoModManager = true;
+
+        const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        if (!shots.isEmpty())
+            gui::theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance()));
+        gui::SetupDialog dialog(app_.get());
+        dialog.validateNow();
+        auto radio = [&](const QString& prefix) -> QRadioButton* {
+            for (auto* r : dialog.findChildren<QRadioButton*>())
+                if (r->text().startsWith(prefix))
+                    return r;
+            return nullptr;
+        };
+        QComboBox* mode = nullptr;
+        for (auto* c : dialog.findChildren<QComboBox*>())
+            if (c->findText("Straight into the mod manager as a mod (no zip)") >= 0)
+                mode = c;
+        QVERIFY(mode);
+        QCOMPARE(mode->currentIndex(), 1);
+        QVERIFY(mode->isEnabled());
+        QLineEdit* stagingEdit = nullptr;
+        for (auto* e : dialog.findChildren<QLineEdit*>())
+            if (e->placeholderText().startsWith("Empty: the one Vortex's last deployment names"))
+                stagingEdit = e;
+        QVERIFY(stagingEdit);
+        QCOMPARE(stagingEdit->text(), QDir::toNativeSeparators(staging));
+        bool stagingChecked = false;
+        for (auto* l : dialog.findChildren<QLabel*>())
+            stagingChecked |= l->text().contains("✓") && l->text().contains("Vortex staging folder: ") &&
+                              !l->text().contains("__vortex_staging_folder");
+        QVERIFY(stagingChecked);
+        if (!shots.isEmpty()) {
+            dialog.resize(1100, 820);
+            dialog.show();
+            QCoreApplication::processEvents();
+            dialog.grab().save(shots + "/setup-vortex-staging.png");
+        }
+        // Standalone: no mod manager to export into.
+        QVERIFY(radio("Manually / no mod manager"));
+        radio("Manually / no mod manager")->setChecked(true);
+        QVERIFY(!mode->isEnabled());
+        QCOMPARE(mode->currentIndex(), 0);
+        app_->config().exportOptions.intoModManager = false;
+        in = {};
     }
 
     // The status words the tables show (an SQL expression) and the ones the detail panes show (C++) agree.

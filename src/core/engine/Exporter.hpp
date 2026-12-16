@@ -20,6 +20,9 @@ struct ExportOptions {
     bool archiveWinnerCopies = true;
     // Also write "Multiplexer Output.zip" next to Data: one archive any mod manager installs.
     bool writeZip = true;
+    // Export straight into the mod manager's own folder of mods (Mod Organizer 2's mods folder, Vortex's
+    // staging folder): each export is a mod there, ready to enable, and no zip is written.
+    bool intoModManager = false;
     bool operator==(const ExportOptions&) const = default;
 };
 

@@ -118,6 +118,8 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     for (auto* b : {suggest, checkDl, clearDl})
         static_cast<QHBoxLayout*>(dlRow->layout())->addWidget(b);
     vf->addRow("Vortex downloads folder", dlRow);
+    auto* stagingRow = pathRow(vortexStaging_, true, "Empty: the one Vortex's last deployment names");
+    vf->addRow("Vortex staging folder", stagingRow);
     vortexForm->addLayout(vf);
     auto* dlHelp = new QLabel(
         "Optional. When set, Apply to Game can copy Multiplexer Output.zip here, so it appears on Vortex's "
@@ -126,6 +128,13 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     dlHelp->setWordWrap(true);
     dlHelp->setObjectName("OptionDescription");
     vortexForm->addWidget(dlHelp);
+    auto* stagingHelp = new QLabel(
+        "Where Vortex keeps each installed mod (Vortex: Settings → Mods → Mod Staging Folder). Used to export "
+        "straight into Vortex as a mod, without the zip (Compilation page: Exports). Empty: the folder Vortex's last "
+        "deployment names in vortex.deployment.json.");
+    stagingHelp->setWordWrap(true);
+    stagingHelp->setObjectName("OptionDescription");
+    vortexForm->addWidget(stagingHelp);
     il->addWidget(vortexRows_);
     connect(suggest, &QPushButton::clicked, this, [this] {
         const auto folder = fo4mx::vortex::suggestedDownloadsFolder();
@@ -290,7 +299,7 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
                                  : "Settings saved. Run Scan to apply installation changes.");
     });
     // Every option is written to the settings state as it changes.
-    for (auto* e : {mo2Path_, gamePath_, pluginsFile_, iniDir_, vortexDownloads_, database_, reports_})
+    for (auto* e : {mo2Path_, gamePath_, pluginsFile_, iniDir_, vortexDownloads_, vortexStaging_, database_, reports_})
         connect(e, &QLineEdit::textChanged, this, [this] { store(); });
     connect(profile_, &QComboBox::currentTextChanged, this, [this] { store(); });
     connect(language_, &QComboBox::currentTextChanged, this, [this] { store(); });
@@ -429,6 +438,7 @@ void SettingsPage::load()
     showPath(pluginsFile_, in.pluginsFile);
     showPath(iniDir_, in.iniDirectory);
     showPath(vortexDownloads_, in.vortexDownloads);
+    showPath(vortexStaging_, in.vortexStaging);
     if (ss(language_->currentText().trimmed()) != in.language)
         language_->setCurrentText(qs(in.language));
     runtime_->setCurrentIndex(runtime_->findData(int(in.runtime)));
@@ -468,6 +478,7 @@ void SettingsPage::store()
     in.pluginsFile = toPath(pluginsFile_->text().trimmed());
     in.iniDirectory = toPath(iniDir_->text().trimmed());
     in.vortexDownloads = toPath(vortexDownloads_->text().trimmed());
+    in.vortexStaging = toPath(vortexStaging_->text().trimmed());
     in.language = ss(language_->currentText().trimmed());
     in.runtime = static_cast<fo4mx::RuntimeProfile>(runtime_->currentData().toInt());
     c.analysis.excludedPlugins = excludedFrom(excluded_->toPlainText());

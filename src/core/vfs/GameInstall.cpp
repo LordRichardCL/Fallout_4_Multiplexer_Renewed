@@ -269,8 +269,11 @@ ResolvedInstall resolveDirect(const InstallConfig& config)
     loadGameInis(out, config.iniDirectory.empty() ? platform::fallout4DocumentsDir() : config.iniDirectory);
     readCreationClub(out);
     buildPluginList(out, recorded, {});
-    if (config.kind == InstallKind::Vortex)
+    if (config.kind == InstallKind::Vortex) {
         readVortexDeployment(out);
+        if (!config.vortexStaging.empty()) // set up by the user: wins over the manifest's
+            out.vortexStaging = config.vortexStaging;
+    }
     return out;
 }
 

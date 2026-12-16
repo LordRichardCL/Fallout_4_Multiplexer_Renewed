@@ -209,6 +209,20 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         body->addWidget(nameRow);
         body->addWidget(makeOptionRow("Output folder", "A Mod Organizer 2 mod or any folder", outputDir_->toolTip(),
                                       {outputDir_, browse}));
+        exportMode_ = new QComboBox;
+        exportMode_->addItem("Package with Multiplexer Output.zip", false);
+        exportMode_->addItem("Straight into the mod manager as a mod (no zip)", true);
+        exportMode_->setToolTip(
+            "Package (the default): every export gets \"Multiplexer Output.zip\", the one archive any mod manager "
+            "installs; Apply to Game can copy it into Vortex's or Mod Organizer 2's downloads folder.\n\n"
+            "Straight into the mod manager: every export is written as a mod into Mod Organizer 2's mods folder or "
+            "Vortex's staging folder (set in Settings, or the one Vortex's last deployment names), and no zip is made. "
+            "On a large load order that saves writing tens of gigabytes a second time, and installing them again. "
+            "Mod Organizer 2: Apply to Game enables the new mod. Vortex: restart Vortex or press Refresh on its Mods "
+            "page, enable the new mod and Deploy, then Apply to Game. Without a mod manager (Standalone), or while "
+            "its folder is unknown, exports are the package.");
+        body->addWidget(makeOptionRow("Exports", "How the export reaches your mod manager", exportMode_->toolTip(),
+                                      {exportMode_}));
     }
 
     merge_ = new ToggleSwitch("Merge compatible edits (keyword lists, leveled lists, form lists, different fields)");
@@ -952,6 +966,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     connect(prefix_, &QLineEdit::textChanged, this, [this] { storeOptions(); });
     connect(outputDir_, &QLineEdit::textChanged, this, [this] { storeOptions(); });
     connect(strategy_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
+    connect(exportMode_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
     connect(rules_, &QPlainTextEdit::textChanged, this, [this] { storeOptions(); });
     for (auto* c : {autoOutputs_, merge_, light_, translatePrevis_, mergeCellConfig_, applyPlan_, brokenAsNull_, patch_,
                     patchOnly_, masterPlaceholders_, newQuestsNpcs_, redirectMasters_})
@@ -1156,6 +1171,7 @@ void CompilationPage::loadOptions()
     patch_->setEnabled(!c.patchOnly);
     if (toPath(outputDir_->text().trimmed()) != app_->config().exportOptions.outputDirectory)
         outputDir_->setText(toQString(app_->config().exportOptions.outputDirectory));
+    exportMode_->setCurrentIndex(app_->config().exportOptions.intoModManager ? 1 : 0);
     loading_ = false;
     updatePresetState();
     updateSummaries();
@@ -1187,6 +1203,7 @@ void CompilationPage::storeOptions()
     c.patchOnly = patchOnly_->isChecked();
     c.buildPatch = c.patchOnly || patch_->isChecked();
     app_->config().exportOptions.outputDirectory = toPath(outputDir_->text().trimmed());
+    app_->config().exportOptions.intoModManager = exportMode_->currentData().toBool();
     app_->settingsEdited();
 }
 

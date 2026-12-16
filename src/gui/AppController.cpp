@@ -327,6 +327,7 @@ void AppController::loadSettings()
     in.language = ss(s.value("install/language", "en").toString());
     in.runtime = static_cast<RuntimeProfile>(s.value("install/runtime", 0).toInt());
     in.vortexDownloads = toPath(s.value("vortex/downloadsFolder").toString());
+    in.vortexStaging = toPath(s.value("vortex/stagingFolder").toString());
 
     auto& c = config_.compile;
     c.outputCount = s.value("compile/outputCount", 20).toInt();
@@ -361,6 +362,7 @@ void AppController::loadSettings()
             c.rules.push_back({ss(parts[0].trimmed()), parts[1].trimmed().toInt()});
     }
     config_.exportOptions.outputDirectory = toPath(s.value("compile/outputDirectory").toString());
+    config_.exportOptions.intoModManager = s.value("compile/intoModManager", false).toBool();
 
     config_.analysis.excludedPlugins.clear();
     for (const auto& p : s.value("analysis/excluded").toStringList())
@@ -423,6 +425,7 @@ void AppController::saveSettings()
     s.setValue("install/language", qs(in.language));
     s.setValue("install/runtime", int(in.runtime));
     s.setValue("vortex/downloadsFolder", toQString(in.vortexDownloads));
+    s.setValue("vortex/stagingFolder", toQString(in.vortexStaging));
 
     const auto& c = config_.compile;
     s.setValue("compile/outputCount", c.outputCount);
@@ -453,6 +456,7 @@ void AppController::saveSettings()
         rules << qs(r.pattern) + "=" + QString::number(r.output);
     s.setValue("compile/rules", rules);
     s.setValue("compile/outputDirectory", toQString(config_.exportOptions.outputDirectory));
+    s.setValue("compile/intoModManager", config_.exportOptions.intoModManager);
     s.setValue("analysis/excluded", excludedPlugins());
     s.setValue("analysis/compileCreationClub", config_.analysis.compileCreationClub);
     s.setValue("analysis/onlySelected", config_.analysis.onlySelected);
@@ -938,6 +942,18 @@ void AppController::runExport()
                 .arg(r.pluginFiles.size())
                 .arg(toQString(r.zipPath))
                 .arg(recorder);
+        // Exported straight into the mod manager: the export is a mod there, to enable.
+        if (const auto mod = fo4mx::output::modManagerModName(pipeline_->session().install, r.packageRoot); !mod.empty()) {
+            const bool vortex = pipeline_->session().install.config.kind == fo4mx::InstallKind::Vortex;
+            return QString("Wrote %1 plugins into the mod \"%2\" (no zip). %3%4")
+                .arg(r.pluginFiles.size())
+                .arg(qs(mod))
+                .arg(vortex ? QString("In Vortex: restart it or press Refresh on its Mods page, enable the mod and "
+                                      "Deploy; close Vortex, then Apply to Game")
+                            : QString("In Mod Organizer 2: press Refresh (F5), close it, then Apply to Game (it "
+                                      "enables the mod)"))
+                .arg(recorder);
+        }
         return QString("Wrote %1 plugins to %2%3").arg(r.pluginFiles.size()).arg(toQString(r.directory)).arg(recorder);
     });
 }
@@ -1421,12 +1437,13 @@ fo4mx::output::Location AppController::outputLocation() const
         return pipeline_->outputLocation();
     // Before a scan: the install's folders as configured (MO2's mods folder decides the layout).
     const auto& outDir = config_.exportOptions.outputDirectory;
-    if (cachedLocation_ && cachedLocation_->install == config_.install && cachedLocation_->outputDirectory == outDir)
+    const bool into = config_.exportOptions.intoModManager;
+    if (cachedLocation_ && cachedLocation_->install == config_.install && cachedLocation_->outputDirectory == outDir &&
+        cachedLocation_->intoModManager == into)
         return cachedLocation_->location;
     try {
         const auto in = fo4mx::resolveInstall(config_.install);
-        cachedLocation_ = CachedLocation{config_.install, outDir,
-                                         fo4mx::output::locate(outDir, in.gamePath, in.dataPath, in.modsPath)};
+        cachedLocation_ = CachedLocation{config_.install, outDir, into, fo4mx::output::locate(in, outDir, into)};
         return cachedLocation_->location;
     } catch (const std::exception&) {
     }
@@ -1516,6 +1533,10 @@ void AppController::deleteOlderBuilds(int keep)
         if (b.inUse)
             protect.push_back(b.folder);
     keep = std::max(1, keep);
+    if (const auto why = fo4mx::output::cleanupRefused(config_.install.kind, loc); !why.empty()) {
+        emit taskFinished("Delete older builds", false, QString("Nothing deleted: %1.").arg(qs(why)));
+        return;
+    }
     runTask("Delete older builds", [loc, keep, protect](ProgressSink&) {
         const auto r = fo4mx::output::cleanupRuns(loc, size_t(keep), true, protect);
         QString text = QString("Deleted %1 older build(s).").arg(r.removed.size());

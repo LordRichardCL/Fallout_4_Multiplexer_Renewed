@@ -5,6 +5,7 @@
 #include "Theme.hpp"
 #include "widgets/Widgets.hpp"
 
+#include "engine/OutputRuns.hpp"
 #include "engine/VortexSupport.hpp"
 #include "util/Platform.hpp"
 #include "vfs/GameInstall.hpp"
@@ -23,6 +24,8 @@
 #include <QLineEdit>
 #include <QListWidget>
 #include <QRadioButton>
+#include <QScrollArea>
+#include <QScrollBar>
 #include <QSettings>
 #include <QTimer>
 #include <QVBoxLayout>
@@ -108,9 +111,21 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
     outer->addLayout(body, 1);
 
     // ---- Left: folders -----------------------------------------------------------
-    auto* left = new QVBoxLayout;
+    // In a scroll area: every row keeps its height (Vortex shows four folders) and a short window scrolls.
+    auto* leftScroll = new QScrollArea;
+    leftScroll->setWidgetResizable(true);
+    leftScroll->setFrameShape(QFrame::NoFrame);
+    leftScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* leftPane = new QWidget;
+    leftScroll->setObjectName("SetupLeftScroll");
+    leftScroll->viewport()->setObjectName("SetupLeftViewport");
+    leftPane->setObjectName("SetupLeftPane");
+    leftScroll->setStyleSheet("#SetupLeftScroll, #SetupLeftViewport, #SetupLeftPane { background: transparent; }");
+    auto* left = new QVBoxLayout(leftPane);
+    left->setContentsMargins(0, 0, 6, 0);
     left->setSpacing(12);
-    body->addLayout(left, 3);
+    leftScroll->setWidget(leftPane);
+    body->addWidget(leftScroll, 3);
 
     auto* step1 = new QGroupBox("1  How are your mods installed?");
     auto* s1 = new QVBoxLayout(step1);
@@ -167,6 +182,42 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
             downloads_->setText(toQString(folder));
     });
     connect(downloads_, &QLineEdit::textChanged, this, [this] { scheduleValidation(); });
+    // Vortex's staging folder: where an export can go straight in as a mod (empty: the one Vortex's last
+    // deployment names).
+    stagingRow_ = pathRow(staging_, true, "Empty: the one Vortex's last deployment names (Vortex: Settings → Mods)");
+    auto* findStaging = makeButton("Find");
+    static_cast<QHBoxLayout*>(stagingRow_->layout())->addWidget(findStaging);
+    stagingLabel_ = new QLabel("Vortex staging folder");
+    s2->addRow(stagingLabel_, stagingRow_);
+    connect(findStaging, &QPushButton::clicked, this, [this] {
+        auto in = current();
+        in.vortexStaging.clear();
+        std::filesystem::path found;
+        try {
+            found = fo4mx::resolveInstall(in).vortexStaging;
+        } catch (const std::exception&) {
+        }
+        if (found.empty())
+            setCheck(checkStaging_, false,
+                     "Vortex's staging folder was not found (no vortex.deployment.json in Data: deploy once in Vortex). "
+                     "In Vortex, Settings → Mods → Mod Staging Folder shows it: browse to it.");
+        else
+            staging_->setText(toQString(found));
+    });
+    connect(staging_, &QLineEdit::textChanged, this, [this] { scheduleValidation(); });
+    // How exports are delivered: the zip (Apply to Game copies it into the downloads folder), or straight
+    // into the mod manager's own folder of mods as a mod to enable (no zip: faster, no second copy).
+    exportMode_ = new QComboBox;
+    exportMode_->addItem("Package with Multiplexer Output.zip", false);
+    exportMode_->addItem("Straight into the mod manager as a mod (no zip)", true);
+    exportMode_->setToolTip(
+        "Package (the default): every export gets Multiplexer Output.zip; Apply to Game can copy it into the mod "
+        "manager's downloads folder to install.\n\nStraight into the mod manager: each export is written as a mod "
+        "into Mod Organizer 2's mods folder or Vortex's staging folder, with no zip, which saves writing (and "
+        "installing) a second copy of every file. Mod Organizer 2: Apply to Game enables it. Vortex: restart Vortex "
+        "or press Refresh on its Mods page, enable it and Deploy.");
+    s2->addRow("Exports", exportMode_);
+    connect(exportMode_, &QComboBox::currentIndexChanged, this, [this] { scheduleValidation(); });
     left->addWidget(step2);
 
     auto* step3 = new QGroupBox("3  Load order");
@@ -188,13 +239,16 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
     checkManager_ = new QLabel;
     checkPlugins_ = new QLabel;
     checkDownloads_ = new QLabel;
-    for (auto* c : {checkGame_, checkManager_, checkPlugins_, checkDownloads_}) {
+    checkStaging_ = new QLabel;
+    for (auto* c : {checkGame_, checkManager_, checkPlugins_, checkDownloads_, checkStaging_}) {
         c->setWordWrap(true);
         c->setTextInteractionFlags(Qt::TextSelectableByMouse);
         cl->addWidget(c);
     }
     left->addWidget(checks);
     left->addStretch();
+    // As wide as the rows need (nothing is cut off on the right); only the height scrolls.
+    leftScroll->setMinimumWidth(leftPane->minimumSizeHint().width() + leftScroll->verticalScrollBar()->sizeHint().width());
 
     // ---- Right: load order preview ----------------------------------------------
     auto* right = new QVBoxLayout;
@@ -213,7 +267,7 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
         auto* steps = new QLabel(
             "<ol style='margin-left:-20px'>"
             "<li><b>Scan, Analyse, Compile</b> only read your mods.</li>"
-            "<li><b>Export</b> writes the outputs to a new folder and a zip, never over your mods.</li>"
+            "<li><b>Export</b> writes the outputs to a new folder and a zip (or, if you choose, straight into your mod manager as a new mod), never over your mods.</li>"
             "<li><b>Apply to Game</b> (or installing the zip) switches the compiled plugins off and the outputs on. "
             "Every file it changes is backed up beside it first.</li>"
             "<li><b>To undo</b>, switch the outputs off and the originals on, or copy a backup back "
@@ -328,6 +382,7 @@ fo4mx::InstallConfig SetupDialog::current() const
     in.gamePath = toPath(gamePath_->text().trimmed());
     in.pluginsFile = toPath(pluginsFile_->text().trimmed());
     in.vortexDownloads = toPath(downloads_->text().trimmed());
+    in.vortexStaging = toPath(staging_->text().trimmed());
     return in;
 }
 
@@ -349,6 +404,8 @@ void SetupDialog::load()
     pluginsFile_->setText(toQString(in.pluginsFile));
     outputDir_->setText(toQString(c.exportOptions.outputDirectory));
     downloads_->setText(toQString(in.vortexDownloads));
+    staging_->setText(toQString(in.vortexStaging));
+    exportMode_->setCurrentIndex(c.exportOptions.intoModManager ? 1 : 0);
     // Suggest Vortex's default when nothing is set yet (saved only when the user continues).
     if (in.vortexDownloads.empty())
         if (const auto folder = fo4mx::vortex::suggestedDownloadsFolder(); !folder.empty())
@@ -368,6 +425,7 @@ void SetupDialog::save()
     auto& c = app_->config();
     c.install = current();
     c.exportOptions.outputDirectory = toPath(outputDir_->text().trimmed());
+    c.exportOptions.intoModManager = exportMode_->currentData().toBool() && !standalone_->isChecked();
     QSettings().setValue(kShowAtStartupKey, showAtStartup_->isChecked());
     app_->saveSettings();
 }
@@ -381,6 +439,13 @@ void SetupDialog::updateKind()
     downloadsLabel_->setVisible(vortex_->isChecked());
     mo2Downloads_->setVisible(mo2);
     checkDownloads_->setVisible(!standalone_->isChecked());
+    stagingRow_->setVisible(vortex_->isChecked());
+    stagingLabel_->setVisible(vortex_->isChecked());
+    checkStaging_->setVisible(!standalone_->isChecked());
+    // Straight into a mod manager needs one; a Standalone install gets the package.
+    if (standalone_->isChecked())
+        exportMode_->setCurrentIndex(0);
+    exportMode_->setEnabled(!standalone_->isChecked());
     gamePath_->setPlaceholderText(mo2 ? "Optional: read from MO2 when empty" : "Folder containing Fallout4.exe");
     scheduleValidation();
 }
@@ -506,6 +571,40 @@ void SetupDialog::validateNow()
         setCheck(checkDownloads_, known && std::filesystem::is_directory(r.downloadsPath),
                  known ? "Mod downloads folder: " + toQString(r.downloadsPath)
                        : QString("Mod downloads folder: found once the MO2 instance is valid"));
+    }
+
+    // Where exports go straight in as a mod (only needed when that is chosen).
+    {
+        const bool direct = exportMode_->currentData().toBool();
+        const auto folder = fo4mx::output::modManagerFolder(r);
+        if (in.kind == InstallKind::Vortex) {
+            std::error_code ec;
+            if (!in.vortexStaging.empty() && !std::filesystem::is_directory(in.vortexStaging, ec)) {
+                setCheck(checkStaging_, false, "Vortex staging folder not found: " + toQString(in.vortexStaging));
+            } else if (!folder.empty()) {
+                const bool marked = std::filesystem::exists(folder / "__vortex_staging_folder", ec);
+                setCheck(checkStaging_, true,
+                         "Vortex staging folder" +
+                             QString(in.vortexStaging.empty() ? " (from Vortex's last deployment): " : ": ") +
+                             toQString(folder) +
+                             (marked ? QString()
+                                     : QString(" — it has no __vortex_staging_folder file: check it is the folder Vortex "
+                                               "shows in Settings → Mods")));
+            } else {
+                setCheck(checkStaging_, !direct,
+                         "Vortex staging folder unknown: " +
+                             QString(direct ? "needed to export straight into Vortex (until it is set, exports are the "
+                                              "package with its zip)"
+                                            : "optional, needed only to export straight into Vortex") +
+                             ". Vortex: Settings → Mods → Mod Staging Folder.");
+            }
+        } else if (in.kind == InstallKind::ModOrganizer2) {
+            setCheck(checkStaging_, !direct || !folder.empty(),
+                     folder.empty() ? QString("Mod Organizer 2's mods folder: found once the MO2 instance is valid")
+                                    : (direct ? "Exports go straight into Mod Organizer 2's mods folder: "
+                                              : "Mod Organizer 2's mods folder: ") +
+                                          toQString(folder));
+        }
     }
 
     // Load order

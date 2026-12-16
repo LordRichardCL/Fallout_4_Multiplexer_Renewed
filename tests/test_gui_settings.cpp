@@ -10,7 +10,9 @@
 #include "widgets/Widgets.hpp"
 
 #include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
+#include <QDir>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
@@ -110,6 +112,42 @@ private slots:
         QVERIFY(!previsBox()->isChecked());
         previsBox()->setChecked(true);
         app_->saveSettings();
+    }
+
+    // The export choice (package with its zip, or straight into the mod manager) and Vortex's staging
+    // folder are saved and come back after a restart; the zip stays the default.
+    void export_choice_and_vortex_staging_are_saved()
+    {
+        auto exportMode = [this]() -> QComboBox* {
+            for (auto* c : compilation()->findChildren<QComboBox*>())
+                if (c->findText("Straight into the mod manager as a mod (no zip)") >= 0)
+                    return c;
+            return nullptr;
+        };
+        auto staging = [this]() -> QLineEdit* {
+            for (auto* e : settings()->findChildren<QLineEdit*>())
+                if (e->placeholderText().startsWith("Empty: the one Vortex's last deployment names"))
+                    return e;
+            return nullptr;
+        };
+        QVERIFY(exportMode());
+        QVERIFY(staging());
+        QCOMPARE(exportMode()->currentIndex(), 0);
+        QVERIFY(!app_->config().exportOptions.intoModManager);
+        exportMode()->setCurrentIndex(1);
+        QVERIFY(app_->config().exportOptions.intoModManager);
+        const QString folder = dir_.filePath("Vortex staging");
+        staging()->setText(folder);
+        QCOMPARE(QString::fromStdWString(app_->config().install.vortexStaging.wstring()), folder);
+        app_->saveSettings();
+        start(); // restart
+        QVERIFY(app_->config().exportOptions.intoModManager);
+        QCOMPARE(exportMode()->currentIndex(), 1);
+        QCOMPARE(staging()->text(), QDir::toNativeSeparators(folder));
+        exportMode()->setCurrentIndex(0);
+        staging()->clear();
+        app_->saveSettings();
+        QVERIFY(!QSettings().value("compile/intoModManager", true).toBool());
     }
 
     // The Settings page had the same bug: its edits were reloaded away by any other page's save.

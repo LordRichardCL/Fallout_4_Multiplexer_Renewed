@@ -23,6 +23,15 @@ namespace fs = std::filesystem;
 
 namespace {
 
+// The mod this export is to the mod manager when it was written straight into its folder of mods (no zip
+// to install); empty for a package.
+std::string directExportMod(const Session& session, const CompilationResult& r)
+{
+    if (!r.zipPath.empty())
+        return {};
+    return output::modManagerModName(session.install, r.packageRoot);
+}
+
 std::string slurp(const fs::path& p)
 {
     std::ifstream in(p, std::ios::binary);
@@ -215,11 +224,18 @@ DeploymentCheck PostCompilation::check(const Session& session, const CompiledOut
     }
     {
         if (!d.missingOutputs.empty()) {
+            // Exported straight into the mod manager: the export is a mod there already, to enable.
+            const std::string mod = directExportMod(session, result);
+            const std::string install =
+                !mod.empty() && kind == InstallKind::Vortex
+                    ? "enable the mod \"" + mod + "\" in Vortex (restart Vortex or press Refresh on its Mods page "
+                      "first, so it lists it) and Deploy"
+                : !mod.empty() ? "enable the mod \"" + mod + "\" in Mod Organizer 2 (Apply to Game does)"
+                : kind == InstallKind::ModOrganizer2 ? std::string("install Multiplexer Output.zip as a mod and enable it")
+                                                     : std::string("install Multiplexer Output.zip");
             const std::string what = std::to_string(d.missingOutputs.size()) +
                                      " output plugin(s) are not installed in the game's Data folder yet (or differ "
-                                     "from this build, first: " + d.missingOutputs.front() + "): install " +
-                                     (kind == InstallKind::ModOrganizer2 ? "Multiplexer Output.zip as a mod and enable it"
-                                                                         : "Multiplexer Output.zip") +
+                                     "from this build, first: " + d.missingOutputs.front() + "): " + install +
                                      " first";
             // Apply to Game switches plugins.txt itself, which must never disable the compiled
             // plugins while the game cannot see their replacement.
@@ -412,40 +428,65 @@ std::string PostCompilation::instructions(const Session& session, const Compilat
 
     // Steps, numbered in one sequence: the manager's own steps, then those every setup shares.
     std::vector<std::string> steps;
-    switch (kind) {
-    case InstallKind::ModOrganizer2:
-        steps = {"Install the package as a mod: in Mod Organizer 2, Install a new mod from an archive and pick\n"
-                 "   \"Multiplexer Output.zip\" (Apply to Game can copy it into MO2's downloads folder first). Keep it at\n"
-                 "   the bottom of the left pane so it wins every file conflict. If your output folder is itself a\n"
-                 "   folder in MO2's mods folder, Apply to Game can enable that mod for you instead.",
+    const std::string directMod = directExportMod(session, r);
+    if (!directMod.empty() && kind == InstallKind::ModOrganizer2) {
+        steps = {"This export is already a mod in Mod Organizer 2's mods folder: \"" + directMod + "\" (no zip to\n"
+                 "   install). In Mod Organizer 2, press Refresh (F5) so it lists it, and keep it at the bottom of the left\n"
+                 "   pane so it wins every file conflict.",
                  "Close Mod Organizer 2 (it rewrites the profile's plugins.txt and modlist.txt when it closes).",
-                 "In Multiplexer, Compilation page: Apply to Game. It disables the compiled plugins in the profile,\n"
-                 "   enables the outputs at the end and keeps the compiled mods' archives loading (backups first).\n"
-                 "   The mods themselves stay enabled: their meshes, textures and scripts are still used."};
-        break;
-    case InstallKind::Vortex:
-        steps = {"In Multiplexer, Compilation page: Apply to Game. With your Vortex downloads folder set (Settings),\n"
-                 "   it copies \"Multiplexer Output.zip\" there; or drag the zip onto Vortex's Mods page yourself.",
-                 "In Vortex: install and enable the package, let it win every file conflict (load after all other\n"
-                 "   mods) and Deploy. Do not disable the original mods: their files are still used.",
+                 "In Multiplexer, Compilation page: Apply to Game. It enables \"" + directMod + "\" (and turns earlier\n"
+                 "   Multiplexer Output mods off), disables the compiled plugins in the profile, enables the outputs at\n"
+                 "   the end and keeps the compiled mods' archives loading (backups first). The mods themselves stay\n"
+                 "   enabled: their meshes, textures and scripts are still used."};
+    } else if (!directMod.empty() && kind == InstallKind::Vortex) {
+        steps = {"This export is already a mod in Vortex's staging folder: \"" + directMod + "\" (no zip to install).\n"
+                 "   Start Vortex, or if it is open, restart it or press Refresh on its Mods page, so it lists the new mod.",
+                 "In Vortex, Mods page: enable \"" + directMod + "\" and disable (or remove) earlier \"Multiplexer\n"
+                 "   Output\" mods. Let it win every file conflict (load after all other mods) and Deploy. Do not disable\n"
+                 "   the original mods: their files are still used.",
                  "Close Vortex.",
-                 "In Multiplexer: Apply to Game again. Once the outputs are deployed and Vortex is closed, it disables\n"
-                 "   the compiled plugins in plugins.txt, enables the outputs at the end and keeps the compiled mods'\n"
+                 "In Multiplexer: Apply to Game. Once the outputs are deployed and Vortex is closed, it disables the\n"
+                 "   compiled plugins in plugins.txt, enables the outputs at the end and keeps the compiled mods'\n"
                  "   archives loading (every file backed up first).",
                  "Start Vortex and check its Plugins page: the plugins in Multiplexer_DisablePlugins.txt are disabled\n"
                  "   and the outputs enabled, at the end of the list. Do not enable the compiled plugins again.\n"
                  "   (Without Multiplexer: disable the listed plugins and enable the outputs in Vortex's Plugins page.)"};
-        break;
-    case InstallKind::Standalone:
-        steps = {"Extract \"Multiplexer Output.zip\" into the game folder (its Data folder merges with the game's),\n"
-                 "   or copy the contents of this export's Data folder into the game's Data folder.",
-                 "In Multiplexer, Compilation page: Apply to Game. After a summary and your confirmation it disables\n"
-                 "   the compiled plugins in plugins.txt, enables the outputs at the end and keeps the compiled mods'\n"
-                 "   archives loading. Every file is backed up first.",
-                 "Optional, in the same step: ghost the compiled plugins (rename Example.esp to Example.esp.ghost) so\n"
-                 "   no tool enables them again by accident."};
-        break;
     }
+    if (steps.empty())
+        switch (kind) {
+        case InstallKind::ModOrganizer2:
+            steps = {"Install the package as a mod: in Mod Organizer 2, Install a new mod from an archive and pick\n"
+                     "   \"Multiplexer Output.zip\" (Apply to Game can copy it into MO2's downloads folder first). Keep it at\n"
+                     "   the bottom of the left pane so it wins every file conflict. If your output folder is itself a\n"
+                     "   folder in MO2's mods folder, Apply to Game can enable that mod for you instead.",
+                     "Close Mod Organizer 2 (it rewrites the profile's plugins.txt and modlist.txt when it closes).",
+                     "In Multiplexer, Compilation page: Apply to Game. It disables the compiled plugins in the profile,\n"
+                     "   enables the outputs at the end and keeps the compiled mods' archives loading (backups first).\n"
+                     "   The mods themselves stay enabled: their meshes, textures and scripts are still used."};
+            break;
+        case InstallKind::Vortex:
+            steps = {"In Multiplexer, Compilation page: Apply to Game. With your Vortex downloads folder set (Settings),\n"
+                     "   it copies \"Multiplexer Output.zip\" there; or drag the zip onto Vortex's Mods page yourself.",
+                     "In Vortex: install and enable the package, let it win every file conflict (load after all other\n"
+                     "   mods) and Deploy. Do not disable the original mods: their files are still used.",
+                     "Close Vortex.",
+                     "In Multiplexer: Apply to Game again. Once the outputs are deployed and Vortex is closed, it disables\n"
+                     "   the compiled plugins in plugins.txt, enables the outputs at the end and keeps the compiled mods'\n"
+                     "   archives loading (every file backed up first).",
+                     "Start Vortex and check its Plugins page: the plugins in Multiplexer_DisablePlugins.txt are disabled\n"
+                     "   and the outputs enabled, at the end of the list. Do not enable the compiled plugins again.\n"
+                     "   (Without Multiplexer: disable the listed plugins and enable the outputs in Vortex's Plugins page.)"};
+            break;
+        case InstallKind::Standalone:
+            steps = {"Extract \"Multiplexer Output.zip\" into the game folder (its Data folder merges with the game's),\n"
+                     "   or copy the contents of this export's Data folder into the game's Data folder.",
+                     "In Multiplexer, Compilation page: Apply to Game. After a summary and your confirmation it disables\n"
+                     "   the compiled plugins in plugins.txt, enables the outputs at the end and keeps the compiled mods'\n"
+                     "   archives loading. Every file is backed up first.",
+                     "Optional, in the same step: ghost the compiled plugins (rename Example.esp to Example.esp.ghost) so\n"
+                     "   no tool enables them again by accident."};
+            break;
+        }
     if (!r.recorderZip.empty())
         steps.push_back(std::string("Optional: install the Diagnostic Recorder (\"") + diagnostics::kRecorderZipName +
                         "\" in Diagnostic Recorder\\)\n"

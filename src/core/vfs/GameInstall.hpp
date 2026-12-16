@@ -26,6 +26,9 @@ struct InstallConfig {
     // Vortex: its downloads folder for this game ("...\downloads\fallout4"), where Apply to Game
     // can copy the package for Vortex to install. Empty: not set.
     std::filesystem::path vortexDownloads;
+    // Vortex: its staging folder for Fallout 4 (Vortex: Settings > Mods > Mod Staging Folder), where every
+    // installed mod has its own folder. Empty: the one Vortex's last deployment names (vortex.deployment.json).
+    std::filesystem::path vortexStaging;
     bool operator==(const InstallConfig&) const = default;
 };
 
@@ -58,8 +61,8 @@ struct ResolvedInstall {
     IniFile ini;
     std::string gameVersion;
     std::unordered_map<std::string, std::string> vortexOwners; // normalised path -> Vortex mod
-    // Vortex's staging folder (vortex.deployment.json "stagingPath"): every installed mod's own files, also
-    // those that lose a conflict and are therefore not in the Data folder.
+    // Vortex's staging folder (the one set up, else vortex.deployment.json "stagingPath"): every installed
+    // mod's own files, also those that lose a conflict and are therefore not in the Data folder.
     std::filesystem::path vortexStaging;
     std::vector<std::string> warnings;
 
