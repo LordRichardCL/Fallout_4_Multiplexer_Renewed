@@ -707,18 +707,32 @@ void Pipeline::analyse(ProgressSink& progress)
     if (!session_->scanned)
         scan(progress);
     progress.stage("Analyse");
-    conflicts_ = ConflictEngine::analyse(*session_, config_.conflicts, progress);
-    planDecisions_ = PlanDecisions::load(planDecisionsPath());
-    plan_ = buildPatchPlan(*session_, *conflicts_, planDecisions_);
+    log::StepTimer whole("Analyse (all of it)");
+    {
+        log::StepTimer t("analyse: conflicts (with the conflict cache)");
+        conflicts_ = ConflictEngine::analyse(*session_, config_.conflicts, progress);
+    }
+    {
+        log::StepTimer t("analyse: compatibility patch plan");
+        planDecisions_ = PlanDecisions::load(planDecisionsPath());
+        plan_ = buildPatchPlan(*session_, *conflicts_, planDecisions_);
+    }
     session_->autoMergeEnabled = config_.compile.autoMerge;
     if (config_.compile.autoMerge) {
         progress.stage("Auto-Merger: checking scripts and configs");
+        log::StepTimer t("analyse: Auto-Merger, checking scripts and configs");
         autoMerge_ = AutoMerger::analyse(*session_);
     } else {
         autoMerge_.reset();
     }
-    dependencies_ = DependencyEngine::analyse(*session_, analysisOptions(), progress);
-    CleaningEngine::analyse(*session_, *conflicts_, *dependencies_);
+    {
+        log::StepTimer t("analyse: dependencies and references (with the reference cache)");
+        dependencies_ = DependencyEngine::analyse(*session_, analysisOptions(), progress);
+    }
+    {
+        log::StepTimer t("analyse: cleaning check");
+        CleaningEngine::analyse(*session_, *conflicts_, *dependencies_);
+    }
     // The Candidate types (described, not compiled yet) are checked against this load order every
     // time, so the Validation Report always says whether they are confirmed.
     {
@@ -729,6 +743,7 @@ void Pipeline::analyse(ProgressSink& progress)
         candidateCheck_.reset();
         if (!candidates.empty()) {
             progress.stage("Checking candidate record types");
+            log::StepTimer t("analyse: checking candidate record types");
             candidateCheck_ =
                 ValidationEngine::checkDefinitions(*session_, candidates, progress, config_.scan.threads, false).report;
         }
@@ -736,6 +751,7 @@ void Pipeline::analyse(ProgressSink& progress)
     compiled_.reset();
     validation_.reset();
     if (db_) {
+        log::StepTimer t("analyse: writing the analysis to the results database");
         db::DatabaseWriter w(*db_);
         w.writeAnalysis(*session_, *conflicts_, *dependencies_, progress);
         // What this analysis was made from, so a later session can tell whether it still holds.
@@ -747,6 +763,7 @@ void Pipeline::analyse(ProgressSink& progress)
                                      std::chrono::system_clock::now().time_since_epoch())
                                      .count()));
     }
+    log::StepTimer saving("analyse: saving the review state and decisions");
     writeReviewState();
     if (db_)
         db::DatabaseWriter(*db_).writeAutoMerge(*session_, autoMerge(), nullptr);
@@ -1092,8 +1109,15 @@ bool Pipeline::finishCompile()
     exported_.reset();
     if (db_) {
         db::DatabaseWriter w(*db_);
-        w.writeCompilation(*session_, *compiled_);
-        w.writeAssetTrace(*compiled_, assetTrace_);
+        {
+            log::StepTimer t("compile: writing the compilation to the results database");
+            w.writeCompilation(*session_, *compiled_);
+        }
+        {
+            log::StepTimer t("compile: writing the asset trace to the results database");
+            w.writeAssetTrace(*compiled_, assetTrace_);
+        }
+        log::StepTimer t("compile: writing the validation to the results database");
         w.writeValidation("pre-export", *validation_, true);
     }
     return !validation_->critical();
@@ -1338,6 +1362,7 @@ bool Pipeline::compile(ProgressSink& progress)
         spdlog::info("Validation round {}: kept {} plugins and {} patch records aside; compiling again", round + 1,
                      session_->autoRetained.size(), options.skipPatchRecords.size());
     }
+    log::StepTimer afterRounds("compile: findings after the rounds (kept out, cells, redirection, archive loaders)");
     for (const auto& [key, reason] : session_->autoRetained) {
         const auto* p = session_->findPlugin(key);
         validation_->fail(Severity::Warning, "Kept Out Automatically",
@@ -1488,7 +1513,11 @@ bool Pipeline::compile(ProgressSink& progress)
         validation_->fail(Severity::Warning, "Archive Loader",
                           std::string("The F4SE archive loader is turned on but not used: ") + archiveLoaderOff +
                               ". The archive list is kept within the 1,023 characters the game reads");
-    archiveChanges_ = ValidationEngine::checkArchivePriority(*session_, *compiled_);
+    afterRounds.stop();
+    {
+        log::StepTimer t("compile: checking archive priority");
+        archiveChanges_ = ValidationEngine::checkArchivePriority(*session_, *compiled_);
+    }
     if (!loadersOff.empty() && !compiled_->archivesToRegister.empty())
         validation_->fail(Severity::Info, "Archive Loaders",
                           "Archive loaders are not used because " + loadersOff + ". Compiled plugins' archives are "
@@ -1521,6 +1550,7 @@ bool Pipeline::compile(ProgressSink& progress)
     }
     assetTrace_ = AssetTrace{};
     if (config_.traceAssets) {
+        log::StepTimer t("compile: tracing the assets compiled records use");
         assetTrace_ = AssetTracer::trace(*session_, *compiled_, true, progress);
         // Compiling never changes asset paths: a file no installed mod provides was already missing for
         // the source plugin (the game shows the same result). Summed up, with examples.
@@ -1550,6 +1580,7 @@ bool Pipeline::compile(ProgressSink& progress)
     // This build compared with the previous one: what moves, what is new, what goes.
     comparison_.reset();
     if (!config_.compile.previousFormMap.empty() && !config_.compile.patchOnly) { // patch only: nothing compiles
+        log::StepTimer t("compile: comparing with the previous build");
         BuildSide before;
         if (readBuildSide(config_.compile.previousFormMap.parent_path(), before)) {
             BuildSide after;

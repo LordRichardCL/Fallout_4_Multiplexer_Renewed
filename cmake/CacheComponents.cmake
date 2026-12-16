@@ -14,10 +14,7 @@ set(FO4MX_CACHE_COMMON
     esp/FieldDecoder.cpp esp/FieldDecoder.hpp esp/GroupLayout.cpp esp/GroupLayout.hpp esp/FieldValues.cpp esp/FieldValues.hpp esp/FormId.hpp
     esp/PluginFile.cpp esp/PluginFile.hpp esp/PluginHeader.cpp esp/PluginHeader.hpp
     esp/Record.cpp esp/Record.hpp esp/RecordCatalogue.cpp esp/RecordCatalogue.hpp
-    esp/RecordDefinitions.cpp esp/RecordDefinitions.hpp esp/RecordDefinitionsBuild.hpp
-    esp/RecordLayoutsPart2.cpp esp/RecordLayoutsPart3.cpp esp/RecordValues.cpp esp/RecordValuesGenerated.inl
-    esp/RecordValuesGenerated1.cpp esp/RecordValuesGenerated2.cpp esp/RecordValuesGenerated3.cpp
-    esp/RecordValuesGenerated4.cpp esp/ValueDefinitions.inc esp/ConditionFunctions.inc
+    esp/RecordDefinitions.cpp esp/RecordDefinitions.hpp
     esp/Signature.hpp esp/StringTables.cpp esp/StringTables.hpp esp/SubrecordOrder.cpp esp/SubrecordOrder.inc
     util/Binary.hpp util/Compression.cpp util/Compression.hpp util/Text.cpp util/Text.hpp util/StringPool.hpp
     engine/Session.cpp engine/Session.hpp
@@ -31,6 +28,12 @@ set(FO4MX_CACHE_COMMON
 # sampled hash; for chains, each plugin's name, masters and record hashes).
 set(FO4MX_CACHE_COMMON_BOUNDARIES
     util/Progress.hpp # progress and cancelling only
+    # The definition data (esp/RecordLayoutsPart1-3.cpp, RecordValues*.cpp, ValueDefinitions.inc,
+    # ConditionFunctions.inc, built through RecordDefinitionsBuild.hpp): what it builds is in the fingerprint of
+    # each record type (RecordDefinitions::typeFingerprint), which every cached entry's key includes
+    # (chainSignature), so a definition change recomputes the records of the types it changed and keeps the rest.
+    # RecordDefinitions.cpp (looking definitions up, and the fingerprints) counts.
+    esp/RecordDefinitionsBuild.hpp
     # The cache store: SQLite tables of the encoded entries (CacheCodec), found by key. A change to how it stores
     # them raises the formats in CacheVersions.cpp instead (a faster read or write keeps every entry).
     engine/BuildCache.hpp db/Database.hpp

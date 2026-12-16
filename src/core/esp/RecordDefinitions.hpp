@@ -149,8 +149,12 @@ public:
     static const RecordDefinitions& get(RuntimeProfile profile = RuntimeProfile::OldGen_1_10_163);
 
     const std::string& profileName() const { return profileName_; }
-    // Changes whenever any layout changes, so cached decoding results are not reused across versions.
+    // Changes whenever any definition changes (layouts, the value layer, names, how a type is handled).
     uint64_t fingerprint() const { return fingerprint_; }
+    // Changes whenever what decides how records of type `s` decode, compare and merge changes: its own
+    // definition and the parts every type reads. Keys the build cache's work on records of that type, so an
+    // update that changes one type's definition recomputes only that type.
+    uint64_t typeFingerprint(Signature s) const;
     const RecordDef* record(Signature s) const;
     // Record-specific definition first, then the common one. Never null.
     const FieldDef& field(Signature record, Signature sub) const;
@@ -196,6 +200,8 @@ public:
     const RecordCatalogue* catalogue_ = nullptr;
     std::vector<Signature> strategyWithoutLayout_;
     uint64_t fingerprint_ = 0;
+    uint64_t sharedFingerprint_ = 0;
+    std::unordered_map<Signature, uint64_t> typeFingerprints_;
     // Generated value layouts not applied because they disagree with the FormID positions above.
     std::vector<std::string> valueConflicts_;
 

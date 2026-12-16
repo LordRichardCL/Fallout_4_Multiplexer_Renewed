@@ -240,7 +240,8 @@ inline FieldDef spellListDef()
 }
 
 // buildOldGen describes the records in three parts, called in this order (the order matters: a later part can
-// change what an earlier one set): RecordDefinitions.cpp, then these two.
+// change what an earlier one set): RecordLayoutsPart1.cpp, then these two.
+void buildOldGen(RecordDefinitions& d); // RecordLayoutsPart1.cpp: every layout (calls parts 2 and 3)
 void oldGenLayoutsPart2(RecordDefinitions& d, Builder& b); // RecordLayoutsPart2.cpp
 void oldGenLayoutsPart3(RecordDefinitions& d, Builder& b); // RecordLayoutsPart3.cpp
 // The value layer: named members of the structs (RecordValues.cpp), after the catalogue is applied.

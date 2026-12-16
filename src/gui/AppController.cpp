@@ -972,6 +972,7 @@ void AppController::runRebuild()
     spdlog::info("Rebuild started");
     ensurePipeline(true);
     runTask("Rebuild", [this](ProgressSink& p) {
+        log::StepTimer whole("Rebuild (scan, analyse, compile and export)");
         pipeline_->scan(p);
         pipeline_->analyse(p);
         if (!pipeline_->compile(p))

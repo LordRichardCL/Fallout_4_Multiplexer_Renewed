@@ -770,3 +770,49 @@ TEST(omod_data_with_bytes_past_its_layout_keeps_the_described_part)
     // Fewer than four: no FormID fits, nothing to report.
     CHECK(decodeLayout(d, omod, {Subrecord(Signature("DATA"), data(3, 0xFF))}).heuristic.empty());
 }
+
+// The build cache keys work on a record by its type's fingerprint: a change to one type's definition (a
+// layout, a value label) changes that type's fingerprint and no other; a change to what every type reads (the
+// common subrecords) changes them all; the whole fingerprint follows every change.
+TEST(type_fingerprints_change_only_with_their_own_definition)
+{
+    RecordDefinitions d = RecordDefinitions::get();
+    const Signature weap("WEAP"), kywd("KYWD"), flst("FLST");
+    const uint64_t whole = d.fingerprint(), w = d.typeFingerprint(weap), k = d.typeFingerprint(kywd),
+                   f = d.typeFingerprint(flst);
+    CHECK(w != k && k != f);
+    d.computeFingerprint();
+    CHECK_EQ(d.fingerprint(), whole); // the same definitions give the same fingerprints
+    CHECK_EQ(d.typeFingerprint(weap), w);
+
+    // A value label of WEAP (the value layer): WEAP's fingerprint changes, KYWD's and FLST's do not.
+    auto& fields = d.records_.at(weap).fields;
+    CHECK(!fields.empty());
+    FieldDef* described = nullptr;
+    for (auto& [sig, def] : fields)
+        if (!def.values.empty()) {
+            described = &def;
+            break;
+        }
+    CHECK(described != nullptr);
+    if (described) {
+        described->values.front().name += " (renamed)";
+        d.computeFingerprint();
+        CHECK(d.typeFingerprint(weap) != w);
+        CHECK_EQ(d.typeFingerprint(kywd), k);
+        CHECK_EQ(d.typeFingerprint(flst), f);
+        CHECK(d.fingerprint() != whole);
+    }
+    // A FormID offset of FLST's layout.
+    d.records_.at(flst).fields[Signature("ZZZZ")].kind = FieldKind::FormId;
+    d.computeFingerprint();
+    CHECK(d.typeFingerprint(flst) != f);
+    CHECK_EQ(d.typeFingerprint(kywd), k);
+    // A common subrecord: every type.
+    const uint64_t k2 = d.typeFingerprint(kywd);
+    d.common_[Signature("ZZZY")].kind = FieldKind::FormId;
+    d.computeFingerprint();
+    CHECK(d.typeFingerprint(kywd) != k2);
+    // A type the definitions do not know still has one, from the shared part.
+    CHECK(d.typeFingerprint(Signature("QQQQ")) != d.typeFingerprint(Signature("QQQR")));
+}

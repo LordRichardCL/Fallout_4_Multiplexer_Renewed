@@ -50,6 +50,7 @@ add_library(fo4mx_core STATIC
     esp/Record.cpp
     esp/RecordCatalogue.cpp
     esp/RecordDefinitions.cpp
+    esp/RecordLayoutsPart1.cpp
     esp/RecordLayoutsPart2.cpp
     esp/RecordLayoutsPart3.cpp
     esp/RecordValues.cpp

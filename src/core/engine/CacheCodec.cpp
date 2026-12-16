@@ -311,9 +311,12 @@ uint64_t fullFileHash(const std::filesystem::path& path)
 
 uint64_t chainSignature(const Session& session, const FormGroup& group)
 {
-    // The definitions decide how a chain decodes, so a layout change invalidates its cached results.
-    uint64_t h = session.defs.fingerprint();
+    // The definitions of the record's type decide how the chain decodes, compares and merges, so a change to
+    // them invalidates its cached results (and a change to another type's does not).
+    uint64_t h = 0xcbf29ce484222325ULL;
     for (const auto& r : session.instances(group)) {
+        const uint64_t type = session.defs.typeFingerprint(r.signature);
+        h = fnv1a64(&type, sizeof(type), h);
         const auto& p = session.plugins[r.plugin];
         h = fnv1a64(p.key.data(), p.key.size(), h);
         for (const auto& m : p.header.masters) {
