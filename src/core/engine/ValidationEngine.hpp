@@ -38,6 +38,9 @@ struct ValidationReport {
     void fail(Severity s, std::string category, std::string message, std::string plugin = {}, std::string formId = {});
     void merge(const ValidationReport& other);
     void fillCauses(); // general explanations for findings without a specific likely cause
+    // Why a build stopped, for a message and the log: the count, then the first `max` errors (category, plugin,
+    // FormID and message, each cut to a few hundred characters) and how many more there are.
+    std::string blockingSummary(size_t max = 5) const;
 };
 
 // How one subrecord of one record type decodes across the whole load order.

@@ -948,8 +948,7 @@ void AppController::runCompile()
         const auto* v = pipeline_->validation();
         const auto* c = pipeline_->compiledOutput();
         if (!ok)
-            throw std::runtime_error("Validation found " + std::to_string(v->errors) +
-                                     " critical errors; review the Validation Centre");
+            throw std::runtime_error(v->blockingSummary());
         return QString("Compiled %1 records; %2 checks passed, %3 warnings")
             .arg(formatCount(qint64(c->records.size())))
             .arg(formatCount(qint64(v->passed)))
@@ -1029,8 +1028,7 @@ void AppController::runRebuild()
         pipeline_->scan(p);
         pipeline_->analyse(p);
         if (!pipeline_->compile(p))
-            throw std::runtime_error("Validation found " + std::to_string(pipeline_->validation()->errors) +
-                                     " critical errors; review the Validation Centre");
+            throw std::runtime_error(pipeline_->validation()->blockingSummary());
         auto r = pipeline_->exportOutputs(p);
         const auto* c = pipeline_->compiledOutput();
         return QString("Rebuilt: %1 chains reused, %2 rebuilt · %3 plugins written, %4 unchanged")

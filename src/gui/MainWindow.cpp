@@ -340,7 +340,7 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
             stageLabel_->setText(ok ? "Checked for changes after a file changed: " + msg : QString());
             return;
         }
-        stageLabel_->setText(QString("%1 %2 — %3").arg(task, ok ? "complete" : "failed", msg));
+        stageLabel_->setText(QString("%1 %2 — %3").arg(task, ok ? "complete" : "failed", msg.section('\n', 0, 0)));
         if (ok)
             showSummary(task, msg);
         if (!ok && msg != "Cancelled")

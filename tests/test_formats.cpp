@@ -13,6 +13,7 @@
 #include "esp/RecordDefinitions.hpp"
 #include "diagnostics/RecorderLog.hpp"
 #include "engine/CompilationEngine.hpp"
+#include "engine/ValidationEngine.hpp"
 #include <cstdio>
 #include <cstring>
 #include "Fixtures.hpp"
@@ -1918,4 +1919,24 @@ TEST(build_memory_check_warns_only_when_the_last_peak_does_not_fit)
     s.peakMemory = 9 * gb + 123;
     CHECK_EQ(InstallSnapshot::fromJson(s.toJson()).peakMemory, 9 * gb + 123);
     CHECK_EQ(InstallSnapshot::fromJson(InstallSnapshot{}.toJson()).peakMemory, uint64_t(0));
+}
+
+// A build stopped by critical errors says which: the count, the first few errors (where and why), how many more.
+TEST(blocking_summary_names_the_errors_that_stop_a_build)
+{
+    ValidationReport v;
+    v.fail(Severity::Warning, "Missing Reference", "a warning, not listed", "ModW.esp");
+    v.fail(Severity::Error, "Circular Leveled List", "2 leveled lists refer back to themselves", "ModA.esp",
+           "0017E705");
+    CHECK_EQ(v.blockingSummary(),
+             std::string("Validation found 1 critical error, so the build stopped before export:\n"
+                         "- Circular Leveled List (ModA.esp 0017E705): 2 leveled lists refer back to themselves\n"
+                         "The Validation Centre lists every one, with its likely cause."));
+    for (int i = 0; i < 6; ++i)
+        v.fail(Severity::Error, "Broken FormIDs", std::string(500, 'x'));
+    const std::string s = v.blockingSummary(3);
+    CHECK(s.rfind("Validation found 7 critical errors", 0) == 0);
+    CHECK(s.find("...and 4 more.") != std::string::npos);
+    CHECK(s.find(std::string(397, 'x') + "...") != std::string::npos);
+    CHECK(s.find("a warning") == std::string::npos);
 }

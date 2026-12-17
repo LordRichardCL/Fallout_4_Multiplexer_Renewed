@@ -33,6 +33,32 @@ void ValidationReport::fail(Severity s, std::string category, std::string messag
     issues.push_back({s, std::move(category), std::move(message), std::move(plugin), std::move(formId), context});
 }
 
+std::string ValidationReport::blockingSummary(size_t max) const
+{
+    std::string out = "Validation found " + std::to_string(errors) + " critical error" + (errors == 1 ? "" : "s") +
+                      ", so the build stopped before export:";
+    size_t shown = 0, listed = 0;
+    for (const auto& is : issues) {
+        if (is.severity != Severity::Error)
+            continue;
+        ++listed;
+        if (shown >= max)
+            continue;
+        ++shown;
+        std::string where = is.plugin;
+        if (!is.formId.empty())
+            where += (where.empty() ? "" : " ") + is.formId;
+        std::string message = is.message;
+        if (message.size() > 400)
+            message = message.substr(0, 397) + "...";
+        out += "\n- " + is.category + (where.empty() ? "" : " (" + where + ")") + ": " + message;
+    }
+    if (listed > shown)
+        out += "\n...and " + std::to_string(listed - shown) + " more.";
+    out += "\nThe Validation Centre lists every one, with its likely cause.";
+    return out;
+}
+
 void ValidationReport::fillCauses()
 {
     for (auto& is : issues)
