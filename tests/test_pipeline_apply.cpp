@@ -2034,6 +2034,47 @@ TEST(rescan_keeps_unchanged_scan_results_and_rewrites_changed_ones)
     }
 }
 
+// The analysis's conflicts and dependencies are kept while the rows they would hold are the same, and written
+// again (each on its own) when they change.
+TEST(reanalysis_keeps_unchanged_conflicts_and_dependencies)
+{
+    auto root = buildInstall("reanalyse_keep");
+    auto cfg = configFor(root);
+    auto scalar = [](Pipeline& p, const char* sql) { return *p.database()->scalar(sql); };
+    int64_t conflicts = 0, dependencies = 0;
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        conflicts = scalar(p, "SELECT COUNT(*) FROM Conflicts");
+        dependencies = scalar(p, "SELECT COUNT(*) FROM Dependencies");
+        CHECK(conflicts > 0);
+        CHECK(dependencies > 0);
+        // Markers the analysis would not write show whether the tables were kept or written again.
+        p.database()->exec("UPDATE Conflicts SET summary = 'KeptMarker' WHERE rowid = (SELECT MIN(rowid) FROM Conflicts)");
+        p.database()->exec("UPDATE Dependencies SET via = 'MARK' WHERE rowid = (SELECT MIN(rowid) FROM Dependencies)");
+    }
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK_EQ(scalar(p, "SELECT COUNT(*) FROM Conflicts WHERE summary = 'KeptMarker'"), 1);
+        CHECK_EQ(scalar(p, "SELECT COUNT(*) FROM Dependencies WHERE via = 'MARK'"), 1);
+        CHECK_EQ(scalar(p, "SELECT COUNT(*) FROM Conflicts"), conflicts);
+        CHECK(p.compile()); // the kept tables serve a compile as written ones do
+    }
+    // ModC changes a record ModA also changes: both parts are written again, the markers gone.
+    writePlugin(root / "Game" / "Data" / "ModC.esp", {"Fallout4.esm"},
+                {record("KYWD", 0x01000900, {zs("EDID", "ModC_NewKeyword")})});
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK_EQ(scalar(p, "SELECT COUNT(*) FROM Dependencies WHERE via = 'MARK'"), 0);
+        CHECK(scalar(p, "SELECT COUNT(*) FROM Dependencies") > 0);
+    }
+}
+
 // The scan tables' key is a hash of the rows the scan writes: the same scan gives the same hash, and a change to
 // any kind of row (here a name reference and an asset) gives another.
 TEST(scan_content_hash_follows_every_kind_of_row)

@@ -20,7 +20,7 @@ namespace {
 // larger page cache for the duration. Inside the caller's transaction, so a failed write leaves them as they were.
 class BulkWrite {
 public:
-    BulkWrite(Database& db, std::initializer_list<const char*> tables) : db_(db)
+    BulkWrite(Database& db, const std::vector<const char*>& tables) : db_(db)
     {
         db_.exec("PRAGMA cache_size=-131072");
         for (const char* t : tables) {
@@ -396,24 +396,9 @@ private:
     std::vector<std::pair<std::string, std::string>> meta_;
 };
 
-// One hash per part (DatabaseWriter::ScanPart). The meta values are not hashed: they are written every scan.
-class ScanHasher {
-public:
-    template <class... A> void form(const A&... a) { row(hashes_.records, 'F', a...); }
-    template <class... A> int64_t record(const A&... a)
-    {
-        row(hashes_.records, 'R', a...);
-        return ++records_; // the row id, in the order written
-    }
-    template <class... A> void chain(const A&... a) { row(hashes_.records, 'C', a...); }
-    template <class... A> void archive(const A&... a) { row(hashes_.archives, 'A', a...); }
-    template <class... A> void asset(const A&... a) { row(hashes_.assets, 'S', a...); }
-    template <class... A> void source(const A&... a) { row(hashes_.assets, 'O', a...); }
-    template <class... A> void nameReference(const A&... a) { row(hashes_.references, 'N', a...); }
-    void meta(const std::string&, const std::string&) {}
-    const DatabaseWriter::ScanHashes& value() const { return hashes_; }
-
-private:
+// Hashes rows as SQLite stores their values, into the hash `row` is given.
+class RowHashing {
+protected:
     template <class... A>
     void row(uint64_t& h, char table, const A&... a)
     {
@@ -439,9 +424,113 @@ private:
         add(&x, sizeof(x));
     }
     static constexpr uint64_t kBasis = 0xcbf29ce484222325ULL;
-    DatabaseWriter::ScanHashes hashes_{kBasis, kBasis, kBasis, kBasis};
+
+private:
     uint64_t* h_ = nullptr;
+};
+
+// One hash per part (DatabaseWriter::ScanPart). The meta values are not hashed: they are written every scan.
+class ScanHasher : RowHashing {
+public:
+    template <class... A> void form(const A&... a) { row(hashes_.records, 'F', a...); }
+    template <class... A> int64_t record(const A&... a)
+    {
+        row(hashes_.records, 'R', a...);
+        return ++records_; // the row id, in the order written
+    }
+    template <class... A> void chain(const A&... a) { row(hashes_.records, 'C', a...); }
+    template <class... A> void archive(const A&... a) { row(hashes_.archives, 'A', a...); }
+    template <class... A> void asset(const A&... a) { row(hashes_.assets, 'S', a...); }
+    template <class... A> void source(const A&... a) { row(hashes_.assets, 'O', a...); }
+    template <class... A> void nameReference(const A&... a) { row(hashes_.references, 'N', a...); }
+    void meta(const std::string&, const std::string&) {}
+    const DatabaseWriter::ScanHashes& value() const { return hashes_; }
+
+private:
+    DatabaseWriter::ScanHashes hashes_{kBasis, kBasis, kBasis, kBasis};
     int64_t records_ = 0;
+};
+
+// Every row of the analysis's two large parts (conflicts with their fields and plugins; the record
+// dependencies), given to `out` in the order written: writeAnalysis writes them, analysisContentHashes hashes
+// them. One list for both, so the hash covers exactly what is written.
+template <class Rows>
+void analysisRows(const Session& session, const ConflictReport& conflicts, Rows& out, ProgressSink& progress,
+                  unsigned parts)
+{
+    size_t n = 0;
+    for (size_t ei = 0; (parts & DatabaseWriter::AnalysisConflicts) && ei < conflicts.entries.size(); ++ei) {
+        const auto& e = conflicts.entries[ei];
+        std::vector<std::string> names;
+        for (auto p : e.chain)
+            names.push_back(session.pluginName(p));
+        const int64_t id = out.conflict(e.key.origin, e.key.objectId, session.loadOrderFormId(e.key), e.sig.str(),
+                                        e.editorId, static_cast<int>(e.type), conflictTypeName(e.type),
+                                        conflictSeverityName(e.severity), e.winner,
+                                        static_cast<uint32_t>(e.chain.size()), join(names, " > "),
+                                        e.winnerLosesChanges ? 1 : 0, e.summary, static_cast<int>(e.handling));
+        std::set<PluginIndex> uniq(e.chain.begin(), e.chain.end());
+        for (auto p : uniq)
+            out.conflictPlugin(id, p);
+        for (size_t fi = 0; fi < e.fields.size(); ++fi) {
+            const auto& f = e.fields[fi];
+            out.conflictField(id, static_cast<int>(fi), f.label, f.hard ? 1 : 0, -1, -1, f.result, "Result");
+            for (size_t pos = 0; pos < f.cells.size(); ++pos)
+                out.conflictField(id, static_cast<int>(fi), f.label, f.hard ? 1 : 0, static_cast<int>(pos),
+                                  f.cells[pos].plugin, f.cells[pos].value, cellStatusName(f.cells[pos].status));
+        }
+        if ((++n & 0xFFF) == 0)
+            progress.progress(n, conflicts.entries.size(), "conflicts");
+    }
+    if (parts & DatabaseWriter::AnalysisDependencies)
+        for (const auto& e : session.recordEdges)
+            out.dependency(e.from.origin, e.from.objectId, e.to.valid() ? int64_t(e.to.origin) : int64_t(-1),
+                           e.to.objectId, e.via.str());
+}
+
+class AnalysisHasher : RowHashing {
+public:
+    template <class... A> int64_t conflict(const A&... a)
+    {
+        row(hashes_.conflicts, 'X', a...);
+        return ++conflicts_; // the row id, in the order written
+    }
+    template <class... A> void conflictPlugin(const A&... a) { row(hashes_.conflicts, 'P', a...); }
+    template <class... A> void conflictField(const A&... a) { row(hashes_.conflicts, 'Y', a...); }
+    template <class... A> void dependency(const A&... a) { row(hashes_.dependencies, 'D', a...); }
+    const DatabaseWriter::AnalysisHashes& value() const { return hashes_; }
+
+private:
+    DatabaseWriter::AnalysisHashes hashes_{kBasis, kBasis};
+    int64_t conflicts_ = 0;
+};
+
+class AnalysisWriter {
+public:
+    explicit AnalysisWriter(Database& db)
+        : db_(db),
+          conflict_(db.prepare("INSERT INTO Conflicts(origin_plugin_id, object_id, form_id, signature, editor_id, "
+                               "conflict_type, type_name, severity, winner_plugin_id, chain_length, chain, "
+                               "winner_loses_changes, summary, preserved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)")),
+          field_(db.prepare("INSERT INTO ConflictFields(conflict_id, field_index, field, hard, position, plugin_id, "
+                            "value, status) VALUES(?,?,?,?,?,?,?,?)")),
+          plugin_(db.prepare("INSERT INTO ConflictPlugins(conflict_id, plugin_id) VALUES(?,?)")),
+          dependency_(db.prepare(
+              "INSERT INTO Dependencies(from_origin, from_object, to_origin, to_object, via) VALUES(?,?,?,?,?)"))
+    {
+    }
+    template <class... A> int64_t conflict(const A&... a)
+    {
+        conflict_.run(a...);
+        return db_.lastInsertId();
+    }
+    template <class... A> void conflictPlugin(const A&... a) { plugin_.run(a...); }
+    template <class... A> void conflictField(const A&... a) { field_.run(a...); }
+    template <class... A> void dependency(const A&... a) { dependency_.run(a...); }
+
+private:
+    Database& db_;
+    RowStatement conflict_, field_, plugin_, dependency_;
 };
 
 } // namespace
@@ -524,79 +613,49 @@ void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress, u
     db_.exec("PRAGMA cache_size=-2000");
 }
 
+const char* DatabaseWriter::analysisPartName(AnalysisPart part)
+{
+    return part == AnalysisConflicts ? "conflicts" : part == AnalysisDependencies ? "dependencies" : "analysis";
+}
+
+uint64_t DatabaseWriter::AnalysisHashes::of(AnalysisPart part) const
+{
+    return part == AnalysisConflicts ? conflicts : part == AnalysisDependencies ? dependencies
+                                                                                : conflicts ^ (dependencies * 3);
+}
+
+DatabaseWriter::AnalysisHashes DatabaseWriter::analysisContentHashes(const Session& session,
+                                                                     const ConflictReport& conflicts)
+{
+    AnalysisHasher h;
+    analysisRows(session, conflicts, h, nullProgress(), AnalysisAll);
+    return h.value();
+}
+
 void DatabaseWriter::writeAnalysis(const Session& session, const ConflictReport& conflicts, const DependencyReport& deps,
-                                   ProgressSink& progress)
+                                   ProgressSink& progress, unsigned parts)
 {
     progress.stage("Writing analysis results");
     Transaction tx(db_);
     // Millions of rows on a large load order (a dependency for each record reference).
-    BulkWrite bulk(db_, {"Conflicts", "ConflictFields", "ConflictPlugins", "Dependencies"});
-    db_.exec("DELETE FROM Conflicts; DELETE FROM ConflictFields; DELETE FROM ConflictPlugins; "
-             "DELETE FROM Dependencies; DELETE FROM DependencyIssues;");
+    std::vector<const char*> bulkTables;
+    if (parts & AnalysisConflicts) {
+        db_.exec("DELETE FROM Conflicts; DELETE FROM ConflictFields; DELETE FROM ConflictPlugins;");
+        bulkTables.insert(bulkTables.end(), {"Conflicts", "ConflictFields", "ConflictPlugins"});
+    }
+    if (parts & AnalysisDependencies) {
+        db_.exec("DELETE FROM Dependencies;");
+        bulkTables.push_back("Dependencies");
+    }
+    std::optional<BulkWrite> bulk;
+    if (!bulkTables.empty())
+        bulk.emplace(db_, bulkTables);
+    db_.exec("DELETE FROM DependencyIssues;");
     writePlugins(session);
 
-    auto c = db_.prepare("INSERT INTO Conflicts(origin_plugin_id, object_id, form_id, signature, editor_id, "
-                         "conflict_type, type_name, severity, winner_plugin_id, chain_length, chain, "
-                         "winner_loses_changes, summary, preserved) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)");
-    auto cf = db_.prepare("INSERT INTO ConflictFields(conflict_id, field_index, field, hard, position, plugin_id, "
-                          "value, status) VALUES(?,?,?,?,?,?,?,?)");
-    auto cp = db_.prepare("INSERT INTO ConflictPlugins(conflict_id, plugin_id) VALUES(?,?)");
-    size_t n = 0;
-    for (const auto& e : conflicts.entries) {
-        std::vector<std::string> names;
-        for (auto p : e.chain)
-            names.push_back(session.pluginName(p));
-        c.bind(1, e.key.origin)
-            .bind(2, e.key.objectId)
-            .bind(3, session.loadOrderFormId(e.key))
-            .bind(4, e.sig.str())
-            .bind(5, e.editorId)
-            .bind(6, static_cast<int>(e.type))
-            .bind(7, conflictTypeName(e.type))
-            .bind(8, conflictSeverityName(e.severity))
-            .bind(9, e.winner)
-            .bind(10, static_cast<uint32_t>(e.chain.size()))
-            .bind(11, join(names, " > "))
-            .bind(12, e.winnerLosesChanges ? 1 : 0)
-            .bind(13, e.summary)
-            .bind(14, static_cast<int>(e.handling));
-        c.run();
-        int64_t id = db_.lastInsertId();
-        std::set<PluginIndex> uniq(e.chain.begin(), e.chain.end());
-        for (auto p : uniq)
-            cp.bind(1, id).bind(2, p).run();
-        for (size_t fi = 0; fi < e.fields.size(); ++fi) {
-            const auto& f = e.fields[fi];
-            cf.bind(1, id).bind(2, static_cast<int>(fi)).bind(3, f.label).bind(4, f.hard ? 1 : 0).bind(5, -1).bind(6, -1);
-            cf.bind(7, f.result).bind(8, "Result");
-            cf.run();
-            for (size_t pos = 0; pos < f.cells.size(); ++pos) {
-                cf.bind(1, id)
-                    .bind(2, static_cast<int>(fi))
-                    .bind(3, f.label)
-                    .bind(4, f.hard ? 1 : 0)
-                    .bind(5, static_cast<int>(pos))
-                    .bind(6, f.cells[pos].plugin)
-                    .bind(7, f.cells[pos].value)
-                    .bind(8, cellStatusName(f.cells[pos].status));
-                cf.run();
-            }
-        }
-        if ((++n & 0xFFF) == 0)
-            progress.progress(n, conflicts.entries.size(), "conflicts");
-    }
+    AnalysisWriter out(db_);
+    analysisRows(session, conflicts, out, progress, parts);
 
-    auto d = db_.prepare(
-        "INSERT INTO Dependencies(from_origin, from_object, to_origin, to_object, via) VALUES(?,?,?,?,?)");
-    for (const auto& e : session.recordEdges) {
-        d.bind(1, e.from.origin).bind(2, e.from.objectId);
-        if (e.to.valid())
-            d.bind(3, e.to.origin);
-        else
-            d.bind(3, -1);
-        d.bind(4, e.to.objectId).bind(5, e.via.str());
-        d.run();
-    }
     auto di = db_.prepare(
         "INSERT INTO DependencyIssues(severity, category, plugin_id, form_id, message, cause, cleaning) "
         "VALUES(?,?,?,?,?,?,?)");
@@ -625,7 +684,8 @@ void DatabaseWriter::writeAnalysis(const Session& session, const ConflictReport&
             .bind(7, b.category)
             .bind(8, b.support)
             .run();
-    bulk.finish();
+    if (bulk)
+        bulk->finish();
     tx.commit();
     setMeta("blocked_by_types", std::to_string(deps.blockedByTypes));
     setMeta("unlocked_by_all_types", std::to_string(deps.unlockedByAll));

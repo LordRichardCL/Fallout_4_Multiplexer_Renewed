@@ -44,8 +44,18 @@ public:
     static ScanHashes scanContentHashes(const Session& session);
     // All parts in one value.
     static uint64_t scanContentHash(const Session& session);
+    // The analysis's two large parts, each written (or kept) on its own: conflicts (Conflicts, ConflictFields,
+    // ConflictPlugins) and dependencies (one row per record reference). The plugins, the dependency issues,
+    // the eligibility blockers and the counts are always written.
+    enum AnalysisPart : unsigned { AnalysisConflicts = 1, AnalysisDependencies = 2, AnalysisAll = 3 };
+    static const char* analysisPartName(AnalysisPart part);
     void writeAnalysis(const Session& session, const ConflictReport& conflicts, const DependencyReport& deps,
-                       ProgressSink& progress = nullProgress());
+                       ProgressSink& progress = nullProgress(), unsigned parts = AnalysisAll);
+    struct AnalysisHashes {
+        uint64_t conflicts = 0, dependencies = 0;
+        uint64_t of(AnalysisPart part) const;
+    };
+    static AnalysisHashes analysisContentHashes(const Session& session, const ConflictReport& conflicts);
     void writeCompilation(const Session& session, const CompiledOutput& compiled);
     void writeValidation(const std::string& stage, const ValidationReport& report, bool clearPrevious);
     // The findings and counts of a stage written earlier (the definition check survives a new scan).

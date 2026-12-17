@@ -906,7 +906,42 @@ void Pipeline::analyse(ProgressSink& progress)
     if (db_) {
         log::StepTimer t("analyse: writing the analysis to the results database");
         db::DatabaseWriter w(*db_);
-        w.writeAnalysis(*session_, *conflicts_, *dependencies_, progress);
+        // As with the scan's tables: each large part (conflicts, dependencies: millions of rows, minutes to
+        // write) is kept while the rows it would write, and the code that writes them, are unchanged.
+        const auto t0 = std::chrono::steady_clock::now();
+        const auto hashes = db::DatabaseWriter::analysisContentHashes(*session_, *conflicts_);
+        const double hashSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        using DW = db::DatabaseWriter;
+        unsigned parts = 0;
+        std::vector<std::string> kept, written;
+        for (auto part : {DW::AnalysisConflicts, DW::AnalysisDependencies}) {
+            const std::string metaKey = std::string("analysis_key_") + DW::analysisPartName(part);
+            const std::string key = std::to_string(hashes.of(part)) + "|" + scanTablesVersion();
+            const auto stored = w.meta(metaKey);
+            if (stored && *stored == key) {
+                kept.push_back(DW::analysisPartName(part));
+                continue;
+            }
+            parts |= part;
+            written.push_back(std::string(DW::analysisPartName(part)) +
+                              (!stored || stored->empty() ? " (not written before)"
+                               : stored->substr(stored->find('|')) != "|" + scanTablesVersion()
+                                   ? " (the code that writes them changed)"
+                                   : " (changed since the last analysis)"));
+            w.setMeta(metaKey, ""); // until written in full
+        }
+        w.writeAnalysis(*session_, *conflicts_, *dependencies_, progress, parts);
+        for (auto part : {DW::AnalysisConflicts, DW::AnalysisDependencies})
+            if (parts & part)
+                w.setMeta(std::string("analysis_key_") + DW::analysisPartName(part),
+                          std::to_string(hashes.of(part)) + "|" + scanTablesVersion());
+        const double total = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        if (written.empty())
+            spdlog::info("Analysis results unchanged since the last analysis: kept (hashed in {:.1f}s, {:.1f}s in all)",
+                         hashSeconds, total);
+        else
+            spdlog::info("Wrote the analysis results in {:.1f}s (hashed in {:.1f}s): {}{}", total, hashSeconds,
+                         join(written, ", "), kept.empty() ? std::string() : "; kept " + join(kept, ", "));
         // What this analysis was made from, so a later session can tell whether it still holds.
         const auto scanned = w.loadSnapshot("scan");
         w.setMeta("analysis_scan", scanned ? std::to_string(scanned->created) : std::string());
