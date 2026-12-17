@@ -1390,6 +1390,10 @@ bool Pipeline::compile(ProgressSink& progress)
     // The rounds compile the same load order again with plugins set aside: each hands the next its merges and
     // the previous build's FormID map instead of reading them from the cache and the file again.
     CompileReuse reuse;
+    // The automatic output count starts from the last build's (a rebuild nearly always keeps it).
+    if (options.autoOutputs && db_)
+        if (const auto build = db::DatabaseWriter(*db_).loadSnapshot("build"))
+            reuse.outputCountHint = build->outputCount;
     for (int round = 0;; ++round) {
         DependencyEngine::evaluateEligibility(*session_, analysisOptions(), dependencies_ ? &*dependencies_ : nullptr);
         const auto roundStart = std::chrono::steady_clock::now();

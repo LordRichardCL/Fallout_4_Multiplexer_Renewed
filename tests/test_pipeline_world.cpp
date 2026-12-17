@@ -1065,6 +1065,66 @@ TEST(automatic_output_count)
     CHECK_EQ(p.validation()->errors, uint64_t(0));
 }
 
+// Automatic output count with a starting point: a rebuild starts from the previous build's count and the rounds
+// from the last round's, so two tries settle it; a starting count too high or too low still ends at the fewest
+// outputs that fit, the count a search from scratch finds.
+TEST(automatic_output_count_starts_from_the_previous_count)
+{
+    auto root = buildInstall("autooutputs_hint");
+    auto data = root / "Game" / "Data";
+    std::string order = "# test\n*ModA.esp\n*ModB.esp\n*ModC.esp\n";
+    auto cfg = configFor(root);
+    // Six libraries that stay, each used by one plugin that compiles: each output may name only so many of them.
+    for (int k = 0; k < 6; ++k) {
+        const std::string lib = "Lib" + std::to_string(k) + ".esp", use = "Use" + std::to_string(k) + ".esp";
+        writePlugin(data / lib, {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "LibKeyword" + std::to_string(k))})});
+        // About 2.4 MB of records: outputs take 2 MB at least before the next one starts.
+        std::vector<Record> records{
+            record("FLST", 0x02000800, {zs("EDID", "UseList" + std::to_string(k)), u32("LNAM", 0x01000800)})};
+        for (uint32_t i = 1; i <= 40; ++i)
+            records.push_back(record("KYWD", 0x02000800 + i,
+                                     {zs("EDID", "UseKeyword" + std::to_string(k) + "_" + std::to_string(i)),
+                                      zs("FULL", std::string(60000, 'k'))}));
+        writePlugin(data / use, {"Fallout4.esm", lib}, records);
+        order += "*" + lib + "\n*" + use + "\n";
+        cfg.analysis.excludedPlugins.push_back(lib);
+    }
+    writeFile(root / "plugins.txt", order);
+    cfg.compile.autoOutputs = true;
+    cfg.compile.outputMasterLimit = 3; // Fallout4.esm and two libraries
+    int fresh = 0;
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        const auto* c = p.compiledOutput();
+        fresh = c->options.outputCount;
+        CHECK(fresh >= 3); // six libraries, two to an output
+        CHECK_EQ(p.validation()->errors, uint64_t(0));
+
+        // Started from a count too high, too low and right: the same fewest outputs.
+        for (int hint : {fresh + 7, 1, fresh}) {
+            CompileReuse reuse;
+            reuse.outputCountHint = hint;
+            auto again = CompilationEngine::compile(p.session(), c->options, nullProgress(), &reuse);
+            CHECK_EQ(again.options.outputCount, fresh);
+            if (hint == fresh)
+                CHECK_EQ(again.outputCountTries, 2);
+            CHECK_EQ(reuse.outputCountHint, fresh);
+        }
+        p.exportOutputs();
+        installOutputs(p, root);
+    }
+    // The rebuild starts from the previous build's count (its FormID map): two tries.
+    Pipeline q(cfg);
+    q.scan();
+    q.analyse();
+    CHECK(q.compile());
+    CHECK_EQ(q.compiledOutput()->options.outputCount, fresh);
+    CHECK_EQ(q.compiledOutput()->outputCountTries, 2);
+}
+
 // Dialogue stage (D2): topics, responses, scenes and branches compile in their quest and topic
 // groups. A response override is written in a copy of its topic and quest when no compiled plugin
 // changes them (here the plugin's own copies are identical, so they are only containers). A plugin

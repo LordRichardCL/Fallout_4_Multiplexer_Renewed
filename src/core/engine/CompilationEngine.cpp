@@ -2736,9 +2736,10 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             op.masterNames.push_back(session.plugins[pi].name);
         for (int o : op.outputMasters)
             op.masterNames.push_back(out.outputName(o));
-        if (op.masterNames.size() > 254)
+        if (const size_t limit = std::min<size_t>(options.outputMasterLimit, 254); op.masterNames.size() > limit)
             addIssue(Severity::Error, "Missing Masters",
-                     op.name + " would need " + std::to_string(op.masterNames.size()) + " masters (limit 254)");
+                     op.name + " would need " + std::to_string(op.masterNames.size()) + " masters (limit " +
+                         std::to_string(limit) + ")");
         // An ESM-flagged output loads before every plain ESP: it can master none (checked).
         if (op.master) {
             for (auto pi : op.retainedMasters)
@@ -2761,28 +2762,49 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     return true;
     };
     int N = options.outputCount;
+    int lastTried = 0; // the count the records are allocated for now
+    bool lastFits = false;
+    auto tryCount = [&](int n) {
+        lastTried = n;
+        lastFits = allocate(n);
+        return lastFits;
+    };
     if (options.autoOutputs) {
-        // Fewest outputs: 1, 2, 4, ... until the masters fit, then the smallest count in between.
-        int fits = -1;
+        // The fewest outputs whose master lists fit. Each try is a whole allocation (seconds on a large build).
+        // Searched from the last round's count or the previous build's, which a rebuild nearly always keeps: two
+        // tries (one fewer fails, that count fits) settle it. Otherwise, or with neither: 1, 2, 4, ... until the
+        // masters fit, then the smallest count in between. Fitting is taken to hold for every larger count.
         // Two load tiers need two outputs at least.
         const int first = useTiers && anyEsmTier && anyEspTier ? 2 : 1;
-        int fails = first - 1;
-        for (int n = first; n <= CompileOptions::kMaxOutputs; n = std::min(n * 2, CompileOptions::kMaxOutputs + 1)) {
-            if (allocate(n)) {
+        const int kMax = CompileOptions::kMaxOutputs;
+        int hint = reuse && reuse->outputCountHint > 0 ? std::clamp(reuse->outputCountHint, first, kMax) : 0;
+        int fails = first - 1, fits = -1, tries = 0;
+        auto attempt = [&](int n) {
+            ++tries;
+            return tryCount(n);
+        };
+        if (hint > 0) {
+            if (hint > first && attempt(hint - 1))
+                fits = hint - 1; // fewer fit now: narrowed down below
+            else if (fails = hint - 1; attempt(hint))
+                fits = hint;
+            else
+                fails = hint; // more are needed: doubled up from here
+        }
+        for (int n = fails < first ? first : std::min(fails * 2, kMax); fits < 0 && fails < kMax;
+             n = std::min(n * 2, kMax)) {
+            if (attempt(n))
                 fits = n;
-                break;
-            }
-            fails = n;
-            if (n == CompileOptions::kMaxOutputs)
-                break;
+            else
+                fails = n;
         }
         if (fits < 0) {
-            N = CompileOptions::kMaxOutputs; // nothing fits: report the errors of the largest count
+            N = kMax; // nothing fits: report the errors of the largest count
         } else {
             int lo = fails + 1, hi = fits;
             while (lo < hi) {
                 const int mid = (lo + hi) / 2;
-                if (allocate(mid))
+                if (attempt(mid))
                     hi = mid;
                 else
                     lo = mid + 1;
@@ -2790,9 +2812,16 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             N = hi;
         }
         options.outputCount = N;
-        spdlog::info("Automatic output count: {} output plugins", N);
+        out.outputCountTries = tries;
+        spdlog::info("Automatic output count: {} output plugins ({} {}{})", N, tries, tries == 1 ? "try" : "tries",
+                     hint > 0 ? ", starting from " + reuse->outputCountHintFrom + " " + std::to_string(hint) : "");
+        if (reuse) {
+            reuse->outputCountHint = N;
+            reuse->outputCountHintFrom = "the last round's";
+        }
     }
-    allocate(N);
+    if (lastTried != N || !lastFits)
+        tryCount(N);
 
     // Placed references the game creates at start-up with this build, and the load tiers used.
     out.startupReferences = startupReferences(true);

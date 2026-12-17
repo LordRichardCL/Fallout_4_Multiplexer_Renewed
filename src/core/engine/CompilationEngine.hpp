@@ -78,6 +78,7 @@ struct CompileOptions {
     bool patchOnly = false;
     std::string patchName = "Multiplexer_Patch.esp";
     size_t patchMasterLimit = 254; // a patch is split into several plugins above this many masters
+    size_t outputMasterLimit = 254; // the most masters an output may have (the game's limit; lower in tests)
     std::unordered_set<uint64_t> skipPatchRecords; // FormKey::packed(): left to last-plugin-wins
     // Keep compiled plugins' archives loading at their original priority through empty ESL plugins
     // of the same name (archive loaders) instead of the INI list. Only possible when the output
@@ -253,6 +254,7 @@ struct RedirectedPlugin {
 
 struct CompiledOutput {
     CompileOptions options;
+    int outputCountTries = 0; // allocations the automatic output count tried (0: the count was set)
     std::vector<PluginIndex> compiledPlugins;
     std::vector<PluginIndex> retainedPlugins;
     std::vector<EmittedRecord> records;
@@ -333,6 +335,10 @@ struct CompileReuse {
     uintmax_t formMapSize = 0;
     std::filesystem::file_time_type formMapTime{};
     std::shared_ptr<const std::map<std::pair<std::string, uint32_t>, FormMapping>> formMap;
+    // Where the automatic output count's search starts: the previous build's count (set by the caller), then
+    // each round's result for the next round.
+    int outputCountHint = 0;
+    std::string outputCountHintFrom = "the previous build's";
 };
 
 // every record touched by a compiled plugin, merges compatible edits,

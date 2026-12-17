@@ -57,6 +57,7 @@ struct InstallSnapshot {
     // The most memory the app had held when the build was exported (commit on Windows): about what the next
     // rebuild of a similar load order needs. 0 in builds recorded before it.
     uint64_t peakMemory = 0;
+    int outputCount = 0; // builds: output plugins it was compiled into (empty ones too); 0: not recorded
     // Not stored: where the game writes this install's saves (to read the newest one).
     std::filesystem::path savesFolder;
 

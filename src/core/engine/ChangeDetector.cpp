@@ -180,6 +180,8 @@ json::Value InstallSnapshot::toJson() const
     v.set("settingsHash", std::to_string(settingsHash));
     if (peakMemory)
         v.set("peakMemory", std::to_string(peakMemory));
+    if (outputCount)
+        v.set("outputCount", std::to_string(outputCount));
     return v;
 }
 
@@ -216,6 +218,7 @@ InstallSnapshot InstallSnapshot::fromJson(const json::Value& v)
     s.outputDirectory = v["outputDirectory"].asString();
     s.settingsHash = std::strtoull(v["settingsHash"].asString("0").c_str(), nullptr, 10);
     s.peakMemory = std::strtoull(v["peakMemory"].asString("0").c_str(), nullptr, 10);
+    s.outputCount = std::atoi(v["outputCount"].asString("0").c_str());
     return s;
 }
 
@@ -263,6 +266,7 @@ void ChangeDetector::addBuild(InstallSnapshot& s, const Session& session, const 
     s.isBuild = true;
     s.settingsHash = settings;
     s.peakMemory = platform::processMemory().peak;
+    s.outputCount = compiled.options.outputCount;
     s.outputDirectory = pathToUtf8(exported.directory);
     for (auto pi : compiled.compiledPlugins)
         s.compiledPlugins.push_back(session.plugins[pi].name);
