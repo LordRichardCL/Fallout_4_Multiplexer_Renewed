@@ -1973,7 +1973,7 @@ TEST(rescan_keeps_unchanged_scan_results_and_rewrites_changed_ones)
         p.scan();
         first = count(p);
         CHECK(first > 0);
-        CHECK(!db::DatabaseWriter(*p.database()).meta("scan_key").value_or("").empty());
+        CHECK(!db::DatabaseWriter(*p.database()).meta("scan_key_records").value_or("").empty());
     }
     {
         Pipeline p(cfg);
@@ -2019,6 +2019,18 @@ TEST(rescan_keeps_unchanged_scan_results_and_rewrites_changed_ones)
         p.scan();
         CHECK(!kept(p));
         CHECK(*p.database()->scalar("SELECT COUNT(*) FROM Records WHERE editor_id = 'ModC_RenamedKeyword'") == 1);
+    }
+    // A new loose file and nothing else: only the asset tables are written again, the records are kept.
+    mark();
+    writeFile(root / "Game" / "Data" / "textures" / "rescan_new.dds", "DDS ");
+    {
+        Pipeline p(cfg);
+        p.scan();
+        CHECK(kept(p));
+        CHECK_EQ(*p.database()->scalar("SELECT COUNT(*) FROM Assets WHERE path = 'textures\\rescan_new.dds'"), 1);
+        CHECK(*p.database()->scalar("SELECT COUNT(*) FROM Records") > 0);
+        CHECK(*p.database()->scalar("SELECT COUNT(*) FROM OverrideChains") > 0 ||
+              *p.database()->scalar("SELECT COUNT(*) FROM Forms") > 0);
     }
 }
 

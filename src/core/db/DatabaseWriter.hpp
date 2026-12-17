@@ -29,9 +29,20 @@ public:
     void setMeta(const std::string& key, const std::string& value);
     std::optional<std::string> meta(const std::string& key);
 
-    void writeScan(const Session& session, ProgressSink& progress = nullProgress());
-    // Hash of every row and meta value writeScan writes for this session (a few seconds against minutes of
-    // writing): the scan tables are kept while it, and the code that writes them, are unchanged.
+    // The scan's tables in four parts, each written (or kept) on its own: records (Forms, Records,
+    // OverrideChains), archives, assets (Assets, AssetSources) and name references.
+    enum ScanPart : unsigned { ScanRecords = 1, ScanArchives = 2, ScanAssets = 4, ScanReferences = 8, ScanAll = 15 };
+    static const char* scanPartName(ScanPart part);
+    // Writes the parts given (their tables emptied first) and the scan's meta values, which are always written.
+    void writeScan(const Session& session, ProgressSink& progress = nullProgress(), unsigned parts = ScanAll);
+    // Hash of every row writeScan writes for one part (a few seconds for all of them against minutes of
+    // writing): a part's tables are kept while its hash, and the code that writes them, are unchanged.
+    struct ScanHashes {
+        uint64_t records = 0, archives = 0, assets = 0, references = 0;
+        uint64_t of(ScanPart part) const;
+    };
+    static ScanHashes scanContentHashes(const Session& session);
+    // All parts in one value.
     static uint64_t scanContentHash(const Session& session);
     void writeAnalysis(const Session& session, const ConflictReport& conflicts, const DependencyReport& deps,
                        ProgressSink& progress = nullProgress());

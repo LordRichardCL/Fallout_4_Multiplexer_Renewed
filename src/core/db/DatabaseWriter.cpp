@@ -6,6 +6,7 @@
 #include "util/Text.hpp"
 
 #include <set>
+#include <type_traits>
 #include <algorithm>
 
 #include <spdlog/spdlog.h>
@@ -222,11 +223,14 @@ struct Null {};
 // the scan's meta values, in the order written, given to `out`: DatabaseWriter::writeScan writes them,
 // scanContentHash hashes them. One list for both, so the hash covers exactly what is written.
 template <class Rows>
-void scanRows(const Session& session, Rows& out, ProgressSink& progress)
+void scanRows(const Session& session, Rows& out, ProgressSink& progress, unsigned parts)
 {
     // Records: everything compilable plus every instance in an override chain.
     size_t n = 0;
-    for (const auto& g : session.groups) {
+    static const std::remove_cvref_t<decltype(session.groups)> noGroups;
+    static const std::remove_cvref_t<decltype(session.nameReferences)> noReferences;
+    const auto& groups = (parts & DatabaseWriter::ScanRecords) ? session.groups : noGroups;
+    for (const auto& g : groups) {
         auto inst = session.instances(g);
         bool compilable = session.defs.isCompilable(inst[0].signature);
         bool overridden = inst.size() > 1;
@@ -256,7 +260,7 @@ void scanRows(const Session& session, Rows& out, ProgressSink& progress)
 
     // Archives and assets.
     const auto& assets = session.assets;
-    for (uint32_t i = 0; i < assets.archives.size(); ++i) {
+    for (uint32_t i = 0; (parts & DatabaseWriter::ScanArchives) && i < assets.archives.size(); ++i) {
         const auto& a = assets.archives[i];
         const auto version = a.archive ? a.archive->version() : 0u;
         const auto files = a.archive ? static_cast<uint64_t>(a.archive->entries().size()) : uint64_t{0};
@@ -274,7 +278,7 @@ void scanRows(const Session& session, Rows& out, ProgressSink& progress)
         }
         return pathToUtf8(session.vfs.physicalPath(session.vfs.files()[s.entry], s.slot));
     };
-    for (uint32_t i = 0; i < assets.entries.size(); ++i) {
+    for (uint32_t i = 0; (parts & DatabaseWriter::ScanAssets) && i < assets.entries.size(); ++i) {
         const auto& e = assets.entries[i];
         const auto& w = e.winner();
         bool loose = w.archive == kLooseFile;
@@ -303,7 +307,7 @@ void scanRows(const Session& session, Rows& out, ProgressSink& progress)
             progress.progress(i, assets.entries.size(), "assets");
     }
 
-    for (const auto& r : session.nameReferences)
+    for (const auto& r : (parts & DatabaseWriter::ScanReferences) ? session.nameReferences : noReferences)
         out.nameReference(r.plugin, r.assetPath, r.source, referenceKindName(r.kind), r.format, r.text, r.context,
                           r.location, referenceClassName(r.cls), r.reason);
 
@@ -392,30 +396,32 @@ private:
     std::vector<std::pair<std::string, std::string>> meta_;
 };
 
+// One hash per part (DatabaseWriter::ScanPart). The meta values are not hashed: they are written every scan.
 class ScanHasher {
 public:
-    template <class... A> void form(const A&... a) { row('F', a...); }
+    template <class... A> void form(const A&... a) { row(hashes_.records, 'F', a...); }
     template <class... A> int64_t record(const A&... a)
     {
-        row('R', a...);
+        row(hashes_.records, 'R', a...);
         return ++records_; // the row id, in the order written
     }
-    template <class... A> void chain(const A&... a) { row('C', a...); }
-    template <class... A> void archive(const A&... a) { row('A', a...); }
-    template <class... A> void asset(const A&... a) { row('S', a...); }
-    template <class... A> void source(const A&... a) { row('O', a...); }
-    template <class... A> void nameReference(const A&... a) { row('N', a...); }
-    void meta(const std::string& key, const std::string& value) { row('M', key, value); }
-    uint64_t value() const { return h_; }
+    template <class... A> void chain(const A&... a) { row(hashes_.records, 'C', a...); }
+    template <class... A> void archive(const A&... a) { row(hashes_.archives, 'A', a...); }
+    template <class... A> void asset(const A&... a) { row(hashes_.assets, 'S', a...); }
+    template <class... A> void source(const A&... a) { row(hashes_.assets, 'O', a...); }
+    template <class... A> void nameReference(const A&... a) { row(hashes_.references, 'N', a...); }
+    void meta(const std::string&, const std::string&) {}
+    const DatabaseWriter::ScanHashes& value() const { return hashes_; }
 
 private:
     template <class... A>
-    void row(char table, const A&... a)
+    void row(uint64_t& h, char table, const A&... a)
     {
+        h_ = &h;
         add(&table, 1);
         (one(a), ...);
     }
-    void add(const void* p, size_t n) { h_ = fnv1a64(p, n, h_); }
+    void add(const void* p, size_t n) { *h_ = fnv1a64(p, n, *h_); }
     void one(Null) { add("\0N", 2); }
     void one(std::string_view v)
     {
@@ -432,45 +438,85 @@ private:
         const int64_t x = static_cast<int64_t>(v); // as SQLite stores it
         add(&x, sizeof(x));
     }
-    uint64_t h_ = 0xcbf29ce484222325ULL;
+    static constexpr uint64_t kBasis = 0xcbf29ce484222325ULL;
+    DatabaseWriter::ScanHashes hashes_{kBasis, kBasis, kBasis, kBasis};
+    uint64_t* h_ = nullptr;
     int64_t records_ = 0;
 };
 
 } // namespace
 
-uint64_t DatabaseWriter::scanContentHash(const Session& session)
+const char* DatabaseWriter::scanPartName(ScanPart part)
+{
+    switch (part) {
+    case ScanRecords: return "records";
+    case ScanArchives: return "archives";
+    case ScanAssets: return "assets";
+    case ScanReferences: return "name references";
+    default: return "scan results";
+    }
+}
+
+uint64_t DatabaseWriter::ScanHashes::of(ScanPart part) const
+{
+    switch (part) {
+    case ScanRecords: return records;
+    case ScanArchives: return archives;
+    case ScanAssets: return assets;
+    case ScanReferences: return references;
+    default: return records ^ (archives * 3) ^ (assets * 5) ^ (references * 7);
+    }
+}
+
+DatabaseWriter::ScanHashes DatabaseWriter::scanContentHashes(const Session& session)
 {
     ScanHasher h;
-    scanRows(session, h, nullProgress());
+    scanRows(session, h, nullProgress(), ScanAll);
     return h.value();
 }
 
-void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress)
+uint64_t DatabaseWriter::scanContentHash(const Session& session)
+{
+    return scanContentHashes(session).of(ScanAll);
+}
+
+void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress, unsigned parts)
 {
     progress.stage("Writing scan results");
     // A larger page cache for the bulk write (about a million rows and their indexes); back to the default after.
     db_.exec("PRAGMA cache_size=-131072");
     Transaction tx(db_);
-    db_.exec("DELETE FROM Records; DELETE FROM OverrideChains; DELETE FROM Archives; DELETE FROM Assets; "
-             "DELETE FROM AssetSources; DELETE FROM NameReferences; DELETE FROM Forms;");
-    // A real load order writes about a million rows here: the secondary indexes are built once afterwards
-    // (in the same transaction) rather than kept up to date row by row.
-    db_.exec("DROP INDEX IF EXISTS idx_records_key; DROP INDEX IF EXISTS idx_records_plugin; "
-             "DROP INDEX IF EXISTS idx_records_edid; DROP INDEX IF EXISTS idx_chains_key; "
-             "DROP INDEX IF EXISTS idx_forms_edid;");
+    if (parts & ScanRecords) {
+        db_.exec("DELETE FROM Records; DELETE FROM OverrideChains; DELETE FROM Forms;");
+        // A real load order writes about a million rows here: the secondary indexes are built once afterwards
+        // (in the same transaction) rather than kept up to date row by row.
+        db_.exec("DROP INDEX IF EXISTS idx_records_key; DROP INDEX IF EXISTS idx_records_plugin; "
+                 "DROP INDEX IF EXISTS idx_records_edid; DROP INDEX IF EXISTS idx_chains_key; "
+                 "DROP INDEX IF EXISTS idx_forms_edid;");
+    }
+    if (parts & ScanArchives)
+        db_.exec("DELETE FROM Archives;");
+    if (parts & ScanAssets)
+        db_.exec("DELETE FROM Assets; DELETE FROM AssetSources;");
+    if (parts & ScanReferences)
+        db_.exec("DELETE FROM NameReferences;");
     // Assets: over a million files and their sources on a large install.
-    BulkWrite bulk(db_, {"Assets", "AssetSources"});
+    std::optional<BulkWrite> bulk;
+    if (parts & ScanAssets)
+        bulk.emplace(db_, std::initializer_list<const char*>{"Assets", "AssetSources"});
     writePlugins(session);
 
     ScanWriter out(db_, *this);
-    scanRows(session, out, progress);
+    scanRows(session, out, progress, parts);
 
     // No Editor ID indexes: the app searches Editor IDs by substring (LIKE '%...%'), which no index serves, and
     // the Forms lookup by Editor ID or FormID scans either way; building them cost a second per million rows.
-    db_.exec("CREATE INDEX IF NOT EXISTS idx_records_key ON Records(origin_plugin_id, object_id); "
-             "CREATE INDEX IF NOT EXISTS idx_records_plugin ON Records(plugin_id); "
-             "CREATE INDEX IF NOT EXISTS idx_chains_key ON OverrideChains(origin_plugin_id, object_id);");
-    bulk.finish();
+    if (parts & ScanRecords)
+        db_.exec("CREATE INDEX IF NOT EXISTS idx_records_key ON Records(origin_plugin_id, object_id); "
+                 "CREATE INDEX IF NOT EXISTS idx_records_plugin ON Records(plugin_id); "
+                 "CREATE INDEX IF NOT EXISTS idx_chains_key ON OverrideChains(origin_plugin_id, object_id);");
+    if (bulk)
+        bulk->finish();
     tx.commit();
     out.writeMeta();
     setMeta("slots_full_after", ""); // until the next compile

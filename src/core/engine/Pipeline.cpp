@@ -543,23 +543,45 @@ void Pipeline::scan(ProgressSink& progress)
         };
         // Fingerprint the mod space (for the change report).
         auto snapshot = ChangeDetector::capture(*session_);
-        // The record, asset and reference tables hold exactly this scan when the rows it would write (hashed, a
-        // few seconds) and the code that writes them are what they were written with: then only the plugins are
-        // written (their eligibility can differ). About a million rows on a real load order, minutes to write, so
-        // an app update that changes nothing in them keeps them.
+        // The scan's tables come in four parts (records, archives, assets, name references). Each holds exactly
+        // this scan when the rows it would write (hashed, a few seconds for all of them) and the code that writes
+        // them are what they were written with: then it is kept. About a million rows on a real load order,
+        // minutes to write, so an app update or a rescan that changes nothing in a part keeps it. The plugins and
+        // the scan's meta values are always written (their eligibility and counts can differ).
         const auto hashStart = std::chrono::steady_clock::now();
-        const std::string scanKey = "rows-" + std::to_string(db::DatabaseWriter::scanContentHash(*session_)) + "|" +
-                                    scanTablesVersion() + "|" + std::to_string(session_->defs.fingerprint());
+        const auto hashes = db::DatabaseWriter::scanContentHashes(*session_);
+        const std::string codeKey = scanTablesVersion() + "|" + std::to_string(session_->defs.fingerprint());
         spdlog::info("Hashed the scan results in {:.1f}s", since(hashStart));
-        if (w.meta("scan_key") == scanKey) {
-            w.updatePlugins(*session_);
-            spdlog::info("Scan results unchanged since the last scan: kept ({:.1f}s)", since(t0));
-        } else {
-            w.setMeta("scan_key", ""); // cleared until the tables are written in full
-            w.writeScan(*session_, progress);
-            w.setMeta("scan_key", scanKey);
-            spdlog::info("Wrote the scan results in {:.1f}s", since(t0));
+        using DW = db::DatabaseWriter;
+        unsigned parts = 0;
+        std::vector<std::string> kept, written;
+        for (auto part : {DW::ScanRecords, DW::ScanArchives, DW::ScanAssets, DW::ScanReferences}) {
+            const std::string key = std::to_string(hashes.of(part)) + "|" + codeKey;
+            const auto stored = w.meta(std::string("scan_key_") + DW::scanPartName(part));
+            if (stored && *stored == key) {
+                kept.push_back(DW::scanPartName(part));
+                continue;
+            }
+            parts |= part;
+            written.push_back(std::string(DW::scanPartName(part)) +
+                              (!stored || stored->empty() ? " (not written before)"
+                               : stored->substr(stored->find('|')) != "|" + codeKey
+                                   ? " (the code that writes them changed)"
+                                   : " (changed since the last scan)"));
         }
+        for (auto part : {DW::ScanRecords, DW::ScanArchives, DW::ScanAssets, DW::ScanReferences})
+            if (parts & part)
+                w.setMeta(std::string("scan_key_") + DW::scanPartName(part), ""); // until written in full
+        w.writeScan(*session_, progress, parts);
+        for (auto part : {DW::ScanRecords, DW::ScanArchives, DW::ScanAssets, DW::ScanReferences})
+            if (parts & part)
+                w.setMeta(std::string("scan_key_") + DW::scanPartName(part),
+                          std::to_string(hashes.of(part)) + "|" + codeKey);
+        if (written.empty())
+            spdlog::info("Scan results unchanged since the last scan: kept ({:.1f}s)", since(t0));
+        else
+            spdlog::info("Wrote the scan results in {:.1f}s: {}{}", since(t0), join(written, ", "),
+                         kept.empty() ? std::string() : "; kept " + join(kept, ", "));
         w.writeInactivePreview(inactivePreview_);
         w.saveSnapshot("scan", snapshot);
         auto build = w.loadSnapshot("build");
