@@ -835,11 +835,21 @@ void DiagnosticsPage::makeSupportBundle()
         if (const auto* cmp = p->comparison())
             in.readings.push_back({"build comparison.txt", fo4mx::formatBuildComparison(*cmp, 2000)});
         if (const auto* v = p->validation()) {
+            // The errors that stop the build come first (the export waits for them), then the findings that
+            // explain plugins kept out and cells.
             std::string rows;
+            auto row = [&](const fo4mx::ValidationIssue& is) {
+                rows += is.category + "\t" + is.plugin + "\t" + is.formId + "\t" + is.message + "\n";
+            };
+            size_t errorRows = 0;
             for (const auto& is : v->issues)
-                if (is.category == "Precombined Cell Check" || is.category == "Previs Check" ||
-                    is.category == "Kept Out Automatically")
-                    rows += is.category + "\t" + is.plugin + "\t" + is.formId + "\t" + is.message + "\n";
+                if (is.severity == fo4mx::Severity::Error && errorRows++ < 500)
+                    row(is);
+            for (const auto& is : v->issues)
+                if (is.severity != fo4mx::Severity::Error &&
+                    (is.category == "Precombined Cell Check" || is.category == "Previs Check" ||
+                     is.category == "Kept Out Automatically"))
+                    row(is);
             if (!rows.empty())
                 in.readings.push_back({"validation highlights.tsv", "#check\tplugin\tform_id\tmessage\n" + rows});
         }
