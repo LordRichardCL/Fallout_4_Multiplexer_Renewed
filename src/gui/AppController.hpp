@@ -256,7 +256,11 @@ private:
     void runBuild(bool full);
     // The plugin choice for a build, asked if so set: false when cancelled. May turn an Update Build into a
     // Full Rebuild (*full) when the user takes that advice.
-    bool choosePluginSources(bool* full);
+    bool choosePluginSources(bool* full, const fo4mx::Pipeline::BuildPreview* preview);
+    // The Full Rebuild confirmation, naming the newest save and offering to back the saves up first.
+    bool confirmFullRebuild(const fo4mx::Pipeline::BuildPreview* preview);
+    // What the build would read and the newest save (Pipeline::previewBuild); none when it cannot be worked out.
+    std::optional<fo4mx::Pipeline::BuildPreview> previewBuild();
     void ensurePipeline(bool fresh);
     bool memoryAllows(const QString& what);
 

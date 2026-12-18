@@ -1036,7 +1036,41 @@ void AppController::setPluginChoice(PluginChoice choice)
                                                                                      : "ask");
 }
 
-bool AppController::choosePluginSources(bool* full)
+namespace {
+
+// "A, B, C and 4 more"
+QString someNames(const std::vector<std::string>& names, size_t shown = 5)
+{
+    QStringList list;
+    for (size_t i = 0; i < names.size() && i < shown; ++i)
+        list << QString::fromStdString(names[i]);
+    if (names.size() > shown)
+        list << QString("%1 more").arg(names.size() - shown);
+    return list.size() > 1 ? list.mid(0, list.size() - 1).join(", ") + " and " + list.back() : list.join("");
+}
+
+QString plural(size_t n, const char* one, const char* many)
+{
+    return QString("%1 %2").arg(formatCount(qint64(n)), n == 1 ? one : many);
+}
+
+} // namespace
+
+std::optional<Pipeline::BuildPreview> AppController::previewBuild()
+{
+    ensurePipeline(false);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    std::optional<Pipeline::BuildPreview> preview;
+    try {
+        preview = pipeline_->previewBuild();
+    } catch (const std::exception& e) {
+        spdlog::warn("Could not work out what the build would read: {}", e.what());
+    }
+    QApplication::restoreOverrideCursor();
+    return preview;
+}
+
+bool AppController::choosePluginSources(bool* full, const Pipeline::BuildPreview* preview)
 {
     auto* parent = QApplication::activeWindow();
     auto choice = pluginChoice();
@@ -1045,22 +1079,63 @@ bool AppController::choosePluginSources(bool* full)
         box.setIcon(QMessageBox::Question);
         box.setWindowTitle(*full ? "Full Rebuild" : "Update Build");
         box.setText("Which plugins should this build read?");
-        box.setInformativeText(
-            "All plugins in the load order: every plugin listed in your plugins.txt, enabled or not (not the outputs "
-            "of a build, ghosted plugins or those you keep switched off), and the plugins your last build compiled. "
-            "The choice for people adding mods day after day.\n\n"
-            "Enabled plugins only: only what your mod manager has enabled now. Plugins your last build compiled and "
-            "switched off are left out.");
-        auto* all = box.addButton("All Plugins", QMessageBox::AcceptRole);
-        auto* enabled = box.addButton("Enabled Only", QMessageBox::AcceptRole);
+        QString all = "All plugins in the load order: every plugin listed in your plugins.txt, enabled or not (not "
+                      "the outputs of a build, ghosted plugins or those you keep switched off), and the plugins "
+                      "your last build compiled. The choice for people adding mods day after day.";
+        QString enabled = "Enabled plugins only: only what your mod manager has enabled now. Plugins your last build "
+                          "compiled and switched off are left out.";
+        if (preview) {
+            const auto& p = *preview;
+            const size_t total = p.enabled.size() + p.switchedOff.size() + p.compiledOff.size();
+            all = QString("All plugins in the load order: %1 — %2 enabled").arg(plural(total, "plugin", "plugins"))
+                      .arg(formatCount(qint64(p.enabled.size())));
+            if (!p.compiledOff.empty())
+                all += QString(", %1 your last build compiled").arg(formatCount(qint64(p.compiledOff.size())));
+            if (!p.switchedOff.empty()) {
+                all += QString(", %1 listed but switched off").arg(formatCount(qint64(p.switchedOff.size())));
+                if (p.hasBuild && !p.newSinceBuild.empty())
+                    all += QString(" (%1 not in your last build: %2)")
+                               .arg(formatCount(qint64(p.newSinceBuild.size())), someNames(p.newSinceBuild));
+                else if (!p.hasBuild)
+                    all += QString(": %1").arg(someNames(p.switchedOff));
+            }
+            all += ". Plugins listed but switched off are built in, and Apply to Game switches them on if the build "
+                   "keeps them in the load order.";
+            enabled = QString("Enabled plugins only: %1").arg(plural(p.enabled.size(), "plugin", "plugins"));
+            enabled += p.compiledOff.empty()
+                           ? QString(".")
+                           : QString(". The %1 your last build compiled and switched off %2 left out.")
+                                 .arg(plural(p.compiledOff.size(), "plugin", "plugins"),
+                                      p.compiledOff.size() == 1 ? "is" : "are");
+            QStringList details;
+            if (!p.switchedOff.empty()) {
+                details << "Listed but switched off (read with All Plugins only):";
+                for (const auto& n : p.switchedOff)
+                    details << "  " + qs(n) +
+                                   (p.hasBuild && std::find(p.newSinceBuild.begin(), p.newSinceBuild.end(), n) !=
+                                                      p.newSinceBuild.end()
+                                        ? "  (not in your last build)"
+                                        : "");
+            }
+            if (!p.compiledOff.empty()) {
+                details << "" << "Compiled by your last build and switched off (left out with Enabled Only):";
+                for (const auto& n : p.compiledOff)
+                    details << "  " + qs(n);
+            }
+            if (!details.isEmpty())
+                box.setDetailedText(details.join("\n"));
+        }
+        box.setInformativeText(all + "\n\n" + enabled);
+        auto* allButton = box.addButton("All Plugins", QMessageBox::AcceptRole);
+        auto* enabledButton = box.addButton("Enabled Only", QMessageBox::AcceptRole);
         box.addButton(QMessageBox::Cancel);
-        box.setDefaultButton(all);
+        box.setDefaultButton(allButton);
         auto* remember = new QCheckBox("Remember my choice (Settings > Analysis and compilation)");
         box.setCheckBox(remember);
         box.exec();
-        if (box.clickedButton() != all && box.clickedButton() != enabled)
+        if (box.clickedButton() != allButton && box.clickedButton() != enabledButton)
             return false;
-        choice = box.clickedButton() == all ? PluginChoice::All : PluginChoice::EnabledOnly;
+        choice = box.clickedButton() == allButton ? PluginChoice::All : PluginChoice::EnabledOnly;
         if (remember->isChecked())
             setPluginChoice(choice);
     }
@@ -1068,23 +1143,19 @@ bool AppController::choosePluginSources(bool* full)
         // A build in use: the plugins it compiled were switched off by Apply to Game, and enabled only leaves
         // them out, so what they hold disappears from the game.
         size_t compiled = 0;
-        if (pipeline_ && pipeline_->scanned())
+        if (preview)
+            compiled = preview->compiledOff.size();
+        else if (pipeline_ && pipeline_->scanned())
             compiled = PluginScanner::compiledAndSwitchedOff(pipeline_->session()).size();
-        else if (std::filesystem::exists(activeDatabase_))
-            try {
-                db::Database db(activeDatabase_);
-                if (auto build = db::DatabaseWriter(db).loadSnapshot("build"))
-                    compiled = build->compiledPlugins.size();
-            } catch (const std::exception&) {
-            }
         if (compiled > 0) {
             QMessageBox box(parent);
             box.setIcon(QMessageBox::Warning);
             box.setWindowTitle("A previous build is in use");
-            box.setText(QString("Your last build compiled %1 plugin%2. With enabled plugins only, those switched off "
-                                "are left out, and what they hold is missing from the new build.")
-                            .arg(compiled)
-                            .arg(compiled == 1 ? "" : "s"));
+            box.setText(QString("Your last build compiled %1 that %2 switched off now. With enabled plugins only, "
+                                "they are left out, and what they hold is missing from the new build.")
+                            .arg(plural(compiled, "plugin", "plugins"), compiled == 1 ? "is" : "are"));
+            if (preview)
+                box.setDetailedText(QString::fromStdString(join(preview->compiledOff, "\n")));
             box.setInformativeText(
                 *full ? "To keep them, read all plugins in the load order, or enable them in your mod manager first."
                       : "An Update Build builds on your current build: read all plugins in the load order for it. To "
@@ -1112,17 +1183,68 @@ bool AppController::choosePluginSources(bool* full)
     return true;
 }
 
+bool AppController::confirmFullRebuild(const Pipeline::BuildPreview* preview)
+{
+    QMessageBox box(QApplication::activeWindow());
+    box.setIcon(QMessageBox::Warning);
+    box.setWindowTitle("Full Rebuild");
+    box.setText("A Full Rebuild builds everything again from scratch and assigns FormIDs anew.");
+    QString saves;
+    const bool canBackUp = preview && !preview->newestSave.empty() && !preview->saveBackupRoot.empty();
+    if (!preview || preview->newestSave.empty())
+        saves = "Saves made with your current build may not load, or may lose items and quests.";
+    else if (preview->saveUsesBuild)
+        saves = QString("⚠ %1 was made with your current build. After a Full Rebuild it may not load, or may lose "
+                        "items and quests; so may every other save made with this build.")
+                    .arg(qs(preview->saveDescription).replace(0, 1, "Y"));
+    else
+        saves = QString("%1 was not made with your current build, so it is not affected. Older saves made with "
+                        "this build may not load after a Full Rebuild.")
+                    .arg(qs(preview->saveDescription).replace(0, 1, "Y"));
+    box.setInformativeText(
+        saves +
+        (canBackUp ? QString("\n\nBack Up Saves copies your newest %1 saves to \"%2\" first, as Apply to Game does.")
+                         .arg(fo4mx::save_backup::kSaves)
+                         .arg(toQString(preview->saveBackupRoot))
+                   : QString()) +
+        "\n\nNo cached work is reused, so it takes as long as a first build. Use it for a new playthrough, or when "
+        "something looks wrong. To add or update mods for the game you are playing, use Update Build instead.");
+    QAbstractButton* backUp = canBackUp ? box.addButton("Back Up Saves and Rebuild", QMessageBox::AcceptRole) : nullptr;
+    auto* go = box.addButton(canBackUp ? "Rebuild Without Backup" : "Start Full Rebuild",
+                             canBackUp ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
+    box.addButton(QMessageBox::Cancel);
+    box.setDefaultButton(static_cast<QPushButton*>(backUp ? backUp : box.button(QMessageBox::Cancel)));
+    box.exec();
+    if (backUp && box.clickedButton() == backUp) {
+        try {
+            const auto& root = preview->saveBackupRoot;
+            const auto plan = fo4mx::save_backup::plan(preview->savesFolder, root);
+            const auto r = fo4mx::save_backup::run(plan, root, fo4mx::save_backup::kKept, std::time(nullptr),
+                                                   "Full Rebuild");
+            spdlog::info("Saves backed up before the Full Rebuild: {}", r.folder.empty()
+                                                                         ? "already in " + pathToUtf8(plan.alreadyIn)
+                                                                         : std::to_string(r.saves) + " saves in " +
+                                                                               pathToUtf8(r.folder));
+        } catch (const std::exception& e) {
+            QMessageBox::critical(QApplication::activeWindow(), "Full Rebuild",
+                                  QString("The saves could not be backed up (%1). Nothing was started.").arg(e.what()));
+            return false;
+        }
+        return true;
+    }
+    return box.clickedButton() == go;
+}
+
 void AppController::updateBuild()
 {
     if (busy_)
         return;
+    const auto preview = previewBuild();
+    const auto* p = preview ? &*preview : nullptr;
     bool full = false;
-    if (!choosePluginSources(&full))
+    if (!choosePluginSources(&full, p))
         return;
-    if (full && QMessageBox::warning(QApplication::activeWindow(), "Full Rebuild",
-                                     "A Full Rebuild starts from scratch and assigns FormIDs anew. Saves made with "
-                                     "your current build may not load. Continue?",
-                                     QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    if (full && !confirmFullRebuild(p))
         return;
     runBuild(full);
 }
@@ -1131,16 +1253,12 @@ void AppController::fullRebuild()
 {
     if (busy_)
         return;
-    if (QMessageBox::warning(
-            QApplication::activeWindow(), "Full Rebuild",
-            "A Full Rebuild builds everything again from scratch: no cached work is reused (it takes longer) and "
-            "FormIDs are assigned anew.\n\nSaves made with your current build may not load, or may lose items and "
-            "quests. Use it for a new playthrough, or when something looks wrong. To add or update mods for the game "
-            "you are playing, use Update Build instead.\n\nStart a Full Rebuild?",
-            QMessageBox::Yes | QMessageBox::Cancel, QMessageBox::Cancel) != QMessageBox::Yes)
+    const auto preview = previewBuild();
+    const auto* p = preview ? &*preview : nullptr;
+    if (!confirmFullRebuild(p))
         return;
     bool full = true;
-    if (!choosePluginSources(&full))
+    if (!choosePluginSources(&full, p))
         return;
     runBuild(true);
 }

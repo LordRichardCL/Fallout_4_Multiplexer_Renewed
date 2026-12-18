@@ -143,6 +143,21 @@ public:
     // Before a rebuild: whether the memory free now covers what the last build needed (its recorded peak against
     // the commit free on Windows). Empty when it does or cannot be told; otherwise a warning, also logged.
     std::string memoryForecast();
+    // What an Update Build or a Full Rebuild would read, and the save it may affect, from plugins.txt, the plugin
+    // headers and the newest save (well under a second): shown before they start. Leaves the results as they are.
+    struct BuildPreview {
+        std::vector<std::string> enabled;       // enabled now: read either way
+        std::vector<std::string> switchedOff;   // listed but switched off: read with all plugins only
+        std::vector<std::string> newSinceBuild; // of those, not in the last build
+        std::vector<std::string> compiledOff;   // the last build compiled them, switched off: left out by enabled only
+        bool hasBuild = false;
+        std::filesystem::path savesFolder;
+        std::filesystem::path saveBackupRoot; // where save_backup::run copies saves
+        std::filesystem::path newestSave;     // empty: none found
+        std::string saveDescription;          // "your latest save (Nora, level 41, Sanctuary, saved 2026-12-17 21:20)"
+        bool saveUsesBuild = false;           // it lists the last build's outputs: made with that build
+    };
+    BuildPreview previewBuild();
     const ChangeReport& changes() const { return changes_; }
     // Set by checkForChanges: whether the database's earlier results still describe the install.
     const WorkspaceStatus& workspace() const { return workspace_; }

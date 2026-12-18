@@ -2784,6 +2784,22 @@ TEST(plugin_sources_choose_what_a_build_reads)
             CHECK(!s.findPlugin(name)->active);
     });
 
+    // The preview shown before a build counts the same, without scanning.
+    {
+        Pipeline p(cfg);
+        const auto preview = p.previewBuild();
+        auto has = [](const std::vector<std::string>& v, const char* n) {
+            return std::find(v.begin(), v.end(), n) != v.end();
+        };
+        CHECK(preview.hasBuild);
+        CHECK(has(preview.compiledOff, "ModI.esp"));
+        CHECK(has(preview.switchedOff, "ModJ.esp") && has(preview.newSinceBuild, "ModJ.esp"));
+        CHECK(!has(preview.enabled, "ModI.esp") && !has(preview.enabled, "ModJ.esp"));
+        CHECK(!has(preview.switchedOff, "ModI.esp"));
+        CHECK(preview.newestSave.empty()); // the fixture has no saves
+        CHECK(!p.scanned());
+    }
+
     // An Update Build keeps the previous FormIDs; a Full Rebuild assigns them anew and empties the cache.
     {
         Pipeline p(cfg);

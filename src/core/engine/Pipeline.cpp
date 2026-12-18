@@ -1,4 +1,6 @@
 #include "engine/Pipeline.hpp"
+#include "engine/PluginScanner.hpp"
+#include "engine/SaveBackup.hpp"
 #include "util/BackgroundFree.hpp"
 #include "util/Log.hpp"
 #include "diagnostics/SaveGame.hpp"
@@ -169,6 +171,95 @@ uint64_t Pipeline::currentSettingsHash() const
     return ChangeDetector::settingsHash(*session_, config_.compile, selectionKey());
 }
 
+namespace {
+
+// "your latest save (Nora, level 41, Sanctuary, saved 2026-12-17 21:20)"
+std::string describeSave(const diagnostics::SaveGameInfo& save)
+{
+    std::string text = "your latest save (" + (save.player.empty() ? std::string() : save.player + ", ") + "level " +
+                       std::to_string(save.level) + (save.location.empty() ? std::string() : ", " + save.location);
+    if (save.savedAt > 0) {
+        const std::time_t t = static_cast<std::time_t>(save.savedAt);
+        std::tm tm{};
+#ifdef _WIN32
+        localtime_s(&tm, &t);
+#else
+        localtime_r(&t, &tm);
+#endif
+        char when[32];
+        std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
+        text += std::string(", saved ") + when;
+    }
+    return text + ")";
+}
+
+} // namespace
+
+Pipeline::BuildPreview Pipeline::previewBuild()
+{
+    log::StepTimer timer("Build preview: the plugins it would read and the newest save");
+    BuildPreview out;
+    openDatabase();
+    std::optional<InstallSnapshot> build;
+    if (db_)
+        build = db::DatabaseWriter(*db_).loadSnapshot("build");
+    out.hasBuild = build && build->isBuild;
+    // Discovered as a build of all plugins would: each plugin is then marked by why it is read.
+    Session session;
+    auto config = config_.install;
+    config.sources = PluginSources::AllListed;
+    session.install = resolveInstall(config);
+    populateVfs(session.install, session.vfs);
+    std::set<std::string> inBuild; // read by the last build
+    if (out.hasBuild) {
+        for (const auto& name : build->compiledPlugins)
+            session.reactivate.insert(toLower(name));
+        for (const auto& p : build->plugins)
+            if (p.active)
+                inBuild.insert(toLower(p.name));
+    }
+    PluginScanner::discoverPlugins(session);
+    for (PluginIndex li : session.listOrder) {
+        const auto& p = session.plugins[li];
+        if (p.generated || !p.error.empty() || p.implicit)
+            continue;
+        if (p.reactivated)
+            out.compiledOff.push_back(p.name);
+        else if (p.includedOff) {
+            out.switchedOff.push_back(p.name);
+            if (!inBuild.count(p.key))
+                out.newSinceBuild.push_back(p.name);
+        } else if (p.active)
+            out.enabled.push_back(p.name);
+    }
+    // The newest save, and whether it was made with the last build (it lists that build's outputs).
+    out.savesFolder = save_backup::savesFolder(session.install);
+    out.saveBackupRoot = save_backup::backupRoot(session.install);
+    if (!out.savesFolder.empty())
+        out.newestSave = diagnostics::newestSave(out.savesFolder);
+    if (!out.newestSave.empty())
+        try {
+            const auto save = diagnostics::readSaveGame(out.newestSave);
+            out.saveDescription = describeSave(save);
+            if (out.hasBuild) {
+                std::set<std::string> outputs;
+                for (const auto& o : build->outputs)
+                    outputs.insert(toLower(o.name));
+                for (const auto* list : {&save.plugins, &save.lightPlugins})
+                    for (const auto& p : *list)
+                        out.saveUsesBuild = out.saveUsesBuild || outputs.count(toLower(p));
+            }
+        } catch (const std::exception& e) {
+            spdlog::debug("Build preview: could not read the newest save {}: {}", pathToUtf8(out.newestSave), e.what());
+        }
+    spdlog::info("Build preview: {} plugins enabled, {} listed but switched off ({} not in the last build), {} "
+                 "compiled by the last build and switched off; newest save: {}",
+                 out.enabled.size(), out.switchedOff.size(), out.newSinceBuild.size(), out.compiledOff.size(),
+                 out.saveDescription.empty() ? std::string("none") : out.saveDescription +
+                     (out.saveUsesBuild ? ", made with the last build" : ", not made with the last build"));
+    return out;
+}
+
 // The build is in use when it replaces the plugins it compiled in the load order: saves are being made with it. A plugin
 // it compiled that is gone now takes the records the build gave it out of the game on a rebuild (or, with the
 // build kept, the outputs lose their master); one that was updated may have dropped some. Counted from the
@@ -215,21 +306,7 @@ std::vector<std::string> Pipeline::saveWarnings(const InstallSnapshot& build, co
         for (const auto* list : {&save->plugins, &save->lightPlugins})
             for (const auto& p : *list)
                 saveUsesBuild = saveUsesBuild || outputs.count(toLower(p));
-        saveName = "your latest save (" + (save->player.empty() ? std::string() : save->player + ", ") + "level " +
-                   std::to_string(save->level) + (save->location.empty() ? std::string() : ", " + save->location);
-        if (save->savedAt > 0) {
-            const std::time_t t = static_cast<std::time_t>(save->savedAt);
-            std::tm tm{};
-#ifdef _WIN32
-            localtime_s(&tm, &t);
-#else
-            localtime_r(&t, &tm);
-#endif
-            char when[32];
-            std::strftime(when, sizeof when, "%Y-%m-%d %H:%M", &tm);
-            saveName += std::string(", saved ") + when;
-        }
-        saveName += ")";
+        saveName = describeSave(*save);
     }
     if (save && !saveUsesBuild) {
         std::vector<std::string> names;

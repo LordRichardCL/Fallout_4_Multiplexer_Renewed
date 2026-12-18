@@ -2128,4 +2128,15 @@ TEST(pre_check_warns_about_saves_when_compiled_mods_of_the_build_in_use_go)
     CHECK(other.saveWarnings.front().find("ModD.esp, ModE.esp were compiled into the build in your load order") !=
           std::string::npos);
     CHECK(other.saveWarnings.front().find("was not made with that build, so it is not affected") != std::string::npos);
+
+    // The preview before an Update Build or Full Rebuild names the same newest save, and whether it uses the build.
+    auto preview = Pipeline(cfg).previewBuild();
+    CHECK(preview.newestSave.filename() == "Save2.fos");
+    CHECK(!preview.saveUsesBuild);
+    CHECK(preview.saveDescription.find("your latest save (Nora, level 23, Sanctuary Hills") == 0);
+    CHECK(preview.saveBackupRoot.filename() == save_backup::kRootName);
+    fs::last_write_time(saves / "Save1.fos", fs::last_write_time(saves / "Save2.fos") + std::chrono::hours(1));
+    preview = Pipeline(cfg).previewBuild();
+    CHECK(preview.newestSave.filename() == "Save1.fos");
+    CHECK(preview.saveUsesBuild);
 }

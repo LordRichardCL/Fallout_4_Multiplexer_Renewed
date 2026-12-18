@@ -554,6 +554,74 @@ private slots:
         app_->setPreviewInactive(false);
     }
 
+    // Update Build asks which plugins to read with this load order's counts; Full Rebuild's confirmation says
+    // what happens to saves. Both cancelled: nothing starts.
+    void build_questions_show_counts_and_saves()
+    {
+        const QString game = dir_.filePath("CountsGame");
+        QDir().mkpath(game + "/Data");
+        // A plugin header only: TES4 with HEDR (version, record count, next object ID).
+        auto plugin = [&](const QString& name) {
+            QByteArray b("TES4");
+            auto u32 = [&](quint32 v) { b.append(reinterpret_cast<const char*>(&v), 4); };
+            auto u16 = [&](quint16 v) { b.append(reinterpret_cast<const char*>(&v), 2); };
+            u32(18), u32(0), u32(0), u32(0), u16(131), u16(0);
+            b.append("HEDR", 4), u16(12);
+            const float version = 1.0f;
+            b.append(reinterpret_cast<const char*>(&version), 4), u32(0), u32(0x800);
+            QFile f(game + "/Data/" + name);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(b);
+        };
+        for (const char* name : {"Fallout4.esm", "Weapons.esp", "Armour.esp", "NewMod.esp", "Later.esp"})
+            plugin(name);
+        QFile plugins(dir_.filePath("counts_plugins.txt"));
+        QVERIFY(plugins.open(QIODevice::WriteOnly));
+        plugins.write("*Weapons.esp\n*Armour.esp\nNewMod.esp\nLater.esp\n");
+        plugins.close();
+        auto& in = app_->config().install;
+        in.kind = fo4mx::InstallKind::Standalone;
+        in.gamePath = gui::toPath(game);
+        in.pluginsFile = gui::toPath(dir_.filePath("counts_plugins.txt"));
+        app_->setPluginChoice(gui::AppController::PluginChoice::Ask);
+
+        const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        if (!shots.isEmpty())
+            gui::theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance()));
+        QString text, details;
+        QStringList buttons;
+        auto readAndCancel = [&](const QString& shot) {
+            return [&, shot](QWidget* w) {
+                auto* box = qobject_cast<QMessageBox*>(w);
+                if (!box)
+                    return;
+                text = box->text() + "\n" + box->informativeText();
+                details = box->detailedText();
+                buttons.clear();
+                for (auto* b : box->buttons())
+                    buttons << b->text();
+                if (!shots.isEmpty())
+                    box->grab().save(shots + "/" + shot);
+                box->button(QMessageBox::Cancel)->click();
+            };
+        };
+        whenOpen(readAndCancel("question-plugins.png"));
+        app_->updateBuild();
+        QVERIFY2(text.contains("All plugins in the load order: 4 plugins — 2 enabled, 2 listed but switched off: "
+                               "NewMod.esp and Later.esp"),
+                 qPrintable(text));
+        QVERIFY2(text.contains("Enabled plugins only: 2 plugins."), qPrintable(text));
+        QVERIFY(details.contains("NewMod.esp") && details.contains("Later.esp"));
+        QVERIFY(buttons.contains("All Plugins") && buttons.contains("Enabled Only"));
+        QVERIFY(!app_->busy());
+
+        whenOpen(readAndCancel("confirm-full-rebuild.png"));
+        app_->fullRebuild();
+        QVERIFY2(text.contains("assigns FormIDs anew") && text.contains("may not load"), qPrintable(text));
+        QVERIFY(buttons.contains("Start Full Rebuild")); // no saves found: no backup offered
+        QVERIFY(!app_->busy());
+    }
+
     // The glossary's filter narrows the terms, and says so when none matches.
     void glossary_filter_narrows_the_terms()
     {
