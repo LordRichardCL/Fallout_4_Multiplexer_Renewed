@@ -2731,3 +2731,74 @@ TEST(a_plugin_kept_switched_off_stays_off_after_a_rebuild)
     CHECK(txt.find("\nModI.esp\n") != std::string::npos);
     CHECK(txt.find("*ModI.esp") == std::string::npos);
 }
+
+TEST(plugin_sources_choose_what_a_build_reads)
+{
+    auto root = buildInstall("lo_sources");
+    auto data = root / "Game" / "Data";
+    writePlugin(data / "ModI.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModI_Keyword")})});
+    writePlugin(data / "ModJ.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModJ_Keyword")})});
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModI.esp\n");
+    auto cfg = configFor(root);
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        p.exportOutputs();
+        CHECK(p.compiledOutput()->isCompiled(p.session().findPlugin("ModI.esp")->index));
+        for (const auto& e : std::filesystem::directory_iterator(p.exportResult()->directory))
+            if (e.is_regular_file())
+                std::filesystem::copy_file(e.path(), data / e.path().filename(),
+                                           std::filesystem::copy_options::overwrite_existing);
+        auto r = resultOf(p);
+        FileTransaction tx("Apply to Game");
+        auto plan = PostCompilation::planApply(tx, p.session(), *p.compiledOutput(), r, p.exportResult()->directory,
+                                               false);
+        CHECK(plan.check.blockers.empty());
+        tx.apply();
+    }
+    // ModI is switched off by the build; ModJ, a new mod, is listed but not enabled.
+    writeFile(root / "plugins.txt", slurp(root / "plugins.txt") + "ModJ.esp\n");
+    auto scanWith = [&](PluginSources sources, auto&& check) {
+        auto c = cfg;
+        c.install.sources = sources;
+        Pipeline p(c);
+        p.scan();
+        check(p.session());
+    };
+    scanWith(PluginSources::EnabledAndCompiled, [](const Session& s) {
+        CHECK(s.findPlugin("ModI.esp")->active && s.findPlugin("ModI.esp")->reactivated);
+        CHECK(!s.findPlugin("ModJ.esp")->active);
+    });
+    scanWith(PluginSources::AllListed, [](const Session& s) {
+        CHECK(s.findPlugin("ModI.esp")->active && s.findPlugin("ModI.esp")->reactivated);
+        CHECK(s.findPlugin("ModJ.esp")->active && s.findPlugin("ModJ.esp")->includedOff);
+    });
+    scanWith(PluginSources::EnabledOnly, [](const Session& s) {
+        CHECK(!s.findPlugin("ModI.esp")->active && !s.findPlugin("ModJ.esp")->active);
+        const auto left = PluginScanner::compiledAndSwitchedOff(s);
+        CHECK(std::find(left.begin(), left.end(), "ModI.esp") != left.end());
+        CHECK(std::find(left.begin(), left.end(), "ModJ.esp") == left.end());
+        for (const auto& name : left)
+            CHECK(!s.findPlugin(name)->active);
+    });
+
+    // An Update Build keeps the previous FormIDs; a Full Rebuild assigns them anew and empties the cache.
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        CHECK(!p.config().compile.previousFormMap.empty());
+    }
+    auto full = cfg;
+    full.fullRebuild = true;
+    Pipeline p(full);
+    p.scan();
+    p.analyse();
+    CHECK(p.compile());
+    CHECK(p.config().compile.previousFormMap.empty());
+    CHECK(p.session().findPlugin("ModI.esp")->reactivated); // still a source
+    CHECK(p.compiledOutput()->isCompiled(p.session().findPlugin("ModI.esp")->index));
+}

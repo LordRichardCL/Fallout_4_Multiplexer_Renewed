@@ -37,6 +37,7 @@ private:
     QLineEdit* iniDir_;
     QComboBox* language_;
     QComboBox* runtime_;
+    QComboBox* pluginChoice_;
     QPlainTextEdit* excluded_;
     QCheckBox* creationClub_;
     QCheckBox* allTypes_;

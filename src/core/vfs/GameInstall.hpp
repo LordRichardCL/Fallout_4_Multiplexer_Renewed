@@ -14,6 +14,19 @@ namespace fo4mx {
 enum class InstallKind : uint8_t { ModOrganizer2, Vortex, Standalone };
 const char* installKindName(InstallKind k);
 
+// Which plugins a build reads as sources. Earlier builds' outputs (generated plugins) are never sources.
+enum class PluginSources : uint8_t {
+    // The enabled plugins, and those the last build compiled (switched off since, as Apply to Game leaves them).
+    EnabledAndCompiled,
+    // Every plugin listed in plugins.txt (or loadorder.txt), switched off or not, and those the last build
+    // compiled (not ghosted ones, or those kept switched off).
+    AllListed,
+    // Only the plugins enabled now: those the last build compiled and switched off are left out, so what they
+    // held is missing from the build (unless enabled again).
+    EnabledOnly,
+};
+const char* pluginSourcesName(PluginSources s);
+
 struct InstallConfig {
     InstallKind kind = InstallKind::Standalone;
     std::filesystem::path gamePath;     // Fallout 4 folder (contains Fallout4.exe and Data)
@@ -32,10 +45,8 @@ struct InstallConfig {
     // Plugins an earlier build compiled that the user keeps switched off: not read as sources again, and Apply to
     // Game leaves them off (otherwise a plugin a build switched off is switched back on when it no longer compiles).
     std::vector<std::string> keepSwitchedOff;
-    // Plugins listed in plugins.txt (or loadorder.txt) but switched off are read as sources too, as if enabled
-    // (not ghosted ones, the outputs of a build, or those kept switched off). Off: only enabled plugins and those
-    // the last build compiled.
-    bool includeSwitchedOff = false;
+    // Which plugins a build reads as sources.
+    PluginSources sources = PluginSources::EnabledAndCompiled;
     bool operator==(const InstallConfig&) const = default;
 };
 

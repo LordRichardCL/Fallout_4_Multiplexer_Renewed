@@ -197,6 +197,22 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     excluded_->setPlaceholderText("One plugin per line, e.g. MyMod.esp");
     excluded_->setMaximumHeight(90);
     al->addWidget(excluded_);
+    pluginChoice_ = new QComboBox;
+    pluginChoice_->addItem("Ask at each build", int(AppController::PluginChoice::Ask));
+    pluginChoice_->addItem("All plugins in the load order", int(AppController::PluginChoice::All));
+    pluginChoice_->addItem("Enabled plugins only", int(AppController::PluginChoice::EnabledOnly));
+    al->addWidget(makeOptionRow(
+        "Plugins an Update Build or Full Rebuild reads", "Saved at once.",
+        "All plugins in the load order: every plugin listed in plugins.txt, enabled or not (not the outputs of a "
+        "build, ghosted plugins or those kept switched off), and the plugins the last build compiled. The choice for "
+        "adding mods day after day: a plugin listed but not yet enabled is built in, and Apply to Game enables it if "
+        "it stays in the load order. Enabled plugins only: what the mod manager has enabled now; plugins the last "
+        "build compiled and switched off are left out (you are warned first).",
+        {pluginChoice_}));
+    connect(pluginChoice_, &QComboBox::currentIndexChanged, this, [this] {
+        if (!loading_)
+            app_->setPluginChoice(static_cast<AppController::PluginChoice>(pluginChoice_->currentData().toInt()));
+    });
     creationClub_ = new ToggleSwitch("Allow compiling Creation Club plugins");
     allTypes_ = new ToggleSwitch("Show field differences for record types that are not merged (slower, display only)");
     al->addWidget(makeOptionRow("Allow compiling Creation Club plugins", "Off by default: they stay in the load order.",
@@ -444,6 +460,7 @@ void SettingsPage::load()
     if (ss(language_->currentText().trimmed()) != in.language)
         language_->setCurrentText(qs(in.language));
     runtime_->setCurrentIndex(runtime_->findData(int(in.runtime)));
+    pluginChoice_->setCurrentIndex(pluginChoice_->findData(int(app_->pluginChoice())));
     if (excludedFrom(excluded_->toPlainText()) != c.analysis.excludedPlugins)
         excluded_->setPlainText(app_->excludedPlugins().join("\n"));
     creationClub_->setChecked(c.analysis.compileCreationClub);

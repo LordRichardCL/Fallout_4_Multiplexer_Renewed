@@ -160,6 +160,11 @@ Install selection:
   --vortex-staging DIR Vortex's staging folder for Fallout 4 (default: the one its last deployment names)
   --keep-off PLUGIN    a plugin an earlier build compiled that stays switched off: not read as a source
                        again, and not switched back on (repeatable)
+  --all-plugins        read every plugin listed in plugins.txt as a source, enabled or not (not ghosted
+                       plugins, outputs of a build or those kept switched off), and those the last build
+                       compiled
+  --enabled-only       read only the enabled plugins: those the last build compiled and switched off are
+                       left out (default without either: the enabled ones and those the last build compiled)
   --game DIR           Fallout 4 folder (required for Vortex / standalone)
   --plugins FILE       plugins.txt to use
   --ini-dir DIR        folder containing Fallout4.ini / Fallout4Custom.ini
@@ -221,6 +226,8 @@ Compile options:
                        the package, in "Multiplexer Output\Diagnostic Recorder"
   --dry-run            compile and validate without writing files
   --no-cache           ignore the build cache (full rescan, analysis and merge)
+  --full-rebuild       from scratch: empty the build cache and assign FormIDs anew (the previous build's
+                       FormID map is not used, so saves made with it may not load)
   --scan-scope game|preview-inactive   game (default): read the plugins the game loads; preview-inactive:
                        also read inactive plugins apart from the load order and say what each would
                        bring if enabled (never part of the build)
@@ -250,7 +257,7 @@ struct Args {
 
 Args parseArgs(int argc, char** argv)
 {
-    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache",
+    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
                                                    "--diagnostic-recorder", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
                                                    "--yes", "--verbose", "-v"};
@@ -338,6 +345,11 @@ PipelineConfig makeConfig(const Args& a)
     if (a.has("--vortex-staging"))
         in.vortexStaging = utf8ToPath(a.get("--vortex-staging"));
     in.keepSwitchedOff = a.all("--keep-off");
+    if (a.has("--all-plugins") && a.has("--enabled-only"))
+        throw std::runtime_error("--all-plugins and --enabled-only cannot be used together");
+    in.sources = a.has("--all-plugins")    ? PluginSources::AllListed
+                 : a.has("--enabled-only") ? PluginSources::EnabledOnly
+                                           : PluginSources::EnabledAndCompiled;
 
     auto& c = cfg.compile;
     const std::string outputs = a.get("--outputs", "20");
@@ -385,6 +397,7 @@ PipelineConfig makeConfig(const Args& a)
     cfg.archiveLoaderDll = g_exeDir / Exporter::kArchiveLoaderDll;
     cfg.formIdReference = g_exeDir / FormIdReference::kFileName;
     cfg.useCache = !a.has("--no-cache");
+    cfg.fullRebuild = a.has("--full-rebuild");
     {
         const std::string scope = a.get("--scan-scope", "game");
         if (scope != "game" && scope != "preview-inactive")

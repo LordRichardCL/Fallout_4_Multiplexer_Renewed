@@ -51,17 +51,17 @@ ChangesPage::ChangesPage(AppController* app, QWidget* parent) : Page(app, parent
     l->setContentsMargins(28, 24, 28, 18);
     l->setSpacing(10);
     auto* check = makeButton("Pre-Check", nullptr, "refresh");
-    auto* rebuild = makeButton("Rebuild", "Primary", "compile");
+    auto* rebuild = makeButton("Update Build", "Primary", "compile");
     connect(check, &QPushButton::clicked, app_, &AppController::runCheck);
-    connect(rebuild, &QPushButton::clicked, app_, &AppController::runRebuild);
+    connect(rebuild, &QPushButton::clicked, app_, &AppController::updateBuild);
     for (auto* b : {check, rebuild})
         connect(app_, &AppController::busyChanged, b, [b](bool busy) { b->setEnabled(!busy); });
     l->addWidget(makePageHeader("Mod Space Changes", "What changed in your mods since the last build.", {check, rebuild},
                                 "changes",
                                 "Everything installed, removed, updated or reordered since the last build, and what it "
-                                "means for the compiled output. Changes marked \"Requires Rebuild\" change the game data "
-                                "the outputs hold: compile again. \"Asset layer only\" changes (meshes, textures, scripts "
-                                "and other loose files) need no rebuild."));
+                                "means for the compiled output. Changes marked \"Needs Update Build\" change the game "
+                                "data the outputs hold: run an Update Build. \"Asset layer only\" changes (meshes, textures, scripts "
+                                "and other loose files) need no new build."));
     banner_ = new BuildStatusBanner;
     l->addWidget(banner_);
     types_ = new QLabel;
@@ -128,7 +128,7 @@ void ChangesPage::reload()
         where = "category = 'Settings'";
     model_->load(app_->readDb(),
                  "SELECT category AS Category, kind AS Change, name AS Name, detail AS Details, "
-                 "CASE affects_build WHEN 1 THEN 'Requires Rebuild' ELSE 'Asset layer only' END AS Impact "
+                 "CASE affects_build WHEN 1 THEN 'Needs Update Build' ELSE 'Asset layer only' END AS Impact "
                  "FROM Changes WHERE " + where + " ORDER BY affects_build DESC, category, name");
     fitColumns(table_, 520);
 }

@@ -91,7 +91,7 @@ int runScreenshots(gui::AppController& controller, gui::MainWindow& window, cons
         runAndWait(&gui::AppController::runCompile);
         runAndWait(&gui::AppController::runExport);
         // A second, incremental build so the screenshots show build-system state.
-        runAndWait(&gui::AppController::runRebuild);
+        runAndWait(&gui::AppController::runUpdateBuild);
         runAndWait(&gui::AppController::runCheck);
     }
     // The summary card a finished task shows would cover every screenshot: saved once, then hidden.

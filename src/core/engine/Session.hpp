@@ -79,7 +79,7 @@ struct PluginInfo {
     bool behindRedirect = false;  // the file is the original underneath this app's redirected copy
     bool reactivated = false;     // compiled in the last build and disabled since: still a source
     bool listed = false;          // named in plugins.txt or loadorder.txt (enabled or not)
-    bool includedOff = false;     // switched off in the list, read as a source (InstallConfig::includeSwitchedOff)
+    bool includedOff = false;     // switched off in the list, read as a source (PluginSources::AllListed)
     // The file is "<name>.ghost" (renamed so the game does not load it): read from there, never
     // active in the game, still a source when the last build compiled it. `name` has no ".ghost".
     bool ghosted = false;

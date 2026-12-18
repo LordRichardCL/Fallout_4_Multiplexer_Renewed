@@ -90,6 +90,17 @@ std::vector<std::string> PluginScanner::switchedOffPlugins(const Session& sessio
     return names;
 }
 
+std::vector<std::string> PluginScanner::compiledAndSwitchedOff(const Session& session)
+{
+    std::vector<std::string> names;
+    for (PluginIndex li : session.listOrder) {
+        const auto& p = session.plugins[li];
+        if (p.reactivated || (!p.active && !p.generated && p.error.empty() && session.reactivate.count(p.key)))
+            names.push_back(p.name);
+    }
+    return names;
+}
+
 void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
 {
     progress.stage("Discovering plugins");
@@ -240,8 +251,14 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
     std::unordered_set<std::string> keepOff;
     for (const auto& name : session.install.config.keepSwitchedOff)
         keepOff.insert(toLower(name));
+    const auto sources = session.install.config.sources;
+    std::vector<std::string> leftOut;
     for (auto& p : session.plugins)
         if (!p.active && !p.generated && p.error.empty() && session.reactivate.count(p.key)) {
+            if (sources == PluginSources::EnabledOnly) {
+                leftOut.push_back(p.name);
+                continue;
+            }
             if (keepOff.count(p.key)) {
                 spdlog::info("{} was compiled by an earlier build and is kept switched off (Plugins page)", p.name);
                 continue;
@@ -250,7 +267,12 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
             p.reactivated = true;
         }
     // On request, the plugins switched off in the list are sources too.
-    if (session.install.config.includeSwitchedOff) {
+    if (!leftOut.empty())
+        spdlog::warn("Enabled plugins only, as asked: {} plugins the last build compiled are switched off and left "
+                     "out, so what they hold is missing from this build (a build of all plugins in the load order "
+                     "reads them again): {}",
+                     leftOut.size(), join(leftOut, ", "));
+    if (sources == PluginSources::AllListed) {
         std::vector<std::string> included;
         for (auto& p : session.plugins)
             if (PluginScanner::switchedOffInList(p) && !keepOff.count(p.key)) {

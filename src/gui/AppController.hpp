@@ -62,6 +62,12 @@ public:
     // Whether Scan asks what to read first (saved at once).
     bool askBeforeScan() const;
     void setAskBeforeScan(bool ask);
+    // The task names of Update Build and Full Rebuild (scan, analyse, compile and export in one go).
+    static bool isBuildTask(const QString& task) { return task == "Update Build" || task == "Full Rebuild"; }
+    // Which plugins Update Build and Full Rebuild read: asked each time (the default), or fixed in Settings.
+    enum class PluginChoice { Ask, All, EnabledOnly };
+    PluginChoice pluginChoice() const;
+    void setPluginChoice(PluginChoice choice); // saved at once
     // Whether a change to the mods or load order (a watched file) runs Pre-Check (the changes check) by itself.
     // Off by default: the status bar then offers a Pre-Check button instead (preCheckSuggested).
     bool autoPreCheck() const;
@@ -207,8 +213,14 @@ public slots:
     void runExport();
     // Compares the mod space with the last build (no full scan).
     void runCheck();
-    // Scan, analyse, compile and export in one go, reusing cached work.
-    void runRebuild();
+    // Update Build: scan, analyse, compile and export in one go, reusing cached work and keeping the previous
+    // build's FormIDs (saves keep working). Asks which plugins to read (pluginChoice) first.
+    void updateBuild();
+    // Full Rebuild: the same from scratch (no cached work, FormIDs assigned anew), after a confirmation that
+    // saves made with the current build may not load. Asks which plugins to read too.
+    void fullRebuild();
+    // Update Build without questions, with the plugin sources as configured (the screenshot run).
+    void runUpdateBuild();
     // Decodes every record of the supported types and reports layouts that look wrong.
     void runDefinitionCheck();
     // Previs and precombine check (Diagnostics), as a task named "Check Cells".
@@ -241,6 +253,10 @@ private:
     QString databaseNotice_;
     std::filesystem::path switchBackDirectory() const;
     void runTask(const QString& name, std::function<QString(fo4mx::ProgressSink&)> work);
+    void runBuild(bool full);
+    // The plugin choice for a build, asked if so set: false when cancelled. May turn an Update Build into a
+    // Full Rebuild (*full) when the user takes that advice.
+    bool choosePluginSources(bool* full);
     void ensurePipeline(bool fresh);
     bool memoryAllows(const QString& what);
 

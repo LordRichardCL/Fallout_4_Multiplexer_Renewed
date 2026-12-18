@@ -67,6 +67,11 @@ struct PipelineConfig {
     std::filesystem::path databasePath; // empty = no database
     std::filesystem::path reportDirectory;
     bool useCache = true;               // incremental scans / analysis / compilation
+    // Full Rebuild: from scratch. The build cache is emptied, the stored scan and analysis tables are written
+    // again, and the previous build's FormID map and output count are not used, so FormIDs are assigned anew
+    // (saves made with the previous build may not load). The plugins the last build compiled are still sources
+    // (InstallConfig::sources decides). Off: an Update Build, which reuses all of them.
+    bool fullRebuild = false;
     std::filesystem::path cachePath;    // default: next to the database
     // The build cache components' versions (tests simulate a component's code changing with another value).
     CacheVersions cacheVersions = CacheVersions::current();
@@ -274,6 +279,7 @@ private:
 
     void openDatabase();
     void openCache();
+    void forgetEarlierWork(); // Full Rebuild: empties the build cache and the stored table keys
     // Hands the session and every result made from it to a background thread to free, leaving a new empty
     // session (a large load order holds millions of records: freeing them took a noticeable time at the
     // start of each scan and when the app replaced its pipeline).

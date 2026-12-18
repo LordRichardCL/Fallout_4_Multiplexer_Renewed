@@ -491,8 +491,8 @@ void MainWindow::showSummary(const QString& task, const QString& message)
         if (choices)
             actions.push_back({"Review choices", "Conflicts"});
         actions.push_back({"Compile", "Compilation"});
-    } else if (task == "Compile" || task == "Rebuild") {
-        title = task == "Rebuild" ? "Rebuild complete" : "Compile complete";
+    } else if (task == "Compile" || AppController::isBuildTask(task)) {
+        title = task + " complete";
         const int kept = count("SELECT COUNT(*) FROM Plugins WHERE eligibility_reason LIKE 'Kept out automatically%'");
         text = QString("%1 plugins compiled into %2 output plugins.")
                    .arg(meta("compiled_plugins").isEmpty() ? QString("—") : meta("compiled_plugins"),

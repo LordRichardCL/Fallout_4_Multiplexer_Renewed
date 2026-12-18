@@ -14,21 +14,21 @@ The first rebuild on a new version can still recompute parts of the build cache 
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
-| ☐ | Install the new version and start it. Run **Rebuild**. | The build finishes as before: 0 validation errors, the export passes its check. | the log |
+| ☐ | Install the new version and start it. Run **Update Build** (All Plugins). | The build finishes as before: 0 validation errors, the export passes its check. | the log |
 | ☐ | In the log, search for `Build cache:`. | One line per part (plugin index, references, conflicts, merges), each `kept` or `emptied: <reason>`. After this update some may say emptied. | those lines |
-| ☐ | Run **Rebuild** again without changing any mod. | It is clearly quicker than the first. | the log of both rebuilds |
+| ☐ | Run **Update Build** (All Plugins) again without changing any mod. | It is clearly quicker than the first. | the log of both rebuilds |
 | ☐ | In the second rebuild's log, search for `Build cache:`. | Every part `kept`. | those lines |
 | ☐ | Search for `Scan results unchanged`. | `Scan results unchanged since the last scan: kept`. Before this version, writing the scan results took 2 to 4 minutes. | the lines around `Hashed the scan results` |
 | ☐ | Search for `Compile round`. | One line per round with compile, validate and check times. From round 2 on, a line `Merge: N chains taken from the previous validation round`. | those lines |
 | ☐ | Search for `Took`. | Lines such as `Took 85.2 s: <step> (memory 6.1 GB, peak 8.4 GB, 2.3 GB higher in this step)`. The memory figures should be roughly what Task Manager shows for the app (its *Commit size* column under Details). | a few of those lines, and a screenshot of Task Manager if they look far off |
-| ☐ | Search for `Rebuild (scan, analyse, compile and export)`. | The whole rebuild's time. | the time, with the time of the 13 Dec log (0.5.2) for comparison |
+| ☐ | Search for `Update Build (scan, analyse, compile and export)`. | The whole rebuild's time. | the time, with the time of the 13 Dec log (0.5.2) for comparison |
 
 ## 2. Memory check before a rebuild
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
-| ☐ | Start a third **Rebuild**, then look in the log for `Memory before the rebuild`. | `the last build peaked at N GB; M GB of commit free now`. N should match the peak in the second rebuild's `Took` lines; M is roughly Task Manager's *Committed* figure (Performance > Memory) subtracted from its limit. | that line and a Task Manager screenshot |
-| ☐ | Optional: open many browser tabs or a game launcher until free memory is below the last peak, then press **Rebuild**. | A dialog, *Memory may run short*, naming the last build's peak and the memory free, with advice for your page file setting, then *Rebuild anyway?* **No** stops; **Yes** builds as usual. | a screenshot of the dialog, or say it didn't appear |
+| ☐ | Start a third **Update Build**, then look in the log for `Memory before the rebuild`. | `the last build peaked at N GB; M GB of commit free now`. N should match the peak in the second rebuild's `Took` lines; M is roughly Task Manager's *Committed* figure (Performance > Memory) subtracted from its limit. | that line and a Task Manager screenshot |
+| ☐ | Optional: open many browser tabs or a game launcher until free memory is below the last peak, then press **Update Build**. | A dialog, *Memory may run short*, naming the last build's peak and the memory free, with advice for your page file setting, then *Rebuild anyway?* **No** stops; **Yes** builds as usual. | a screenshot of the dialog, or say it didn't appear |
 
 ## 3. Pre-Check save warnings
 

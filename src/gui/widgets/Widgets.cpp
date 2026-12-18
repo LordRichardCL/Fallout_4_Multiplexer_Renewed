@@ -292,7 +292,7 @@ void BuildStatusBanner::setStatus(const QString& status, const QString& detail, 
     else if (status == "Changes Detected")
         symbol = "⚠", color = theme::kYellow;
     else if (status == "Requires Rebuild")
-        symbol = "✖", color = theme::kRed;
+        symbol = "✖", color = theme::kRed, text = "Update Build Needed";
     icon_->setText(symbol);
     // Sizes go through the style sheet: the application sheet would override setFont().
     icon_->setStyleSheet(QString("color:%1; font-size:26pt; font-weight:700;").arg(color.name()));

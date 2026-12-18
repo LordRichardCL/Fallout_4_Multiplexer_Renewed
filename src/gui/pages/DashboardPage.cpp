@@ -82,20 +82,26 @@ DashboardPage::DashboardPage(AppController* app, QWidget* parent) : Page(app, pa
     review_ = makeButton("Review Changes");
     checkNow_ = makeButton("Pre-Check");
     checkNow_->setIcon(lineIcon("refresh", theme::kText, 15));
-    rebuild_ = makeButton("Rebuild", "Big");
+    rebuild_ = makeButton("Update Build", "Big");
+    fullRebuild_ = makeButton("Full Rebuild");
     rebuild_->setIcon(lineIcon("compile", QColor(0xea, 0xff, 0xf2), 17));
     scanBig_ = makeButton("Scan my mods", "Big");
     scanBig_->setIcon(lineIcon("scan", QColor(0xea, 0xff, 0xf2), 17));
-    for (auto* b : {review_, checkNow_, rebuild_, scanBig_})
+    for (auto* b : {review_, checkNow_, fullRebuild_, rebuild_, scanBig_})
         hh->addWidget(b, 0, Qt::AlignVCenter);
     review_->setToolTip("See what changed in your mods since the last build");
     checkNow_->setToolTip("Check whether the installed mods still match the last build");
-    rebuild_->setToolTip("Scan, analyse, compile and export again");
+    rebuild_->setToolTip("Scan, analyse, compile and export again, reusing cached work and keeping your build's "
+                         "FormIDs, so saves keep working. For mods added or updated since the last build.");
+    fullRebuild_->setToolTip("Build everything again from scratch: no cached work, and FormIDs are assigned anew, so "
+                             "saves made with the current build may not load. For a new playthrough, or when "
+                             "something looks wrong.");
+    connect(fullRebuild_, &QPushButton::clicked, app_, &AppController::fullRebuild);
     connect(review_, &QPushButton::clicked, this, [this] { emit navigate("Changes"); });
     connect(checkNow_, &QPushButton::clicked, app_, &AppController::runCheck);
-    connect(rebuild_, &QPushButton::clicked, app_, &AppController::runRebuild);
+    connect(rebuild_, &QPushButton::clicked, app_, &AppController::updateBuild);
     connect(scanBig_, &QPushButton::clicked, this, [this] { requestScan(); });
-    for (auto* b : {checkNow_, rebuild_, scanBig_})
+    for (auto* b : {checkNow_, fullRebuild_, rebuild_, scanBig_})
         connect(app_, &AppController::busyChanged, b, [b](bool busy) { b->setEnabled(!busy); });
     l->addWidget(hero);
 
@@ -246,7 +252,7 @@ void DashboardPage::fillHero(bool have)
         icon = "warning";
         color = theme::kYellow;
     } else {
-        title = "Your mods changed: rebuild needed";
+        title = "Your mods changed: Update Build needed";
         const QString why = meta("changes_reasons").split('\n').mid(0, 2).join("; ");
         detail = QString("The build from %1 no longer matches your mods.%2")
                      .arg(when(meta("build_reference").toLongLong()), why.isEmpty() ? QString() : " " + why);
@@ -267,21 +273,22 @@ void DashboardPage::fillHero(bool have)
     const bool built = have && !status.isEmpty() && status != "Not Built";
     scanBig_->setVisible(!have);
     rebuild_->setVisible(have);
-    rebuild_->setText(built ? "Rebuild" : "Compile");
+    rebuild_->setText(built ? "Update Build" : "Compile");
+    fullRebuild_->setVisible(built);
     if (!built && have) {
         disconnect(rebuild_, nullptr, nullptr, nullptr);
         connect(rebuild_, &QPushButton::clicked, this, [this] { emit navigate("Compilation"); });
     } else if (built) {
         disconnect(rebuild_, nullptr, nullptr, nullptr);
-        connect(rebuild_, &QPushButton::clicked, app_, &AppController::runRebuild);
+        connect(rebuild_, &QPushButton::clicked, app_, &AppController::updateBuild);
     }
     checkNow_->setVisible(built);
     review_->setVisible(built && status != "Up To Date");
-    // The highlighted button is the one the situation calls for: Rebuild only when the mods changed (or
+    // The highlighted button is the one the situation calls for: Update Build only when the mods changed (or
     // Compile before the first build); when the game is up to date, nothing needs doing.
     const bool urgent = !built || (status != "Up To Date" && status != "Changes Detected");
     rebuild_->setObjectName(urgent ? "Primary" : "");
-    rebuild_->setText(!built ? "Compile" : urgent ? "Rebuild" : "Rebuild anyway");
+    rebuild_->setText(!built ? "Compile" : urgent ? "Update Build" : "Update Build anyway");
     rebuild_->setIcon(lineIcon("compile", urgent ? QColor(0xea, 0xff, 0xf2) : theme::kText, urgent ? 17 : 15));
     rebuild_->style()->unpolish(rebuild_);
     rebuild_->style()->polish(rebuild_);
@@ -367,7 +374,7 @@ void DashboardPage::fillAttention(bool have)
     const QString status = meta("build_status");
     if (status == "Requires Rebuild" || status == "Changes Detected")
         add("changes", theme::kYellow, "Your mods changed since the last build",
-            status == "Requires Rebuild" ? "Rebuild so the game gets the same data again." : "Only assets changed.",
+            status == "Requires Rebuild" ? "Run an Update Build so the game gets the same data again." : "Only assets changed.",
             "Review", "Changes");
     if (const qint64 pending = pendingChoices())
         add("conflicts", theme::kYellow, QString("%1 patch choice(s) are waiting").arg(formatCount(pending)),
@@ -508,7 +515,7 @@ void DashboardPage::refresh()
                          conflicts.isEmpty() ? S::Pending : S::Done});
     const bool rebuild = status == "Requires Rebuild";
     steps.push_back({"compile", "Compile",
-                     rebuild             ? "rebuild needed"
+                     rebuild             ? "update needed"
                      : compiled.isEmpty() ? "make the outputs"
                                           : QString("%1 output plugins").arg(outputs),
                      rebuild ? S::Attention : compiled.isEmpty() ? (conflicts.isEmpty() ? S::Pending : S::Attention) : S::Done});

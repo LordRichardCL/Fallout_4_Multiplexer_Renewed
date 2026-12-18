@@ -138,7 +138,7 @@ PluginsPage::PluginsPage(AppController* app, QWidget* parent) : Page(app, parent
     keepOff_->setToolTip(
         "For a plugin an earlier build compiled: Apply to Game switched it off, and a rebuild that no longer compiles "
         "it switches it back on. Keep it switched off instead: it is no longer read as a source, and Apply leaves it "
-        "off. Takes effect at the next Rebuild.");
+        "off. Takes effect at the next Update Build.");
     keepOff_->setVisible(false);
     sl->addWidget(keepOff_);
     split->addWidget(side);

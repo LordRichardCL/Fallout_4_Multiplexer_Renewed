@@ -135,13 +135,32 @@ void Pipeline::openCache()
     }
 }
 
+void Pipeline::forgetEarlierWork()
+{
+    openCache();
+    if (cache_)
+        cache_->clear();
+    if (db_) {
+        using DW = db::DatabaseWriter;
+        DW w(*db_);
+        for (auto part : {DW::ScanRecords, DW::ScanArchives, DW::ScanAssets, DW::ScanReferences})
+            w.setMeta(std::string("scan_key_") + DW::scanPartName(part), "");
+        for (auto part : {DW::AnalysisConflicts, DW::AnalysisDependencies})
+            w.setMeta(std::string("analysis_key_") + DW::analysisPartName(part), "");
+    }
+    spdlog::info("Full Rebuild: the build cache was emptied and every result is worked out again; the previous "
+                 "build's FormIDs are not kept");
+}
+
 std::vector<std::string> Pipeline::selectionKey() const
 {
     auto key = config_.analysis.selectionKey();
     for (const auto& name : config_.install.keepSwitchedOff) // they are no longer sources
         key.push_back("off:" + toLower(name));
-    if (config_.install.includeSwitchedOff) // switched-off plugins are sources too
+    if (config_.install.sources == PluginSources::AllListed) // switched-off plugins are sources too
         key.push_back("include-switched-off");
+    else if (config_.install.sources == PluginSources::EnabledOnly) // the last build's plugins are not
+        key.push_back("enabled-only");
     return key;
 }
 
@@ -418,6 +437,8 @@ void Pipeline::scan(ProgressSink& progress)
     progress.stage("Scan");
     log::StepTimer openingDb("scan start: opening the results database and reading the last build");
     openDatabase();
+    if (config_.fullRebuild)
+        forgetEarlierWork();
     std::optional<BuildRecord> fromDatabase;
     if (db_)
         if (auto build = db::DatabaseWriter(*db_).loadSnapshot("build"); build && build->isBuild) {
@@ -1279,7 +1300,9 @@ void Pipeline::prepareCompileConfig()
         for (const auto& [k, v] : resolutions)
             config_.compile.forcedWinners.emplace(k, v);
     }
-    if (config_.compile.previousFormMap.empty() && !session_->buildRecordsDirectory.empty()) {
+    if (config_.fullRebuild) // FormIDs are assigned anew
+        config_.compile.previousFormMap.clear();
+    else if (config_.compile.previousFormMap.empty() && !session_->buildRecordsDirectory.empty()) {
         // The latest finished export's FormID map: FormIDs stay the same from build to build.
         auto previous = session_->buildRecordsDirectory / "Multiplexer_FormMap.tsv";
         if (std::filesystem::exists(previous))
@@ -1393,7 +1416,7 @@ bool Pipeline::compile(ProgressSink& progress)
     // the previous build's FormID map instead of reading them from the cache and the file again.
     CompileReuse reuse;
     // The automatic output count starts from the last build's (a rebuild nearly always keeps it).
-    if (options.autoOutputs && db_)
+    if (options.autoOutputs && db_ && !config_.fullRebuild)
         if (const auto build = db::DatabaseWriter(*db_).loadSnapshot("build"))
             reuse.outputCountHint = build->outputCount;
     for (int round = 0;; ++round) {

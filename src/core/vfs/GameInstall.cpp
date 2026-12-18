@@ -26,6 +26,16 @@ const char* installKindName(InstallKind k)
     return "Unknown";
 }
 
+const char* pluginSourcesName(PluginSources s)
+{
+    switch (s) {
+    case PluginSources::EnabledAndCompiled: return "enabled plugins and those the last build compiled";
+    case PluginSources::AllListed: return "all plugins in the load order";
+    case PluginSources::EnabledOnly: return "enabled plugins only";
+    }
+    return "unknown";
+}
+
 const std::vector<std::string>& basePlugins()
 {
     static const std::vector<std::string> list = {

@@ -65,7 +65,7 @@ Optional overrides: a different `plugins.txt`, a different INI folder, and the s
 The same choices are in **Settings → Scan**. The command line uses `--scan-scope game|preview-inactive`.
 
 **The Dashboard** shows, from the top:
-- the build's status in one line, with the one button that matters now (Scan my mods, Compile or Rebuild; Pre-Check and Review Changes once there is a build);
+- the build's status in one line, with the one button that matters now (Scan my mods, Compile or Update Build; Pre-Check, Review Changes and Full Rebuild once there is a build);
 - the steps from Scan to Play & check: done steps are green, the one waiting on you is amber. **Click a step** to run it (Scan, Analyse) or open its page (Review: Conflicts; Compile and Install: Compilation; Play & check: Diagnostics); with the keyboard, Tab to the steps, arrows and Enter;
 - five numbers: plugins (and how many are compiled), output plugins, **plugin slots**, conflicts (and how many need a choice), validation errors and warnings. Fallout 4 loads at most 254 full plugins and 4,096 light (ESL) ones. Plugin slots shows the full plugins in your load order now and, after Compile, how many the build leaves (compiled plugins go, the outputs and archive loaders come in), with the light ones beside them;
 - **Needs your attention**: each item in one sentence with a button to the page that handles it (patch choices waiting, plugins kept out, validation errors, more than 254 full plugins now or after the build, missing masters, worldspaces whose large references were left as they are);
@@ -457,9 +457,9 @@ changes that do not affect the build, such as an unrelated mod, are allowed). A 
 deploy) is checked record by record: plugins moving past plugins they share no record with change nothing the
 build decided; two plugins that edit the same record swapping places do. When something that matters changed,
 the build is still reopened, but the page says **Applying this compilation is not recommended: Pre-Check
-recommends a Rebuild**, with the first change (hover for the list). Ready to Test? marks it ✗ *Rebuild
+recommends an Update Build**, with the first change (hover for the list). Ready to Test? marks it ✗ *Rebuild
 recommended*, and Apply to Game shows the changes at the top and asks you to **Apply Anyway**. A Pre-Check after
-this replaces the verdict: when the change is undone, the warning goes. Rebuild is the safe choice; applying an
+this replaces the verdict: when the change is undone, the warning goes. An Update Build is the safe choice; applying an
 older build is for when you know the change does not matter (or to go back to it on purpose). Exports made by
 earlier versions of the app have no `Multiplexer_Build.json` and are not reopened.
 
@@ -514,7 +514,7 @@ CELL, WRLD, REFR, ACHR, LAND and the placed hazards, projectiles, missiles and a
 
 ## Rebuilding after switching over
 
-You do not need to switch back to the original load order to rebuild. Scans recognise the app's own files: Dummy plugins and patches are never read as sources, an archive loader is looked through to the original plugin underneath it, and plugins an earlier build compiled count as active sources in their original position even though they are disabled now. **Changes** and **Rebuild** therefore work straight from the switched-over load order.
+You do not need to switch back to the original load order to rebuild. Scans recognise the app's own files: Dummy plugins and patches are never read as sources, an archive loader is looked through to the original plugin underneath it, and plugins an earlier build compiled count as active sources in their original position even though they are disabled now. **Changes** and **Update Build** therefore work straight from the switched-over load order.
 
 What an earlier build compiled is not only kept in the results database (which **Reset to Fresh State** deletes, as does a new version of the app that changes the layout of the database). Every output of an earlier build in the load order, enabled or not and under whatever name prefix it was built, is matched with a record of the plugins it compiled:
 
@@ -562,21 +562,33 @@ Pre-Check compares your mod space with the last exported build (file sizes and d
 
 - **Your game is up to date** (Up To Date): nothing that matters changed.
 - **Some files changed** (Changes Detected): only assets changed (new textures, an updated loose-file mod), or plugins were only re-sorted in ways that change nothing the build decided. The compiled plugins are still correct.
-- **Your mods changed: rebuild needed** (Requires Rebuild): plugins were added, removed or updated, two plugins that edit the same record swapped places (the reasons name them), compilation settings changed, or a generated plugin was deleted or edited.
+- **Your mods changed: Update Build needed** (Requires Rebuild): plugins were added, removed or updated, two plugins that edit the same record swapped places (the reasons name them), compilation settings changed, or a generated plugin was deleted or edited.
 
 A **re-sort** (LOOT, Vortex's or MO2's sorting) moves plugins, but a move only matters when it changes which version of a record wins: two plugins that edit the same record swapping places. With the load order scanned and nothing else changed, Pre-Check, a scan and reopening the last build all check the moves record by record: moves between plugins that share no record leave the build as it is (each move is listed with "no effect on the build"), and a swap that changes a winner asks for a rebuild and names the pair. The rebuild reuses everything else from the build cache, and records keep their FormIDs.
 
 **Changes** lists every added, removed and updated mod, plugin and archive, load order moves, and whether each one requires a rebuild. It also shows which record types the changed plugins contain and which compiled types are unaffected. **Pre-Check** re-runs the comparison at any time.
 
-**Rebuild** runs Scan → Analyse → Compile → Export in one step and reuses everything that did not change:
+Once there is a build, two buttons build again (Dashboard; **Update Build** is on Mod Space Changes too):
+
+- **Update Build** (the everyday one, for mods added or updated day after day): Scan → Analyse → Compile → Export in one step, reusing everything that did not change and keeping the build's FormIDs, so saves keep working. Details below.
+- **Full Rebuild** (for a new playthrough, or when something looks wrong): the same from scratch. The build cache is emptied, every result is worked out and written again, and the previous build's FormID map is not used, so FormIDs are assigned anew: saves made with the current build may not load, or may lose items and quests. It asks for confirmation first, and takes as long as a first build. The plugins the last build compiled are still read as sources (with *All plugins*), so a Full Rebuild does not need the original load order back.
+
+Both ask **which plugins to read** first (Settings → Analysis and compilation → *Plugins an Update Build or Full Rebuild reads* can fix the answer; *Remember my choice* in the question does the same):
+
+- **All plugins in the load order**: every plugin listed in `plugins.txt` (Vortex) or the profile's load order, enabled or not, and the plugins the last build compiled. Not the outputs of a build, ghosted plugins or those kept switched off. This is the choice when you add mods and enable them later: a plugin listed but switched off is built in, and **Apply to Game** switches it on if the build keeps it in the load order.
+- **Enabled plugins only**: only what your mod manager has enabled now. The plugins the last build compiled were switched off by Apply to Game, so this leaves them out and what they hold disappears from the game. When a build is in use the app says so and offers **Use All Plugins**, **Full Rebuild Instead** (for an Update Build) or **Enabled Only Anyway**; the log names the plugins left out.
+
+The choice counts as a build setting: changing it makes Pre-Check ask for a new build. From the command line: `--all-plugins`, `--enabled-only` (default without either: the enabled plugins and those the last build compiled) and `--full-rebuild`.
+
+**Update Build** reuses everything that did not change:
 
 - unchanged plugins are not re-parsed;
 - unchanged override chains are not re-analysed or re-merged;
 - output plugins whose content is identical are not rewritten;
 - outputs the new build no longer needs are removed;
 - records keep their FormIDs (`Multiplexer_FormMap.tsv`); a record that must move is reported as a *FormID Stability* warning;
-- before any rebuild, Pre-Check warns (on Mod Space Changes, and as a note on the Dashboard) when a mod compiled into the build you are playing with was removed or updated since, with how many records the build gave it: saves made with that build lose them once it is rebuilt without the mod. It reads your newest save: made with that build, the warning names it; made without it, the warning says that save is not affected;
-- before a Rebuild or a Compile on Windows, the app compares the memory the last build needed with what is free now, and when it may run short says so, with what to do about the page file, and asks whether to go ahead;
+- before any new build, Pre-Check warns (on Mod Space Changes, and as a note on the Dashboard) when a mod compiled into the build you are playing with was removed or updated since, with how many records the build gave it: saves made with that build lose them once it is rebuilt without the mod. It reads your newest save: made with that build, the warning names it; made without it, the warning says that save is not affected;
+- before an Update Build, a Full Rebuild or a Compile on Windows, the app compares the memory the last build needed with what is free now, and when it may run short says so, with what to do about the page file, and asks whether to go ahead;
 - new records of the build in use that the rebuild no longer writes get a *Save Impact* warning per plugin, saying why: the mod was removed, its plugin stays in the load order now (its records are back under their own FormIDs), or its update dropped the record. Saves made with the build in use lose those records; keep that build for them, or start a new game.
 
 Compile into the same output folder each time.

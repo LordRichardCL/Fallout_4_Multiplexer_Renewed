@@ -721,10 +721,10 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                                                        : ""));
         intro->setWordWrap(true);
         if (!preview.rebuildWarning.isEmpty()) {
-            auto* warn = new QLabel("<b>⚠ Not recommended: Pre-Check recommends a Rebuild.</b> " +
+            auto* warn = new QLabel("<b>⚠ Not recommended: Pre-Check recommends an Update Build.</b> " +
                                     preview.rebuildWarning.toHtmlEscaped() +
                                     " This build was made for your load order as it was then; applying it now may "
-                                    "leave out or undo what changed. Rebuild first unless you know the change does not "
+                                    "leave out or undo what changed. Run an Update Build first unless you know the change does not "
                                     "matter.");
             warn->setWordWrap(true);
             warn->setTextFormat(Qt::RichText);
@@ -937,7 +937,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     connect(app_, &AppController::taskStarted, this, [this](const QString& task) {
         if (task != "Check")
             stages_->reset();
-        if (task == "Compile" || task == "Rebuild" || task == "Export")
+        if (task == "Compile" || AppController::isBuildTask(task) || task == "Export")
             pageTabs_->setCurrentIndex(0); // its progress is on the Build tab
     });
     connect(app_, &AppController::stageStarted, stages_, &StageIndicator::activate);
@@ -945,9 +945,9 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         if (task != "Check")
             stages_->finish(ok);
         updateButtons();
-        if (task == "Compile" || task == "Rebuild")
+        if (task == "Compile" || AppController::isBuildTask(task))
             app_->config().compile.acceptFormIdChanges = false; // for one build only
-        if (!ok && (task == "Compile" || task == "Rebuild"))
+        if (!ok && (task == "Compile" || AppController::isBuildTask(task)))
             reviewReturning();
     });
     connect(app_, &AppController::busyChanged, this, [this] { updateButtons(); });
@@ -1264,7 +1264,7 @@ void CompilationPage::updateButtons()
         for (size_t i = 0; i < rebuild.size() && i < 20; ++i)
             why << QString::fromStdString(rebuild[i]);
         rebuildWarning_->setText(
-            QString("<b>⚠ Applying this compilation is not recommended: Pre-Check recommends a Rebuild.</b> %1%2 "
+            QString("<b>⚠ Applying this compilation is not recommended: Pre-Check recommends an Update Build.</b> %1%2 "
                     "You can still open its folder, check it with Ready to Test? and apply it.")
                 .arg(QString::fromStdString(rebuild.front()).toHtmlEscaped(),
                      rebuild.size() > 1 ? QString(" (and %1 more change(s); hover for the list).").arg(rebuild.size() - 1)
@@ -1585,7 +1585,7 @@ void CompilationPage::fillResults()
     else if (status == "Changes Detected")
         pill = {"Files changed", "background:#2a2614; color:#f5c542;"};
     else if (status == "Requires Rebuild")
-        pill = {"Rebuild needed", "background:#2a1616; color:#ff5c5c;"};
+        pill = {"Update needed", "background:#2a1616; color:#ff5c5c;"};
     buildPill_->setText(pill.text);
     buildPill_->setStyleSheet(pill.style);
     const qint64 built = meta("build_reference").toLongLong();

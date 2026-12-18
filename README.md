@@ -56,7 +56,7 @@ It is **not** a mod manager, load order sorter, Bash Patch replacement or runtim
 7. **Export**: writes the output plugins plus `Multiplexer_FormMap.tsv`, `Multiplexer_Archives.ini`, `Multiplexer_DisablePlugins.txt`, a proposed `plugins.txt` and a zip of the output.
 8. **Apply to Game** shows what it will change, backs up your files, enables the outputs, switches the compiled plugins off and registers their archives (in `Fallout4Custom.ini`, or through the optional F4SE archive loader) so their BA2s keep loading from where they are. For Vortex it hands over the zip; for manual installs it explains each step.
 9. Play with the compiled output.
-10. Later, install, update or remove mods as usual. The app shows what changed since the build. **Rebuild** reuses everything that did not change.
+10. Later, install, update or remove mods as usual. The app shows what changed since the build. **Update Build** reuses everything that did not change and keeps FormIDs, so saves keep working; **Full Rebuild** starts from scratch (new FormIDs, for a new playthrough).
 
 ## Assets stay where they are
 
