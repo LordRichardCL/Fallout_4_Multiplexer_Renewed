@@ -140,6 +140,8 @@ std::vector<std::string> Pipeline::selectionKey() const
     auto key = config_.analysis.selectionKey();
     for (const auto& name : config_.install.keepSwitchedOff) // they are no longer sources
         key.push_back("off:" + toLower(name));
+    if (config_.install.includeSwitchedOff) // switched-off plugins are sources too
+        key.push_back("include-switched-off");
     return key;
 }
 

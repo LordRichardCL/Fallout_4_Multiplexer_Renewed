@@ -21,6 +21,11 @@ public:
 
     // Builds plugin entries, load order and master links from headers only.
     static void discoverPlugins(Session& session, ProgressSink& progress = nullProgress());
+    // Listed in plugins.txt or loadorder.txt, switched off, and readable: what InstallConfig::includeSwitchedOff
+    // adds as a source (not a ghosted file, an output of a build, or a plugin the game loads implicitly).
+    static bool switchedOffInList(const PluginInfo& p);
+    // The plugins that option concerns in a scanned session (included or not), by name in load order.
+    static std::vector<std::string> switchedOffPlugins(const Session& session);
     // Indexes records of all active plugins and groups them by FormKey.
     static void indexRecords(Session& session, const ScanOptions& options, ProgressSink& progress = nullProgress());
 };

@@ -32,6 +32,10 @@ struct InstallConfig {
     // Plugins an earlier build compiled that the user keeps switched off: not read as sources again, and Apply to
     // Game leaves them off (otherwise a plugin a build switched off is switched back on when it no longer compiles).
     std::vector<std::string> keepSwitchedOff;
+    // Plugins listed in plugins.txt (or loadorder.txt) but switched off are read as sources too, as if enabled
+    // (not ghosted ones, the outputs of a build, or those kept switched off). Off: only enabled plugins and those
+    // the last build compiled.
+    bool includeSwitchedOff = false;
     bool operator==(const InstallConfig&) const = default;
 };
 

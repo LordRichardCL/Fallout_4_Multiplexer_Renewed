@@ -71,6 +71,25 @@ std::string quickEditorId(const RecordLocation& loc)
 
 } // namespace
 
+bool PluginScanner::switchedOffInList(const PluginInfo& p)
+{
+    return p.listed && !p.active && !p.generated && !p.ghosted && !p.implicit && !p.reactivated && p.error.empty();
+}
+
+std::vector<std::string> PluginScanner::switchedOffPlugins(const Session& session)
+{
+    std::vector<std::string> names;
+    for (PluginIndex li : session.listOrder) {
+        const auto& p = session.plugins[li];
+        if (p.includedOff || (switchedOffInList(p) &&
+                              std::none_of(session.install.config.keepSwitchedOff.begin(),
+                                           session.install.config.keepSwitchedOff.end(),
+                                           [&](const std::string& n) { return iequals(n, p.name); })))
+            names.push_back(p.name);
+    }
+    return names;
+}
+
 void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
 {
     progress.stage("Discovering plugins");
@@ -142,6 +161,8 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
         if (info.ghosted)
             spdlog::info("{} is ghosted ({}): not loaded by the game", info.name, f->relativePath);
         info.implicit = entries[key].implicit;
+        info.listed = std::any_of(session.install.plugins.begin(), session.install.plugins.end(),
+                                  [&](const PluginListEntry& e) { return toLower(e.name) == key; });
         info.baseGame = isBaseGamePlugin(info.name);
         info.creationClub = ccSet.count(key) != 0;
         auto vit = session.install.vortexOwners.find(key);
@@ -228,6 +249,19 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
             p.active = true;
             p.reactivated = true;
         }
+    // On request, the plugins switched off in the list are sources too.
+    if (session.install.config.includeSwitchedOff) {
+        std::vector<std::string> included;
+        for (auto& p : session.plugins)
+            if (PluginScanner::switchedOffInList(p) && !keepOff.count(p.key)) {
+                p.active = true;
+                p.includedOff = true;
+                included.push_back(p.name);
+            }
+        if (!included.empty())
+            spdlog::info("{} plugins switched off in the load order are included in this build, as asked: {}",
+                         included.size(), join(included, ", "));
+    }
 
     // The list as plugins.txt means it, with each redirected plugin back after the one it loaded after.
     session.listOrder.clear();
