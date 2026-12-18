@@ -27,6 +27,11 @@ const char* buildStatusName(BuildStatus s)
     return "Not Built";
 }
 
+const char* buildStatusLabel(BuildStatus s)
+{
+    return s == BuildStatus::RequiresRebuild ? "Update Build Needed" : buildStatusName(s);
+}
+
 namespace {
 
 int64_t nowSeconds()

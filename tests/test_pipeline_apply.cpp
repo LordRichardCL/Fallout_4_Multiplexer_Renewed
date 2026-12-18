@@ -561,7 +561,7 @@ TEST(last_build_reopens_after_a_restart_and_applies)
         CHECK(namesModA);
         bool flagged = false;
         for (const auto& i : q4.readiness({}).items)
-            flagged |= i.title == "Rebuild recommended" && i.state == Pipeline::ReadinessItem::State::Fail;
+            flagged |= i.title == "Update Build recommended" && i.state == Pipeline::ReadinessItem::State::Fail;
         CHECK(flagged);
     }
 }

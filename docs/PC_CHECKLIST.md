@@ -27,7 +27,7 @@ The first rebuild on a new version can still recompute parts of the build cache 
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
-| ☐ | Start a third **Update Build**, then look in the log for `Memory before the rebuild`. | `the last build peaked at N GB; M GB of commit free now`. N should match the peak in the second rebuild's `Took` lines; M is roughly Task Manager's *Committed* figure (Performance > Memory) subtracted from its limit. | that line and a Task Manager screenshot |
+| ☐ | Start a third **Update Build**, then look in the log for `Memory before the build`. | `the last build peaked at N GB; M GB of commit free now`. N should match the peak in the second rebuild's `Took` lines; M is roughly Task Manager's *Committed* figure (Performance > Memory) subtracted from its limit. | that line and a Task Manager screenshot |
 | ☐ | Optional: open many browser tabs or a game launcher until free memory is below the last peak, then press **Update Build**. | A dialog, *Memory may run short*, naming the last build's peak and the memory free, with advice for your page file setting, then *Rebuild anyway?* **No** stops; **Yes** builds as usual. | a screenshot of the dialog, or say it didn't appear |
 
 ## 3. Pre-Check save warnings

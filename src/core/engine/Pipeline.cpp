@@ -318,7 +318,7 @@ std::vector<std::string> Pipeline::saveWarnings(const InstallSnapshot& build, co
                       " compiled into the build in your load order and " + (names.size() == 1 ? "has" : "have") +
                       " been removed or updated since, but " + saveName +
                       " was not made with that build, so it is not affected. Older saves made with that build can "
-                      "lose records of " + (names.size() == 1 ? "it" : "them") + " after a rebuild");
+                      "lose records of " + (names.size() == 1 ? "it" : "them") + " after the next build");
         return out;
     }
     const std::string who = saveUsesBuild ? saveName + " and other saves made with that build" : "saves made with that build";
@@ -330,12 +330,12 @@ std::vector<std::string> Pipeline::saveWarnings(const InstallSnapshot& build, co
         if (removed)
             out.push_back(name + " was compiled into the build you are playing with and has been removed: " + who +
                           " lose " + count +
-                          " (items, NPCs, placed objects, quests) once it is rebuilt without it. Put the mod back to "
-                          "keep those saves, or start a new game after the rebuild");
+                          " (items, NPCs, placed objects, quests) once the build is updated without it. Put the mod back "
+                          "to keep those saves, or start a new game after the next build");
         else
             out.push_back(name + " was compiled into the build you are playing with and has been updated: if the "
                                  "update removed any of " + count + ", " + who +
-                          " lose them after a rebuild (the rebuild's Save Impact check names each one)");
+                          " lose them after the next build (its Save Impact check names each one)");
     }
     return out;
 }
@@ -356,7 +356,7 @@ std::string Pipeline::memoryForecast()
     const auto facts = diagnostics::readMemoryFacts();
     const auto now = platform::processMemory();
     if (facts.known)
-        spdlog::info("Memory before the rebuild: the last build peaked at {:.1f} GB; {:.1f} GB of commit free now",
+        spdlog::info("Memory before the build: the last build peaked at {:.1f} GB; {:.1f} GB of commit free now",
                      double(build->peakMemory) / double(1ull << 30),
                      double(facts.commitLimit - std::min(facts.commitUsed, facts.commitLimit)) / double(1ull << 30));
     auto text = diagnostics::assessBuildMemory(build->peakMemory, now.current, facts);
@@ -405,7 +405,7 @@ ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& 
                              std::to_string(moved) + " plugins moved since the build; " +
                                  (conflicts.size() >= 20 ? "20 or more" : std::to_string(conflicts.size())) +
                                  " pairs of them that edit the same records swapped places, so the winner of those "
-                                 "records changes. A rebuild takes the new winners; the rest of the build is reused "
+                                 "records changes. An Update Build takes the new winners; the rest of the build is reused "
                                  "from the build cache, and records keep their FormIDs");
         }
     }
@@ -894,7 +894,7 @@ bool Pipeline::restoreLastBuild()
                      run, restored_->compiled.compiledPlugins.size(), restored_->compiled.outputs.size());
     else
         spdlog::warn("Reopened the last build ({}), but the load order or settings changed since it was built: a "
-                     "rebuild is recommended before Apply to Game ({})",
+                     "Update Build is recommended before Apply to Game ({})",
                      run, restored_->rebuildReasons.front());
     return true;
 }
@@ -2523,9 +2523,9 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
     }
     // Pre-Check: the load order or settings changed since the build.
     if (const auto why = rebuildRecommended(); !why.empty())
-        add(S::Fail, "Rebuild recommended",
+        add(S::Fail, "Update Build recommended",
             "Pre-Check found changes since this build (" + why.front() + (why.size() > 1 ? ", ..." : "") +
-                "). Applying it is not recommended: Rebuild first. It can still be applied.");
+                "). Applying it is not recommended: run an Update Build first. It can still be applied.");
     // 2. Exported: Apply switches to an export.
     if (exported_ && !exported_->directory.empty())
         add(S::Pass, "Export", "Exported to " + pathToUtf8(exported_->directory) + ".");

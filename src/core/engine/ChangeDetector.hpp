@@ -69,7 +69,8 @@ struct InstallSnapshot {
 std::string definitionsId(const RecordDefinitions& defs);
 
 enum class BuildStatus : uint8_t { NotBuilt, UpToDate, ChangesDetected, RequiresRebuild };
-const char* buildStatusName(BuildStatus s);
+const char* buildStatusName(BuildStatus s); // the stored name ("Requires Rebuild"), compared by the app
+const char* buildStatusLabel(BuildStatus s); // what is shown ("Update Build Needed")
 
 struct ChangeItem {
     std::string category; // Mod, Plugin, Archive, Load Order, Output, Settings

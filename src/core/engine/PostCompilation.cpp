@@ -756,7 +756,7 @@ ApplyPlan PostCompilation::planApply(FileTransaction& tx, const Session& session
                 join(keptOff, ", ") + (keptOff.size() == 1 ? " is" : " are") +
                 " set to stay switched off, but this build was made with " + (keptOff.size() == 1 ? "it" : "them") +
                 " in the load order (other plugins or the outputs may need " + (keptOff.size() == 1 ? "it" : "them") +
-                "). Rebuild first; the rebuild leaves " + (keptOff.size() == 1 ? "it" : "them") + " out");
+                "). Run an Update Build first; it leaves " + (keptOff.size() == 1 ? "it" : "them") + " out");
         if (!changed.empty())
             plan.check.blockers.push_back(
                 "Your load order changed since the scan (" + join(changed, "; ") +

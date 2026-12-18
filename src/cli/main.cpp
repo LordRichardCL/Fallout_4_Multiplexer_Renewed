@@ -639,7 +639,7 @@ void printChanges(const ChangeReport& r)
                        : r.status == BuildStatus::ChangesDetected ? "[!]"
                        : r.status == BuildStatus::RequiresRebuild ? "[X]"
                                                                   : "[-]";
-    std::printf("\nBuild status: %s %s\n", mark, buildStatusName(r.status));
+    std::printf("\nBuild status: %s %s\n", mark, buildStatusLabel(r.status));
     if (r.status == BuildStatus::NotBuilt) {
         std::printf("  No compiled output has been exported yet.\n");
         return;

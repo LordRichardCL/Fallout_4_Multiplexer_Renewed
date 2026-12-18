@@ -1490,11 +1490,20 @@ void CompilationPage::reviewReturning()
         QMessageBox box(QMessageBox::Warning, "FormIDs would change",
                         f.value(0).toString() +
                             "\n\nCompile anyway? Choose this only if you will start a new game or accept that saves "
-                            "made with your current build lose those records. It applies to this build only.",
+                            "made with your current build lose those records. It applies to this build only.\n\n"
+                            "Starting a new game, or many records affected? A Full Rebuild starts clean instead: "
+                            "every FormID is assigned anew, nothing is compared with the build in use, and your "
+                            "saves can be backed up first.",
                         QMessageBox::NoButton, this);
         auto* anyway = box.addButton("Compile anyway", QMessageBox::DestructiveRole);
+        auto* full = box.addButton("Full Rebuild…", QMessageBox::AcceptRole);
         box.addButton("Not now", QMessageBox::RejectRole);
         box.exec();
+        if (box.clickedButton() == full) {
+            // After this task's end: the Full Rebuild asks first and starts its own task.
+            QTimer::singleShot(0, app_, &AppController::fullRebuild);
+            return;
+        }
         if (box.clickedButton() != anyway)
             return;
         app_->config().compile.acceptFormIdChanges = true;

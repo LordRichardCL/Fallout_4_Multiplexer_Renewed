@@ -29,7 +29,7 @@ It is **not** a mod manager, load order sorter, Bash Patch replacement or runtim
 | **Compilation** | Resolve → Merge → Rewrite → Compile → Validate → Export. Field-level merging (keyword, form and leveled lists merge additions and removals), three allocation strategies, FormID translation with reference rewriting (including script properties, conditions, object templates and OMOD data), stable FormIDs across recompiles. |
 | **Conflict resolution patch** | Optional `Multiplexer_Patch.esp`, similar to a Bashed Patch: merges leveled lists, form lists, keyword lists and separate field edits between plugins that stay in the load order. Override-only, so it is always ESL-flagged and changes no FormIDs. Can be built on its own without compiling anything. |
 | **Asset traceability** | For every generated record: generated plugin, source plugin, winning override, and every mesh, material and texture it uses with the mod, archive and file path that serves it. Missing assets are reported. Nothing is duplicated. |
-| **Change detection** | Snapshots of mods, plugins (content hashes), archives, loose files, load order and dates. On startup the dashboard shows **✓ Up To Date**, **⚠ Changes Detected** (assets only) or **✖ Requires Rebuild**, with exactly what changed and which record types are affected. |
+| **Change detection** | Snapshots of mods, plugins (content hashes), archives, loose files, load order and dates. On startup the dashboard shows **✓ Up To Date**, **⚠ Changes Detected** (assets only) or **✖ Update Build Needed**, with exactly what changed and which record types are affected. |
 | **Incremental rebuilds** | Unchanged plugins are not re-parsed, unchanged override chains are not re-analysed or re-merged, and output plugins whose content did not change are not rewritten. |
 | **Validation** | Missing references, broken FormIDs, duplicate IDs, missing masters, circular dependencies, orphaned records, undecodable data, a self-check of the record definitions against your real data, and a read-back of every written file. Critical failures block export. |
 | **Reports** | Conflict, asset, dependency, compilation and validation reports as HTML, JSON and PDF. |
@@ -79,7 +79,7 @@ The only runtime effect of disabling a compiled plugin is that Fallout 4 stops a
 |---|---|
 | ✓ **Up To Date** | The compiled output matches the installed mods. |
 | ⚠ **Changes Detected** | Only the asset layer changed (loose files, archives of plugins that were not compiled). The compiled records are still valid. |
-| ✖ **Requires Rebuild** | A plugin was added, removed, updated, enabled, disabled or moved; an archive of a compiled plugin was added or removed; compilation settings changed; or a generated plugin was deleted or edited by hand. |
+| ✖ **Update Build Needed** | A plugin was added, removed, updated, enabled, disabled or moved; an archive of a compiled plugin was added or removed; compilation settings changed; or a generated plugin was deleted or edited by hand. |
 
 Plugins are fingerprinted by content hash, so re-saving or touching a file without changing it is not reported. Loose files are fingerprinted per mod by path, size and modification date. A rebuild reuses the build cache (`multiplexer.cache.sqlite`, next to the results database): unchanged plugins are not re-parsed, unchanged override chains are not re-analysed or re-merged, and output plugins with identical content are left untouched on disk. FormIDs stay stable through `Multiplexer_FormMap.tsv`.
 

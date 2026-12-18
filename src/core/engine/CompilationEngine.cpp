@@ -2607,7 +2607,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                      op.name + " is a full plugin: its " + std::to_string(op.newRecords) +
                          " new records fit a light plugin (" + std::to_string(kLightCapacity) +
                          "), but leave fewer than " + std::to_string(room) +
-                         " free. Outputs keep their light or full state on rebuilds, so a light output this full "
+                         " free. Outputs keep their light or full state from build to build, so a light output this full "
                          "would have to become a full plugin, changing its records' FormIDs, when a mod update "
                          "adds a few records. More outputs spread the records thinner");
         // An output keeps the light or full state it had in the previous build: switching changes the

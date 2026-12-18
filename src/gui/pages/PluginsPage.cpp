@@ -136,9 +136,10 @@ PluginsPage::PluginsPage(AppController* app, QWidget* parent) : Page(app, parent
     sl->addWidget(redirect_);
     keepOff_ = makeButton("Keep switched off", nullptr, "block");
     keepOff_->setToolTip(
-        "For a plugin an earlier build compiled: Apply to Game switched it off, and a rebuild that no longer compiles "
-        "it switches it back on. Keep it switched off instead: it is no longer read as a source, and Apply leaves it "
-        "off. Takes effect at the next Update Build.");
+        "For a plugin an earlier build compiled (Apply to Game switched it off, and a build that no longer compiles it "
+        "switches it back on), or one switched off in your load order that a build of all plugins reads: keep it "
+        "switched off instead. It is no longer read as a source, and Apply leaves it off. Takes effect at the next "
+        "Update Build.");
     keepOff_->setVisible(false);
     sl->addWidget(keepOff_);
     split->addWidget(side);
@@ -729,12 +730,13 @@ void PluginsPage::showDetails(int row)
     redirect_->setVisible(app_->config().compile.redirectMasters || kept);
     redirect_->setText(kept ? "Allow Master Redirection" : "Keep as it is (no redirection)");
     redirect_->setEnabled(!app_->busy() && q.value(19).toInt() && !q.value(22).toInt());
-    // Plugins an earlier build compiled (switched off by Apply, read again as sources), or kept off already.
+    // Plugins an earlier build compiled (switched off by Apply, read again as sources), switched-off plugins a build
+    // of all plugins reads, or kept off already.
     const bool keptOff = app_->keepSwitchedOff().contains(selectedPlugin_, Qt::CaseInsensitive);
     bool compiledBefore = false;
     if (auto* p = app_->pipeline(); p && p->scanned())
         if (const auto* info = p->session().findPlugin(selectedPlugin_.toStdString()))
-            compiledBefore = info->reactivated;
+            compiledBefore = info->reactivated || info->includedOff;
     keepOff_->setVisible(keptOff || compiledBefore);
     keepOff_->setText(keptOff ? "Allow switching back on" : "Keep switched off");
     keepOff_->setEnabled(!app_->busy());

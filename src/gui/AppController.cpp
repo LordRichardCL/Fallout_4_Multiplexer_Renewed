@@ -1004,7 +1004,7 @@ void AppController::runCheck()
     ensurePipeline(false);
     runTask("Check", [this](ProgressSink& p) {
         auto r = pipeline_->checkForChanges(p);
-        return QString("%1 — %2 change(s) since the last build").arg(qs(buildStatusName(r.status))).arg(r.items.size());
+        return QString("%1 — %2 change(s) since the last build").arg(qs(buildStatusLabel(r.status))).arg(r.items.size());
     });
 }
 
@@ -1406,7 +1406,7 @@ void AppController::autoCheck()
     ensurePipeline(false);
     runTask(kAutoCheck, [this](ProgressSink& p) {
         auto r = pipeline_->checkForChanges(p);
-        return QString("%1 — %2 change(s) since the last build").arg(qs(buildStatusName(r.status))).arg(r.items.size());
+        return QString("%1 — %2 change(s) since the last build").arg(qs(buildStatusLabel(r.status))).arg(r.items.size());
     });
 }
 
