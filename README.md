@@ -105,6 +105,7 @@ Every other plugin stays in the load order untouched, and the Plugins page tells
 - **New games recommended.** Records from compiled plugins receive new FormIDs, so saves made before compiling lose them. Saves made *with* a build are protected: a rebuild keeps every FormID the build in use gave (it stops and asks before any would change), and a compiled plugin never returns to the load order unasked.
 - **Archives.** BA2s named after a compiled plugin (`MyMod - Main.ba2`) no longer load automatically once the plugin is disabled. Apply to Game registers them (see above); the archive list in `Fallout4Custom.ini` is limited to 1,023 characters, and the optional F4SE archive loader lifts that limit.
 - **Load order slots.** Outputs are full ESPs unless *Light outputs* is on and they fit the light range with room to grow (200 new records by default), so a later mod update does not force them to become full plugins.
+- **SmartScreen.** The package is not code-signed yet, so Windows may show "Windows protected your PC": choose **More info → Run anyway**. Each release lists the zip's SHA-256 and carries GitHub's build provenance (below). CI signs the package once a certificate is set up ([docs/release/CODE_SIGNING.md](docs/release/CODE_SIGNING.md)).
 - **Previews.** Textures preview in every common format (BC1-BC7; BC6H HDR textures are shown clamped to the 0-1 range). Meshes show structure (blocks, materials, textures), not a 3D view.
 - **Windows.** CI builds, tests and packages the Windows version (MSVC, Qt 6) on every push. The download is the workflow artifact. Qt, SQLite and the C++ runtime are linked into the programs (static, built by vcpkg with `cmake/triplets/x64-windows-static-rel.cmake`), so the package is `Fallout4MultiplexerRenewed.exe`, `fo4mx.exe`, the F4SE plugins (`MultiplexerArchiveLoader.dll`, `MultiplexerDiagnosticRecorder.dll`, and the Load Monitor, `MultiplexerLoadMonitor.dll` with its ini) and the documents: no other DLL, nothing to install. Each binary carries a version resource (Properties → Details), and release zips carry GitHub's signed build provenance (`gh attestation verify <zip> --repo LordRichardCL/Fallout_4_Multiplexer_Renewed`).
 
@@ -178,6 +179,10 @@ docs/          specification, architecture, user guide, screenshots
 - [In-Game Testing Guide](docs/TESTING_GUIDE.md): what to check in game after switching over, and what to send back
 - [Master Redirection](docs/MASTER_REDIRECTION_DESIGN.md): letting frameworks compile when a plugin that stays uses them (advanced)
 - [Diagnostic Recorder](docs/DIAGNOSTIC_RECORDER.md): the optional F4SE plugin that records what happens in game, and what Multiplexer recognises in its logs
+
+## Licence
+
+GPL 3 ([LICENSE](LICENSE)). The record definitions are ported from xEdit, under the Mozilla Public License 2.0 ([LICENSE.txt](LICENSE.txt)); [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) lists those files and the libraries in the Windows package. [CONTRIBUTING.md](CONTRIBUTING.md) says how to build, test and report problems; [SECURITY.md](SECURITY.md) how to report a security problem privately.
 
 ## Related
 

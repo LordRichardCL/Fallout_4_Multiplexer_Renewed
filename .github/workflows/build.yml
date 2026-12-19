@@ -203,9 +203,35 @@ jobs:
           # Everything else is inside the programs: Qt, its plug-ins, SQLite, the C++ runtime (all static) and
           # the FormID reference (embedded). The game plug-ins stay files: F4SE loads them from
           # Data\F4SE\Plugins.
-          Copy-Item README.md, CHANGELOG.md, LICENSE, LICENSE.txt, docs -Destination $out -Recurse
+          Copy-Item README.md, CHANGELOG.md, LICENSE, LICENSE.txt, THIRD_PARTY_NOTICES.md, docs -Destination $out -Recurse
           $files = Get-ChildItem $out -Recurse -File
           "Package: {0} files, {1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB)
+      # Code signing, when a certificate is set up (repository secrets WINDOWS_SIGNING_PFX: the .pfx in base64,
+      # and WINDOWS_SIGNING_PASSWORD). Without them this step does nothing and the package is unsigned, as before.
+      # Signed programs and plug-ins get far fewer SmartScreen and antivirus warnings. docs/release/CODE_SIGNING.md.
+      - name: Sign the programs and plug-ins (when a certificate is set up)
+        shell: pwsh
+        env:
+          SIGNING_PFX: ${{ secrets.WINDOWS_SIGNING_PFX }}
+          SIGNING_PASSWORD: ${{ secrets.WINDOWS_SIGNING_PASSWORD }}
+        run: |
+          if (-not $env:SIGNING_PFX) { "No signing certificate set up: the package stays unsigned."; exit 0 }
+          $pfx = Join-Path $env:RUNNER_TEMP "signing.pfx"
+          [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:SIGNING_PFX))
+          try {
+            $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
+                        Sort-Object FullName -Descending | Select-Object -First 1
+            if (-not $signtool) { Write-Output "::error::signtool.exe not found"; exit 1 }
+            $out = (Resolve-Path "package/Fallout4MultiplexerRenewed").Path
+            $files = Get-ChildItem $out -File | Where-Object { $_.Extension -in '.exe', '.dll' } | ForEach-Object FullName
+            & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:SIGNING_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $files
+            if ($LASTEXITCODE -ne 0) { Write-Output "::error::Signing failed"; exit 1 }
+            & $signtool.FullName verify /pa $files
+            if ($LASTEXITCODE -ne 0) { Write-Output "::error::A signature does not verify"; exit 1 }
+            "Signed: $($files.Count) file(s)"
+          } finally {
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
       - name: Smoke test the package
         shell: pwsh
         run: |
