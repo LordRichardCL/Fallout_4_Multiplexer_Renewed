@@ -175,7 +175,7 @@ Usage:
   fo4mx diagnose --install [--game DIR]
                  check the recorder itself: is the DLL in Data\F4SE\Plugins,
                  did F4SE load it (f4se.log), and its own status log
-
+)" R"(
 Install selection:
   --mo2 DIR            Mod Organizer 2 instance folder (contains ModOrganizer.ini)
   --profile NAME       MO2 profile (default: the selected profile)

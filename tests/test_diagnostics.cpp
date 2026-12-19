@@ -1050,3 +1050,29 @@ TEST(xedit_found_started_and_its_check_read)
     CHECK(text.find("An override the output makes of another plugin's record.") != std::string::npos);
     CHECK(formatXEditCheck(readXEditCheck("nothing here", map)).find("No \"Check for Errors\"") != std::string::npos);
 }
+
+// MSVC refuses a single string literal over 16,380 bytes (C2026), which the Linux build never notices: every
+// raw string in the sources stays under it (split a long one into adjacent literals: )" R"( ).
+TEST(raw_strings_fit_msvc_limit)
+{
+    size_t files = 0;
+    for (const auto& e : std::filesystem::recursive_directory_iterator(std::filesystem::path(FO4MX_SOURCE_DIR) / "src")) {
+        const auto ext = e.path().extension();
+        if (!e.is_regular_file() || (ext != ".cpp" && ext != ".hpp" && ext != ".inc"))
+            continue;
+        ++files;
+        std::ifstream in(e.path(), std::ios::binary);
+        const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        for (size_t at = text.find("R\"("); at != std::string::npos; at = text.find("R\"(", at + 3)) {
+            const auto end = text.find(")\"", at + 3);
+            if (end == std::string::npos)
+                break;
+            const size_t size = end - (at + 3);
+            if (size >= 16000)
+                std::fprintf(stderr, "%s: a raw string of %zu bytes\n", e.path().string().c_str(), size);
+            CHECK(size < 16000);
+            at = end;
+        }
+    }
+    CHECK(files > 50);
+}
