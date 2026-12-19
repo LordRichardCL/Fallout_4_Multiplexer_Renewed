@@ -1889,6 +1889,11 @@ bool Pipeline::compile(ProgressSink& progress)
             comparison_ = compareBuilds(before, after);
             comparison_->previousSource = pathToUtf8(config_.compile.previousFormMap.parent_path());
             const auto& cmp = *comparison_;
+            spdlog::info("Compared with the previous build: {} records keep their FormID, {} new, {} get another "
+                         "FormID, {} no longer in the build; {} plugins compiled for the first time, {} back in the "
+                         "load order",
+                         cmp.kept, cmp.added.size(), cmp.moved.size() + cmp.renumbered.size(), cmp.removed.size(),
+                         cmp.newlyCompiled.size(), cmp.returned.size());
             validation_->fail(Severity::Info, "Build Comparison",
                               cmp.same() ? std::string("Same as the previous build: every record keeps its FormID")
                                          : std::to_string(cmp.kept) + " record(s) keep their FormID, " +
@@ -1917,6 +1922,10 @@ bool Pipeline::compile(ProgressSink& progress)
                 std::none_of(config_.analysis.selectedPlugins.begin(), config_.analysis.selectedPlugins.end(),
                              [&](const std::string& n) { return toLower(n) == p.key; }))
                 continue;
+            // In the log too, so a support bundle says why each one no longer compiles.
+            const std::string why = p.reasons.empty() ? std::string("not compiled") : join(p.reasons, "; ");
+            spdlog::info("Returning to the load order{}: {} (compiled by the last build): {}",
+                         allowed.count(p.key) ? " (you allowed it)" : ", waiting for your choice", p.name, why);
             if (allowed.count(p.key)) {
                 validation_->fail(Severity::Warning, "Returning Plugins",
                                   p.name + " returns to the load order (you allowed it): " + join(p.reasons, "; "),

@@ -528,6 +528,7 @@ A plugin an earlier build compiled that this build keeps in the load order must 
 
 **FormIDs stay the same from build to build.** Saves refer to compiled records by the outputs' FormIDs, so a rebuild keeps every record where the build in use put it:
 - records keep their output and object ID (from the previous build's `Multiplexer_FormMap.tsv`);
+- cells, worldspaces and their placed references stay in the output the previous build put them in while its master list has room, also when the output count grows (new ones go into the last output in use, as before);
 - a new record that a record of the previous build now refers to goes into the same output or an earlier one, so the older record does not have to move to a later output (a light output takes it only while it stays within the light range);
 - each output stays light (ESL) or full as it was in the previous build, whatever **Light outputs** says (that setting, and its room to grow, apply to new outputs), because switching changes the FormID of every record in it. It switches only when it must (more new records than a light plugin holds, or new cells or worldspaces).
 

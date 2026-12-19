@@ -1741,3 +1741,58 @@ TEST(definition_check_checks_group_layouts)
     std::string txt2((std::istreambuf_iterator<char>(in2)), std::istreambuf_iterator<char>());
     CHECK(txt2.find("Group Layout") != std::string::npos);
 }
+
+// A cell and its placed references the previous build placed stay in their output when the output count grows
+// (they went into the last output in use, so a larger count moved them all, changing their FormIDs).
+TEST(placed_references_keep_their_output_when_the_output_count_grows)
+{
+    auto root = buildInstall("worldstays");
+    auto data = root / "Game" / "Data";
+    const uint32_t P = RecordFlags::Persistent;
+    writePlugin(data / "ModW.esp", {"Fallout4.esm"},
+                {record("CELL", 0x01000800, {zs("EDID", "StayVault")}),
+                 record("REFR", 0x01000801, {zs("EDID", "StayDoor"), u32("NAME", 0x800)}, P),
+                 record("REFR", 0x01000802, {zs("EDID", "StayClutter"), u32("NAME", 0x800)})});
+    writePlugin(data / "ModK.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "ModK_Keyword")})});
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModK.esp\n*ModW.esp\n");
+    auto cfg = configFor(root);
+    cfg.compile.outputCount = 2;
+    auto outputOf = [](const Pipeline& p, const char* edid) {
+        const auto* c = p.compiledOutput();
+        for (const auto& e : c->records)
+            if (p.session().editorIdOf(e.key) == edid)
+                return c->outputs[static_cast<size_t>(e.output)].name;
+        return std::string();
+    };
+    std::string before;
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        p.exportOutputs();
+        before = outputOf(p, "StayDoor");
+        CHECK(!before.empty());
+    }
+    // More outputs, and a new mod with records of its own.
+    std::vector<Record> many; // about 4.8 MB: outputs take 2 MB at least before the next one starts
+    for (uint32_t i = 0; i < 80; ++i)
+        many.push_back(record("KYWD", 0x01000800 + i,
+                              {zs("EDID", "ModN_" + std::to_string(i)), zs("FULL", std::string(60000, 'n'))}));
+    writePlugin(data / "ModN.esp", {"Fallout4.esm"}, many);
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModK.esp\n*ModW.esp\n*ModN.esp\n");
+    cfg.compile.outputCount = 4;
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    const bool compiled = p.compile();
+    for (const auto& is : p.validation()->issues)
+        if (is.category == "FormID Stability")
+            std::fprintf(stderr, "%s\n", is.message.c_str());
+    CHECK(compiled);
+    CHECK_EQ(outputOf(p, "StayDoor"), before);
+    CHECK_EQ(outputOf(p, "StayClutter"), before);
+    CHECK_EQ(outputOf(p, "StayVault"), before);
+    for (const auto& e : p.compiledOutput()->records)
+        CHECK(!e.formIdChanged);
+}

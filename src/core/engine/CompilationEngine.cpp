@@ -2440,6 +2440,11 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             for (const auto& [root, members] : clusters)
                 worldClusters.push_back(members);
             int oOf[2] = {worldOutputOf[0], worldOutputOf[1]};
+            // A cluster the previous build placed stays in its output while the masters fit there: a larger
+            // output count (or new records in new outputs) moves the last output in use, and with it every
+            // cell, worldspace and placed reference, all of them changing FormID.
+            std::map<int, std::set<PluginIndex>> keptMasters; // output -> its masters, with the clusters kept
+            size_t clustersKept = 0;
             for (const auto& [tierRoot, members] : clusters) {
                 const int t = tierRoot.first;
                 const FormKey root = tierRoot.second;
@@ -2449,11 +2454,32 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 std::set<PluginIndex> need;
                 for (auto v : members)
                     retainedMastersOf(out.records[v], need);
+                int previousOf = -1;
+                for (auto v : members)
+                    previousOf = std::max(previousOf, previousOutput[v]);
+                if (previousOf >= (t == 0 ? 0 : K) && previousOf < tierEnd && previousOf != o) {
+                    auto [kept, fresh] = keptMasters.try_emplace(previousOf);
+                    if (fresh)
+                        for (uint32_t v = 0; v < out.records.size(); ++v)
+                            if (!out.records[v].world && !out.records[v].patch && pref[v] == previousOf)
+                                retainedMastersOf(out.records[v], kept->second);
+                    std::set<PluginIndex> merged = kept->second;
+                    merged.insert(need.begin(), need.end());
+                    if (merged.size() <= limit) {
+                        kept->second = std::move(merged);
+                        for (auto v : members)
+                            pref[v] = previousOf;
+                        ++clustersKept;
+                        continue;
+                    }
+                }
                 std::set<PluginIndex> merged = current;
                 merged.insert(need.begin(), need.end());
                 if (merged.size() > limit && o + 1 < tierEnd) {
                     ++o;
                     merged = need;
+                    if (auto k = keptMasters.find(o); k != keptMasters.end()) // clusters kept there count too
+                        merged.insert(k->second.begin(), k->second.end());
                 }
                 if (merged.size() > limit)
                     addIssue(Severity::Error, "World Layout",
@@ -2464,6 +2490,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 for (auto v : members)
                     pref[v] = o;
             }
+            if (clustersKept)
+                spdlog::info("{} cells and worldspaces stay in the output the previous build put them in", clustersKept);
         }
     }
 
@@ -2580,7 +2608,10 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             stability.push_back({v, out.outputName(previousOutput[v]) + " to " + out.outputName(e.output),
                                  session.formLabel(e.key) + " moved from " + out.outputName(previousOutput[v]) +
                                      " to " + out.outputName(e.output) +
-                                     " because of new dependencies; saves referencing it may break"});
+                                     (e.world ? " with its cell or worldspace (new references, or its masters no "
+                                                "longer fit there)"
+                                              : " because of new dependencies") +
+                                     "; saves referencing it may break"});
         }
     }
 
