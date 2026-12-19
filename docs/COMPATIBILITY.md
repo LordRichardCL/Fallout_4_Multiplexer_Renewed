@@ -24,6 +24,7 @@ What has been confirmed, and how. **Fallout 4 Multiplexer Renewed is alpha softw
 | Safest preset | Build verified | |
 | Recommended preset (patch choices, cell settings, previs translation, patch plugin) | First session | 22 Nov 2026 with every setting on: new game, about 30 minutes, no crash | Previs numbering confirmed in game on one cell (USAFSatellite01, see RECORD_HANDLING_AUDIT.md) |
 | Auto-Merger (scripts and configs relinked) | Build verified | 22 Nov 2026: 393 files relinked, 0 errors |
+| Fallout 4 Next Gen (1.10.980 and later) | Experimental | Record layouts are Old Gen's (xEdit has none that are Next Gen-only); the F4SE archive loader is off; the app warns when the game and the runtime chosen in Settings differ |
 | Light outputs | Experimental | |
 | Placeholders for unused masters | Experimental | |
 | Master Redirection | Experimental | Mod Organizer 2 only |

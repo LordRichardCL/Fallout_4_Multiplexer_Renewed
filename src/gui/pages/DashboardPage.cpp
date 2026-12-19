@@ -558,7 +558,7 @@ void DashboardPage::refresh()
     const QString kind = meta("install_kind");
     const QString game = meta("game_path");
     subtitle_->setText(have ? QString("%1 · Fallout 4 %2 · %3").arg(kind, meta("game_version"), meta("runtime_profile"))
-                            : QString("Load order compiler for Fallout 4 1.10.163"));
+                            : QString("Load order compiler for Fallout 4 (Old Gen 1.10.163; Next Gen experimental)"));
     subtitle_->setToolTip(game);
 
     qint64 esm = 0, esp = 0, esl = 0, total = 0;

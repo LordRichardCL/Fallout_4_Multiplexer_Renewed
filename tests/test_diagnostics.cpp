@@ -1076,3 +1076,24 @@ TEST(raw_strings_fit_msvc_limit)
     }
     CHECK(files > 50);
 }
+
+TEST(game_version_matched_with_the_runtime_chosen)
+{
+    using fo4mx::RuntimeProfile;
+    CHECK(fo4mx::runtimeOfGameVersion("1.10.163.0") == RuntimeProfile::OldGen_1_10_163);
+    CHECK(fo4mx::runtimeOfGameVersion("1.10.138.0") == RuntimeProfile::OldGen_1_10_163);
+    CHECK(fo4mx::runtimeOfGameVersion("1.10.980.0") == RuntimeProfile::NextGen);
+    CHECK(fo4mx::runtimeOfGameVersion("1.10.984") == RuntimeProfile::NextGen);
+    CHECK(fo4mx::runtimeOfGameVersion("1.11.191.0") == RuntimeProfile::NextGen);
+    CHECK(!fo4mx::runtimeOfGameVersion("unknown"));
+    CHECK(!fo4mx::runtimeOfGameVersion(""));
+    CHECK(!fo4mx::runtimeOfGameVersion("2.0"));
+    CHECK(fo4mx::runtimeMismatch(RuntimeProfile::OldGen_1_10_163, "1.10.163.0").empty());
+    CHECK(fo4mx::runtimeMismatch(RuntimeProfile::NextGen, "1.11.191.0").empty());
+    CHECK(fo4mx::runtimeMismatch(RuntimeProfile::NextGen, "unknown").empty());
+    CHECK(fo4mx::runtimeMismatch(RuntimeProfile::OldGen_1_10_163, "1.11.191.0").find("choose Next Gen") !=
+          std::string::npos);
+    CHECK(fo4mx::runtimeMismatch(RuntimeProfile::NextGen, "1.10.163.0").find("choose Old Gen") != std::string::npos);
+    CHECK(fo4mx::runtimeMismatch(RuntimeProfile::OldGen_1_10_163, "1.10.138.0").find("targets 1.10.163") !=
+          std::string::npos);
+}

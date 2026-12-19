@@ -396,16 +396,54 @@ size_t ResolvedInstall::enabledModCount() const
     return static_cast<size_t>(std::count_if(mods.begin(), mods.end(), [](const ModInfo& m) { return m.enabled; }));
 }
 
+std::optional<RuntimeProfile> runtimeOfGameVersion(std::string_view version)
+{
+    int part[3] = {0, 0, 0};
+    size_t i = 0;
+    for (int k = 0; k < 3; ++k) {
+        if (i >= version.size() || version[i] < '0' || version[i] > '9')
+            return std::nullopt;
+        while (i < version.size() && version[i] >= '0' && version[i] <= '9' && part[k] < 100000)
+            part[k] = part[k] * 10 + (version[i++] - '0');
+        if (k < 2) {
+            if (i >= version.size() || version[i] != '.')
+                return std::nullopt;
+            ++i;
+        }
+    }
+    if (part[0] != 1)
+        return std::nullopt;
+    if (part[1] > 10 || (part[1] == 10 && part[2] >= 980))
+        return RuntimeProfile::NextGen;
+    return RuntimeProfile::OldGen_1_10_163;
+}
+
+std::string runtimeMismatch(RuntimeProfile chosen, std::string_view gameVersion)
+{
+    const auto found = runtimeOfGameVersion(gameVersion);
+    if (!found)
+        return {};
+    const std::string v(gameVersion);
+    if (chosen == RuntimeProfile::OldGen_1_10_163 && *found == RuntimeProfile::NextGen)
+        return "The game is Fallout 4 " + v + " (Next Gen), but Settings -> Installation says Old Gen (1.10.163): "
+               "choose Next Gen there, so the checks and the archive loader match your game.";
+    if (chosen == RuntimeProfile::OldGen_1_10_163 && v.rfind("1.10.163", 0) != 0)
+        return "The game is Fallout 4 " + v + "; this profile targets 1.10.163 (Old Gen). Results may not match your "
+               "runtime.";
+    if (chosen == RuntimeProfile::NextGen && *found == RuntimeProfile::OldGen_1_10_163)
+        return "The game is Fallout 4 " + v + " (Old Gen), but Settings -> Installation says Next Gen: choose Old Gen "
+               "(1.10.163) there.";
+    return {};
+}
+
 ResolvedInstall resolveInstall(const InstallConfig& config)
 {
     ResolvedInstall out = config.kind == InstallKind::ModOrganizer2 ? resolveMo2(config) : resolveDirect(config);
     if (!fs::is_directory(out.dataPath))
         throw std::runtime_error("Data folder not found: " + pathToUtf8(out.dataPath));
     out.gameVersion = platform::detectGameVersion(out.gamePath);
-    if (config.runtime == RuntimeProfile::OldGen_1_10_163 && out.gameVersion.rfind("1.10.163", 0) != 0 &&
-        out.gameVersion != "unknown")
-        out.warnings.push_back("Detected Fallout 4 " + out.gameVersion +
-                               "; this profile targets 1.10.163 (Old Gen). Results may not match your runtime.");
+    if (const auto m = runtimeMismatch(config.runtime, out.gameVersion); !m.empty())
+        out.warnings.push_back(m);
     for (const auto& w : out.warnings)
         spdlog::warn("{}", w);
     return out;

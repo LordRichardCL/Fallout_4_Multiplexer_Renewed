@@ -5,7 +5,9 @@
 #include "vfs/VirtualFileSystem.hpp"
 
 #include <filesystem>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -102,6 +104,13 @@ const std::vector<std::string>& basePlugins();
 bool isBaseGamePlugin(std::string_view name);
 
 // Reads the mod manager / game configuration. Throws on unusable configuration.
+// The runtime a Fallout4.exe version belongs to: Old Gen up to 1.10.163, Next Gen from 1.10.980 (and 1.11.x);
+// nullopt when the version is unknown or not a version.
+std::optional<RuntimeProfile> runtimeOfGameVersion(std::string_view version);
+// What to say when the runtime chosen in Settings does not match the game found (empty when it does, or the
+// version is unknown).
+std::string runtimeMismatch(RuntimeProfile chosen, std::string_view gameVersion);
+
 ResolvedInstall resolveInstall(const InstallConfig& config);
 
 // Adds the Data folder and (for MO2) all enabled mods + overwrite to the VFS, then scans.

@@ -2896,6 +2896,16 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
     }
     // 5. What the game needs for the switches that are on, and a crash logger for the test.
     const auto& install = session_->install;
+    // The game's version against the runtime chosen in Settings.
+    if (const auto m = runtimeMismatch(install.config.runtime, install.gameVersion); !m.empty())
+        add(S::Warn, "Game version", m);
+    else if (runtimeOfGameVersion(install.gameVersion))
+        add(S::Pass, "Game version",
+            "Fallout 4 " + install.gameVersion +
+                (install.config.runtime == RuntimeProfile::NextGen
+                     ? std::string(" (Next Gen). Next Gen support is experimental: the record layouts are Old Gen's, "
+                                   "checked by size, and the F4SE archive loader stays off.")
+                     : std::string(" (Old Gen), the version this app is tested on.")));
     std::error_code ec;
     const bool f4se = std::filesystem::exists(install.gamePath / "f4se_loader.exe", ec);
     if (config_.f4seArchiveLoader || config_.diagnosticRecorder || config_.loadMonitorPackage)
