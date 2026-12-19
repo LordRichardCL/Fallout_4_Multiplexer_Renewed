@@ -5,6 +5,7 @@
 #include "engine/Exporter.hpp"
 #include "ba2/Ba2Archive.hpp"
 #include "engine/BuildHistory.hpp"
+#include "vfs/VirtualFileSystem.hpp"
 #include "engine/Pipeline.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include "diagnostics/HandleLimit.hpp"
@@ -137,7 +138,7 @@ Usage:
                                             and with --at the counts inside that plugin up to that
                                             record; writes a table (default Multiplexer_StartupRefs.tsv
                                             in the current folder) for a support request
-  fo4mx crash-log [Crash-*.log] [--formmap <export>\\Data\\Multiplexer_FormMap.tsv]
+  fo4mx crash-log [Crash-*.log] [--formmap <export>\\Data\\Multiplexer_FormMap.tsv] [--db FILE]
                                             name the original mods behind a Buffout 4 crash log
                  delete exports in the output folder beyond the newest N (default
                  5; never the latest), and with --unfinished also unfinished ones
@@ -711,8 +712,19 @@ int cmdCrashLog(const Args& a)
             if (!line.empty() && line[0] != '#')
                 redirected.insert(line.substr(0, line.find('\t')));
     }
-    std::printf("%s\n%s", pathToUtf8(file).c_str(),
-                diagnostics::formatCrashReport(diagnostics::translateCrashLog(text, map, {}, redirected)).c_str());
+    std::printf("%s\n", pathToUtf8(file).c_str());
+    // The build made last before the crash (--db: the results database the build history sits beside).
+    {
+        PipelineConfig cfg;
+        cfg.databasePath = a.has("--db") ? utf8ToPath(a.get("--db")) : platform::applicationDataDir() / "multiplexer.sqlite";
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(file, ec);
+        if (const auto history = Pipeline::buildHistoryFile(cfg); !ec && !history.empty())
+            if (const auto note = build_history::crashNote(build_history::read(history), std::time_t(toUnixTime(when)));
+                !note.empty())
+                std::printf("%s\n", note.c_str());
+    }
+    std::printf("%s", diagnostics::formatCrashReport(diagnostics::translateCrashLog(text, map, {}, redirected)).c_str());
     return 0;
 }
 
@@ -873,7 +885,8 @@ int cmdStartupCheck(const Args& a)
 }
 
 // The crash log read against a build (its Data folder or root holding Multiplexer_FormMap.tsv).
-std::string crashReadingAgainst(const std::filesystem::path& crashLog, const std::filesystem::path& build)
+std::string crashReadingAgainst(const std::filesystem::path& crashLog, const std::filesystem::path& build,
+                                const std::filesystem::path& historyFile = {})
 {
     std::ifstream in(crashLog, std::ios::binary);
     if (!in)
@@ -895,6 +908,13 @@ std::string crashReadingAgainst(const std::filesystem::path& crashLog, const std
         if (const auto warn = diagnostics::logBuildWarning(crashLog, build); !warn.empty())
             note += "\n" + warn;
         break;
+    }
+    if (std::error_code ec; !historyFile.empty()) {
+        const auto when = std::filesystem::last_write_time(crashLog, ec);
+        if (const auto n = ec ? std::string() : build_history::crashNote(build_history::read(historyFile),
+                                                                         std::time_t(toUnixTime(when)));
+            !n.empty())
+            note += "\n" + n;
     }
     return pathToUtf8(crashLog.filename()) + "\n" + note + "\n\n" +
            diagnostics::formatCrashReport(diagnostics::translateCrashLog(text, map, {}, redirected));
@@ -976,7 +996,7 @@ int cmdSupportBundle(const Args& a)
             in.logs.push_back(it->path());
     in.crashLog = diagnostics::newestCrashLog();
     if (!in.crashLog.empty())
-        in.crashReading = crashReadingAgainst(in.crashLog, in.packageRoot);
+        in.crashReading = crashReadingAgainst(in.crashLog, in.packageRoot, Pipeline::buildHistoryFile(cfg));
     in.recorderSession = diagnostics::newestSession(diagnostics::defaultRecorderFolder());
     if (const auto papyrus = diagnostics::defaultPapyrusLog(); std::filesystem::exists(papyrus, ec))
         in.extraFiles.push_back({papyrus, "papyrus/" + pathToUtf8(papyrus.filename())});
@@ -1145,6 +1165,14 @@ int runPipeline(const Args& a, const PipelineConfig& cfg, Pipeline& p)
         if (const auto memory = p.memoryForecast(); !memory.empty())
             std::fprintf(stderr, "warning: %s\n", memory.c_str());
     p.scan(progress);
+    if (a.command == "compile") {
+        const auto loc = p.outputLocation();
+        const auto last = loc.layout == output::Layout::GameData ? std::nullopt : output::latestRun(loc);
+        if (const auto disk = p.diskForecast(true, a.has("--dry-run") ? std::filesystem::path() : loc.root,
+                                             last.value_or(std::filesystem::path()));
+            !disk.empty())
+            std::fprintf(stderr, "warning: disk space may run short: %s\n", disk.c_str());
+    }
     if (a.command == "decisions") {
         if (a.positional.size() < 2 || (a.positional[0] != "export" && a.positional[0] != "import"))
             throw std::runtime_error("decisions: export <file.json> or import <file.json> [--replace] required");
@@ -1364,6 +1392,7 @@ int cmdDiagnose(const Args& a)
 int main(int argc, char** argv)
 {
     try {
+        const platform::KeepAwake awake; // a compile of a large load order runs for half an hour or more
         if (argc > 0)
             g_exeDir = std::filesystem::absolute(utf8ToPath(argv[0])).parent_path();
         Args a = parseArgs(argc, argv);

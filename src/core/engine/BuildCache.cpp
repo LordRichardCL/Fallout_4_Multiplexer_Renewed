@@ -178,6 +178,38 @@ void logCacheUse(const char* what, const char* unit, const BuildCache::Counters&
                  saved, restoreSeconds);
 }
 
+uint64_t BuildCache::unusedBytes(const std::filesystem::path& file)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec))
+        return 0;
+    db::Database db;
+    db.open(file);
+    const auto pages = db.scalar("PRAGMA freelist_count").value_or(0);
+    const auto size = db.scalar("PRAGMA page_size").value_or(0);
+    return static_cast<uint64_t>(std::max<int64_t>(0, pages)) * static_cast<uint64_t>(std::max<int64_t>(0, size));
+}
+
+void BuildCache::compact(const std::filesystem::path& file)
+{
+    std::error_code ec;
+    if (!std::filesystem::exists(file, ec))
+        return;
+    const auto before = std::filesystem::file_size(file, ec);
+    const auto started = std::chrono::steady_clock::now();
+    {
+        db::Database db;
+        db.open(file);
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+        db.exec("VACUUM");
+        db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+    }
+    const auto after = std::filesystem::file_size(file, ec);
+    spdlog::info("Build cache compacted in {:.1f} s: {} -> {}",
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count(), formatBytes(before),
+                 formatBytes(after));
+}
+
 std::filesystem::path BuildCache::defaultPathFor(const std::filesystem::path& databasePath)
 {
     auto dir = databasePath.has_parent_path() ? databasePath.parent_path() : std::filesystem::current_path();

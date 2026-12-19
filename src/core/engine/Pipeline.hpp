@@ -153,6 +153,14 @@ public:
     // Before a rebuild: whether the memory free now covers what the last build needed (its recorded peak against
     // the commit free on Windows). Empty when it does or cannot be told; otherwise a warning, also logged.
     std::string memoryForecast();
+    // The build cache's file (empty when the cache is off), and compacting it: closes it first (reopened when
+    // next needed).
+    std::filesystem::path cacheFile() const;
+    void compactCache();
+    // Free disk space for what a build (writing the results and the cache) and an export (a new export folder,
+    // the size of `lastExport` or 1 GB) need, on each drive; empty when it fits. `exportRoot` empty: no export.
+    std::string diskForecast(bool build, const std::filesystem::path& exportRoot,
+                             const std::filesystem::path& lastExport) const;
     // What an Update Build or a Full Rebuild would read, and the save it may affect, from plugins.txt, the plugin
     // headers and the newest save (well under a second): shown before they start. Leaves the results as they are.
     struct BuildPreview {
@@ -234,6 +242,9 @@ public:
     const WorldCheckResult* worldCheck() const { return worldCheck_ ? &*worldCheck_ : nullptr; }
     // What a save is checked against: the load order after this compile when there is one, else now.
     diagnostics::SaveCheckInput saveCheckInput() const;
+    // What the newest save loses with the build just compiled, by plugin (diagnostics::formatSaveLoss); empty
+    // when nothing is compiled, no save is found, or it loses no records.
+    std::string newestSaveLoss() const;
 
     // "Ready to test?": what the testing guide asks for before Apply to Game, each Pass, Warn or Fail with why.
     // `save`: a save to check against the build (the newest by default; none checked when empty).

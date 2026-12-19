@@ -131,6 +131,17 @@ public:
     // Deletes them, and unfinished exports left by a failed run, as a task.
     void deleteOlderBuilds(int keep);
 
+    // What this app keeps on disk, for Settings → Storage.
+    struct StorageItem {
+        QString name;
+        std::filesystem::path path; // the file or folder (opened by Open Folder)
+        quint64 bytes = 0;
+        QString note; // "2 builds", "1.8 GB unused: Compact frees it"
+    };
+    std::vector<StorageItem> storage() const;
+    // Compacts the build cache (a task: it closes the cache, rewrites it and opens it again).
+    void compactCache();
+
     QStringList excludedPlugins() const;
     // Plugins an earlier build compiled that stay switched off (InstallConfig::keepSwitchedOff), saved at once.
     QStringList keepSwitchedOff() const;
@@ -286,6 +297,8 @@ private:
     std::optional<fo4mx::Pipeline::BuildPreview> previewBuild();
     void ensurePipeline(bool fresh);
     bool memoryAllows(const QString& what);
+    // Free disk space for a build (results, cache) and an export (a new export folder): asks when short.
+    bool diskAllows(const QString& what, bool build, bool exporting);
 
     // The pipeline's configuration from the settings state. The results database is the saved one:
     // a path typed on the Settings page takes effect when saved.

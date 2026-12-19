@@ -9,13 +9,19 @@
 #include "widgets/PluginSelection.hpp"
 #include "widgets/Widgets.hpp"
 
+#include "engine/BuildCache.hpp"
+#include "engine/CacheVersions.hpp"
+#include "Format.hpp"
+
 #include <QCheckBox>
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
 #include <QSettings>
+#include <QSignalSpy>
 #include <QSpinBox>
 #include <QTemporaryDir>
 #include <QTest>
@@ -304,6 +310,42 @@ private slots:
         for (const char* page : {"Compilation", "Advanced Users Auto-Merger", "Settings", "Dashboard"})
             window_->showPage(page);
         QVERIFY(!app_->hasUnsavedSettings());
+    }
+
+    // Settings → Storage lists what the app keeps on disk; Compact Build Cache frees the cache's unused space.
+    void storage_overview_and_compact()
+    {
+        const auto cache = fo4mx::BuildCache::defaultPathFor(gui::toPath(dir_.filePath("results.sqlite")));
+        {
+            fo4mx::BuildCache c(cache, fo4mx::CacheVersions::current());
+            std::vector<uint64_t> keys;
+            std::vector<std::vector<uint8_t>> blobs;
+            for (uint64_t k = 1; k <= 1200; ++k) {
+                keys.push_back(k);
+                blobs.push_back(std::vector<uint8_t>(64 * 1024, 5));
+            }
+            c.putMany("merges", keys, blobs);
+            for (auto& b : blobs)
+                b = {1};
+            c.putMany("merges", keys, blobs);
+        }
+        QVERIFY(fo4mx::BuildCache::unusedBytes(cache) >= (64ull << 20));
+        window_->showPage("Settings");
+        auto* overview = settings()->findChild<QLabel*>("storageOverview");
+        QVERIFY(overview);
+        for (const char* item : {"Results database", "Build cache", "Exports", "Logs", "In all", "Compact frees it"})
+            QVERIFY2(overview->text().contains(item), item);
+        if (const QString shots = qEnvironmentVariable("FO4MX_SHOTS"); !shots.isEmpty())
+            overview->parentWidget()->grab().save(shots + "/storage.png");
+        auto* compact = settings()->findChild<QPushButton*>("compactCache");
+        QVERIFY(compact && compact->isEnabled());
+        QSignalSpy done(app_.get(), &gui::AppController::taskFinished);
+        QTest::mouseClick(compact, Qt::LeftButton);
+        QVERIFY(done.wait(60000));
+        QVERIFY2(done.first().at(1).toBool(), qPrintable(done.first().at(2).toString()));
+        QVERIFY(done.first().at(2).toString().startsWith("Build cache compacted"));
+        QVERIFY(fo4mx::BuildCache::unusedBytes(cache) < (64ull << 20));
+        QTRY_VERIFY(!overview->text().contains("Compact frees it"));
     }
 
     void cleanup()

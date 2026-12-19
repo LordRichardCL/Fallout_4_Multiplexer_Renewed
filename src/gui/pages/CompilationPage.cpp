@@ -1563,6 +1563,9 @@ void CompilationPage::reviewFormIdStability(const QString& finding)
         if (!names.isEmpty())
             why << "Most from: " + names.join(", ") + (top.size() > 5 ? QString(", and %1 more plugins").arg(top.size() - 5)
                                                                      : QString()) + ".";
+        // The save the user plays: what it loses, by plugin (only the outputs it lists count).
+        if (const auto loss = app_->pipeline()->newestSaveLoss(); !loss.empty())
+            why << "<b>Your newest save:</b> " + qs(loss).toHtmlEscaped() + ".";
     } else {
         why << finding.toHtmlEscaped();
     }
@@ -1805,6 +1808,32 @@ void CompilationPage::showBuildHistory()
     }
     table->resizeColumnsToContents();
     l->addWidget(table, 1);
+    // The selected build's plugins: added, updated and removed since the build before, compiled for the first
+    // time, and back in the load order.
+    auto* plugins = new QLabel;
+    plugins->setObjectName("buildHistoryPlugins");
+    plugins->setWordWrap(true);
+    plugins->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    plugins->setMinimumHeight(60);
+    plugins->setAlignment(Qt::AlignTop | Qt::AlignLeft);
+    l->addWidget(plugins);
+    auto showPlugins = [table, plugins, entries] {
+        const int row = table->currentRow();
+        if (row < 0 || row >= int(entries.size())) {
+            plugins->setText("Select a build to see its plugins.");
+            return;
+        }
+        const auto& e = entries[entries.size() - 1 - size_t(row)];
+        const auto text = qs(fo4mx::build_history::formatPlugins(e)).trimmed();
+        plugins->setText(text.isEmpty() ? QString("%1: no plugins added, updated, removed, compiled for the first "
+                                                  "time or back in the load order recorded.")
+                                              .arg(qs(fo4mx::build_history::formatTime(e.time)))
+                                        : qs(fo4mx::build_history::formatTime(e.time)) + "\n" + text);
+    };
+    connect(table, &QTableWidget::currentCellChanged, plugins, showPlugins);
+    if (!entries.empty())
+        table->selectRow(0);
+    showPlugins();
     auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
     auto* copy = buttons->addButton("Copy as Text", QDialogButtonBox::ActionRole);
     connect(copy, &QPushButton::clicked, &dlg, [entries] {

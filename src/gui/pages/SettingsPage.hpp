@@ -51,6 +51,10 @@ private:
     QLineEdit* database_;
     QLineEdit* reports_;
     QLabel* status_;
+    QLabel* storage_ = nullptr;
+    QPushButton* compact_ = nullptr;
+    QPushButton* openBackups_ = nullptr;
+    void refreshStorage();
     QWidget* mo2Rows_;
     QWidget* vortexRows_;
     QLineEdit* vortexDownloads_;

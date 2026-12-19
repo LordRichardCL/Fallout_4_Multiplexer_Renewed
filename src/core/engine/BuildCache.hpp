@@ -24,6 +24,11 @@ class BuildCache {
 public:
     explicit BuildCache(const std::filesystem::path& file, const CacheVersions& versions = CacheVersions::current());
     static std::filesystem::path defaultPathFor(const std::filesystem::path& databasePath);
+    // Space in the file no longer used by any entry (freed pages, kept for later writes): what compacting frees.
+    static uint64_t unusedBytes(const std::filesystem::path& file);
+    // Rewrites the file without its unused space (SQLite VACUUM: needs about the file's size free while it runs).
+    // The cache must not be open elsewhere in this process.
+    static void compact(const std::filesystem::path& file);
 
     std::optional<CachedPluginIndex> loadPluginIndex(const std::string& path, uint64_t size, int64_t modified,
                                                      uint64_t sample);

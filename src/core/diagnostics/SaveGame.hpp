@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace fo4mx {
@@ -53,7 +54,10 @@ struct SaveCheck {
     std::vector<std::string> compiledAway; // in the save, compiled by the next build: lost under their FormIDs
     std::vector<std::string> added;        // loading, not in the save (new to it: usually fine)
     std::vector<std::string> outputsInSave;
-    size_t recordsChanged = 0; // records of the previous build that the next one moves, renumbers or drops
+    // Records of the previous build that the next one moves, renumbers or drops, in the outputs the save lists
+    // (an output the save does not list holds nothing of it), and the same by the plugin they come from, most first.
+    size_t recordsChanged = 0;
+    std::vector<std::pair<std::string, size_t>> lossByPlugin;
     // Made with an earlier build than the one the game loads now: its records were renumbered or moved, so
     // the save holds them under FormIDs that now name other records (or none).
     bool earlierBuild = false;
@@ -63,6 +67,9 @@ struct SaveCheck {
 
 SaveCheck checkSave(const SaveGameInfo& save, const SaveCheckInput& input);
 std::string formatSaveCheck(const SaveGameInfo& save, const SaveCheck& check, bool nextBuild);
+// One line on what the save loses by plugin ("Nora, level 45 uses 9 plugins that lose 12,400 records:
+// TheSewers.esm (8,100), ..."); empty when it loses no records.
+std::string formatSaveLoss(const SaveGameInfo& save, const SaveCheck& check, size_t shown = 5);
 
 // The newest .fos in `folder` (default: Documents\My Games\Fallout4\Saves).
 std::filesystem::path newestSave(const std::filesystem::path& folder = {});

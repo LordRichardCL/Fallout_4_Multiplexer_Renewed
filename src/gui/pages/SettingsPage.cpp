@@ -2,15 +2,18 @@
 
 #include "Format.hpp"
 #include "SetupDialog.hpp"
+#include "widgets/BuildsDialog.hpp"
 #include "widgets/Widgets.hpp"
 
 #include "engine/VortexSupport.hpp"
 #include "vfs/GameInstall.hpp"
 #include "util/Platform.hpp"
+#include "util/Text.hpp"
 
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
+#include <QDesktopServices>
 #include <QDir>
 #include <QFileDialog>
 #include <QFormLayout>
@@ -25,6 +28,7 @@
 #include <QRadioButton>
 #include <QScrollArea>
 #include <QSpinBox>
+#include <QUrl>
 #include <QVBoxLayout>
 
 namespace gui {
@@ -304,6 +308,47 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     logs->setTextInteractionFlags(Qt::TextSelectableByMouse);
     af->addRow(logs);
 
+    QVBoxLayout* stl = nullptr;
+    l->addWidget(makeSectionCard("folder", "Storage", &stl));
+    storage_ = new QLabel;
+    storage_->setObjectName("storageOverview");
+    storage_->setWordWrap(true);
+    storage_->setTextFormat(Qt::RichText);
+    storage_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    stl->addWidget(storage_);
+    auto* manage = makeButton("Manage Builds…", "Secondary", "folder");
+    compact_ = makeButton("Compact Build Cache", "Secondary", "refresh");
+    compact_->setObjectName("compactCache");
+    compact_->setToolTip("Rewrites the build cache without the space left by entries that were replaced or emptied. "
+                         "Needs about the cache's size free while it runs. The cache keeps everything it holds.");
+    openBackups_ = makeButton("Open Save Backups", "Secondary", "folder");
+    auto* openBackups = openBackups_;
+    auto* again = makeButton("Refresh", "Secondary", "refresh");
+    auto* sbr = new QHBoxLayout;
+    for (auto* b : {manage, compact_, openBackups, again})
+        sbr->addWidget(b);
+    sbr->addStretch();
+    stl->addLayout(sbr);
+    connect(manage, &QPushButton::clicked, this, [this] {
+        showBuildsDialog(app_, this);
+        refreshStorage();
+    });
+    connect(compact_, &QPushButton::clicked, app_, &AppController::compactCache);
+    connect(openBackups, &QPushButton::clicked, this, [this] {
+        for (const auto& item : app_->storage())
+            if (item.name == "Save backups") {
+                std::error_code ec;
+                std::filesystem::create_directories(item.path, ec);
+                QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(item.path)));
+            }
+    });
+    connect(again, &QPushButton::clicked, this, &SettingsPage::refreshStorage);
+    connect(app_, &AppController::taskFinished, this, [this] {
+        if (isVisible())
+            refreshStorage();
+    });
+    connect(app_, &AppController::busyChanged, compact_, [this](bool busy) { compact_->setEnabled(!busy); });
+
     QVBoxLayout* rl = nullptr;
     l->addWidget(makeSectionCard("refresh", "Start fresh", &rl));
     auto* reset = makeButton("Reset to Fresh State…", "Danger", "block");
@@ -421,6 +466,25 @@ void SettingsPage::updateVisibility()
 void SettingsPage::refresh()
 {
     load();
+    refreshStorage();
+}
+
+void SettingsPage::refreshStorage()
+{
+    QString html = "<table cellspacing='0' cellpadding='3'>";
+    quint64 total = 0;
+    bool backups = false;
+    for (const auto& item : app_->storage()) {
+        total += item.bytes;
+        backups = backups || item.name == "Save backups";
+        html += QString("<tr><td><b>%1</b></td><td align='right'>&nbsp;&nbsp;%2&nbsp;&nbsp;</td><td>%3</td></tr>")
+                    .arg(item.name.toHtmlEscaped(), toQString(fo4mx::formatBytes(item.bytes)), item.note.toHtmlEscaped());
+    }
+    html += QString("<tr><td><b>In all</b></td><td align='right'>&nbsp;&nbsp;%1&nbsp;&nbsp;</td><td></td></tr></table>")
+                .arg(toQString(fo4mx::formatBytes(total)));
+    storage_->setText(html);
+    openBackups_->setVisible(backups);
+    compact_->setEnabled(!app_->busy());
 }
 
 namespace {

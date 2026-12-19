@@ -2,6 +2,7 @@
 #include "diagnostics/CrashLog.hpp"
 #include "diagnostics/MemoryCheck.hpp"
 #include "engine/ChangeDetector.hpp"
+#include "engine/DiskSpace.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
 #include "engine/EngineFiles.hpp"
@@ -1566,6 +1567,31 @@ TEST(support_bundle_marks_reports_older_than_the_latest_compilation)
         std::filesystem::remove_all(dir);
 }
 
+// Disk space: needs on the same drive add up, and only a drive short of space is named, with what needs it.
+TEST(disk_space_check_adds_up_needs_by_drive)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "fo4mx_disk";
+    std::filesystem::create_directories(dir);
+    uint64_t freeBytes = 1ull << 30;
+    auto space = [&](const std::filesystem::path&) {
+        return std::filesystem::space_info{200ull << 30, freeBytes, freeBytes};
+    };
+    const std::vector<DiskNeed> needs = {{dir / "results.sqlite", "the results database and build cache", 700ull << 20},
+                                         {dir / "Output" / "not yet", "the new export (the size of the last one)",
+                                          600ull << 20}};
+    const auto text = assessDiskSpace(needs, space);
+    CHECK(text.find("has 1.0 GB free; this needs about 1.3 GB") != std::string::npos);
+    CHECK(text.find("the results database and build cache (700.0 MB)") != std::string::npos);
+    CHECK(text.find("the new export") != std::string::npos);
+    freeBytes = 2ull << 30;
+    CHECK(assessDiskSpace(needs, space).empty());
+    std::ofstream(dir / "a.bin") << std::string(1000, 'x');
+    std::filesystem::create_directories(dir / "sub");
+    std::ofstream(dir / "sub" / "b.bin") << std::string(24, 'y');
+    CHECK_EQ(folderSize(dir), uint64_t(1024));
+    std::filesystem::remove_all(dir);
+}
+
 // Build comparison: kept, new, moved to another output, renumbered, gone; plugins compiled for the first
 // time and back in the load order.
 TEST(build_comparison_sorts_every_record)
@@ -1828,13 +1854,29 @@ TEST(save_game_plugin_lists_are_read)
     next.outputs = {"Dummy_Plugin_01.esp", "Dummy_Plugin_02.esp"};
     BuildComparison cmp;
     cmp.removed.resize(3);
+    for (auto& m : cmp.removed) {
+        m.outputPlugin = "dummy_plugin_01.esp"; // an output the save lists
+        m.sourcePlugin = "TheSewers.esm";
+    }
+    cmp.removed[2].sourcePlugin = "Weapons.esp";
+    cmp.moved.resize(2);
+    cmp.moved[0].before.outputPlugin = "Dummy_Plugin_01.esp";
+    cmp.moved[0].before.sourcePlugin = "TheSewers.esm";
+    cmp.moved[1].before.outputPlugin = "Dummy_Plugin_02.esp"; // not in the save: costs it nothing
+    cmp.moved[1].before.sourcePlugin = "Other.esp";
     next.comparison = &cmp;
     c = diagnostics::checkSave(s, next);
     CHECK(!c.safe);
     CHECK(c.compiledAway == std::vector<std::string>{"ModA.esp"});
     CHECK(c.missing == std::vector<std::string>({"Dummy_Plugin_01.esp", "Small.esl"}));
-    CHECK_EQ(c.recordsChanged, size_t(3));
+    CHECK_EQ(c.recordsChanged, size_t(4));
+    CHECK_EQ(c.lossByPlugin.size(), size_t(2));
+    CHECK(c.lossByPlugin[0] == std::make_pair(std::string("TheSewers.esm"), size_t(3)));
+    const auto loss = diagnostics::formatSaveLoss(s, c);
+    CHECK(loss.find(" uses 2 plugins that lose 4 records: TheSewers.esm (3), Weapons.esp (1)") != std::string::npos);
+    CHECK(diagnostics::formatSaveLoss(s, c, 1).find(", and 1 more") != std::string::npos);
     const auto text = diagnostics::formatSaveCheck(s, c, true);
+    CHECK(text.find("By the plugin they come from:\n  TheSewers.esm: 3") != std::string::npos);
     // A save made with a build lists its archive loaders under the compiled plugins' names: compiling them again
     // loses nothing (their records are in the outputs). Without an output in the save, it is a loss.
     diagnostics::SaveGameInfo withBuild;

@@ -20,6 +20,7 @@
 #include "engine/Mo2Support.hpp"
 #include "util/FileTransaction.hpp"
 #include "util/Log.hpp"
+#include "engine/DiskSpace.hpp"
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
 #include "engine/DatabaseRecovery.hpp"
@@ -804,6 +805,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
     auto message = std::make_shared<QString>();
     ProgressSink* progress = progress_.get();
     worker_ = QThread::create([work, ok, message, progress] {
+        // No sleep while it runs (Windows): a build of a large load order takes half an hour or more.
+        const platform::KeepAwake awake;
         try {
             *message = work(*progress);
             *ok = true;
@@ -1002,7 +1005,7 @@ std::string AppController::stoppedMessage() const
 void AppController::runCompile()
 {
     ensurePipeline(false);
-    if (!memoryAllows("Compile"))
+    if (!memoryAllows("Compile") || !diskAllows("Compile", true, false))
         return;
     runTask("Compile", [this](ProgressSink& p) {
         bool ok = pipeline_->compile(p);
@@ -1020,6 +1023,8 @@ void AppController::runCompile()
 void AppController::runExport()
 {
     ensurePipeline(false);
+    if (!diskAllows("Export", false, true))
+        return;
     runTask("Export", [this](ProgressSink& p) {
         auto r = pipeline_->exportOutputs(p);
         QString recorder;
@@ -1065,6 +1070,31 @@ void AppController::runCheck()
 
 // The last build's memory peak against what is free now: a build that runs out of memory fails late, so the
 // user is asked first.
+bool AppController::diskAllows(const QString& what, bool build, bool exporting)
+{
+    std::filesystem::path root, last;
+    if (exporting) {
+        try {
+            root = outputLocation().root;
+        } catch (const std::exception&) {
+        }
+        last = latestExportFolder();
+    }
+    const auto text = pipeline_->diskForecast(build, root, last);
+    if (text.empty())
+        return true;
+    if (QMessageBox::warning(QApplication::activeWindow(), "Disk space may run short",
+                             QString::fromStdString(text) +
+                                 "\n\nA build that runs out of space fails partway, often while writing the export. "
+                                 "Free some space first (Settings → Storage shows what this app keeps, and can remove "
+                                 "older builds).\n\n" +
+                                 what + " anyway?",
+                             QMessageBox::Yes | QMessageBox::No, QMessageBox::No) == QMessageBox::Yes)
+        return true;
+    spdlog::info("{} not started: disk space may run short", what.toStdString());
+    return false;
+}
+
 bool AppController::memoryAllows(const QString& what)
 {
     const auto memory = pipeline_->memoryForecast();
@@ -1356,7 +1386,7 @@ void AppController::runBuild(bool full)
     const QString name = full ? "Full Rebuild" : "Update Build";
     spdlog::info("{} started: {}", name.toStdString(), pluginSourcesName(config_.install.sources));
     ensurePipeline(true);
-    if (!memoryAllows(name))
+    if (!memoryAllows(name) || !diskAllows(name, true, true))
         return;
     pipeline_->config().fullRebuild = full;
     runTask(name, [this, full, name](ProgressSink& p) {
@@ -1919,6 +1949,72 @@ std::vector<AppController::BuildFolder> AppController::olderBuilds(int keep) con
         if (int(i) >= std::max(1, keep) && !all[i].latest && !all[i].inUse)
             out.push_back(all[i]);
     return out;
+}
+
+std::vector<AppController::StorageItem> AppController::storage() const
+{
+    std::vector<StorageItem> out;
+    std::error_code ec;
+    auto fileWithSidecars = [&](const std::filesystem::path& f) {
+        quint64 n = 0;
+        for (const char* suffix : {"", "-wal", "-shm", "-journal"}) {
+            auto p = f;
+            p += suffix;
+            if (auto size = std::filesystem::file_size(p, ec); !ec)
+                n += size;
+        }
+        return n;
+    };
+    const auto cfg = pipeline_ ? pipeline_->config() : pipelineConfig();
+    out.push_back({"Results database", cfg.databasePath, fileWithSidecars(cfg.databasePath),
+                   "the scan, analysis and compilation results; written again by each build"});
+    const auto cache = cfg.cachePath.empty() ? fo4mx::BuildCache::defaultPathFor(cfg.databasePath) : cfg.cachePath;
+    {
+        StorageItem item{"Build cache", cache, fileWithSidecars(cache), "makes Update Builds fast"};
+        try {
+            if (const auto unused = fo4mx::BuildCache::unusedBytes(cache); unused >= (64ull << 20))
+                item.note = QString("%1 of it unused (left by entries replaced or emptied): Compact frees it")
+                                .arg(qs(fo4mx::formatBytes(unused)));
+        } catch (const std::exception& e) {
+            spdlog::debug("Build cache unused space not read: {}", e.what());
+        }
+        out.push_back(item);
+    }
+    {
+        const auto all = builds();
+        StorageItem item{"Exports (builds)", {}, 0, QString("%1 build%2").arg(all.size()).arg(all.size() == 1 ? "" : "s")};
+        for (const auto& b : all) {
+            item.bytes += b.bytes;
+            if (item.path.empty())
+                item.path = b.folder.parent_path();
+        }
+        out.push_back(item);
+    }
+    if (const auto install = currentInstall()) {
+        const auto root = fo4mx::save_backup::backupRoot(*install);
+        out.push_back({"Save backups", root, fo4mx::folderSize(root), "copies of your newest saves before Apply to Game "
+                                                                       "and Full Rebuild (the newest five are kept)"});
+    }
+    const auto logs = platform::applicationDataDir() / "logs";
+    out.push_back({"Logs", logs, fo4mx::folderSize(logs), "the app's logs (the support bundle reads them)"});
+    if (const auto stopped = Pipeline::stoppedReportsDirectory(cfg); !stopped.empty() && std::filesystem::exists(stopped, ec))
+        out.push_back({"Stopped build reports", stopped, fo4mx::folderSize(stopped),
+                       "the reports of the last build that stopped; removed by the next one that passes"});
+    return out;
+}
+
+void AppController::compactCache()
+{
+    ensurePipeline(false);
+    runTask("Compact build cache", [this](ProgressSink& p) {
+        p.stage("Compacting the build cache");
+        const auto file = pipeline_->cacheFile();
+        std::error_code ec;
+        const auto before = std::filesystem::file_size(file, ec);
+        pipeline_->compactCache();
+        const auto after = std::filesystem::file_size(file, ec);
+        return QString("Build cache compacted: %1 → %2").arg(qs(fo4mx::formatBytes(before)), qs(fo4mx::formatBytes(after)));
+    });
 }
 
 void AppController::deleteOlderBuilds(int keep)

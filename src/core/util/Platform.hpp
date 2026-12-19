@@ -33,4 +33,19 @@ struct MemoryUse {
 };
 MemoryUse processMemory();
 
+// While one exists, the PC does not go to sleep on its own (the screen may still turn off): a build of a large
+// load order runs for half an hour or more, and sleep would pause it. Windows only (SetThreadExecutionState); it
+// holds for the thread that made it, so make it on the thread doing the work. Elsewhere it does nothing.
+class KeepAwake {
+public:
+    KeepAwake();
+    ~KeepAwake();
+    KeepAwake(const KeepAwake&) = delete;
+    KeepAwake& operator=(const KeepAwake&) = delete;
+    bool active() const { return active_; }
+
+private:
+    bool active_ = false;
+};
+
 } // namespace fo4mx::platform

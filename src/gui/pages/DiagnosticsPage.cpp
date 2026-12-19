@@ -10,6 +10,7 @@
 #include <QSettings>
 #include <QDate>
 #include "engine/BuildHistory.hpp"
+#include "vfs/VirtualFileSystem.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include <QComboBox>
@@ -321,6 +322,17 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
             break;
         }
     const auto report = dg::translateCrashLog(std::string_view(bytes.constData(), size_t(bytes.size())), map, {}, redirected);
+    // The build made last before the crash, from the build history: what it changed.
+    {
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(toPath(file), ec);
+        const auto history = fo4mx::Pipeline::buildHistoryFile(app_->config());
+        if (!ec && !history.empty())
+            if (const auto note = fo4mx::build_history::crashNote(fo4mx::build_history::read(history),
+                                                                  std::time_t(fo4mx::toUnixTime(when)));
+                !note.empty())
+                buildNote += "\n" + note;
+    }
     *text = toQString(std::filesystem::path(ss(file)).filename()) + "\n" + qs(buildNote) + "\n\n" +
             qs(dg::formatCrashReport(report));
     // The cells the crash names, against Check Cells (when it ran in this session).

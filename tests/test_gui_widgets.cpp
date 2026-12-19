@@ -753,13 +753,19 @@ private slots:
         second.blockingErrors = 1;
         second.compared = true;
         second.moved = 357571;
+        second.newlyCompiled = 1;
+        second.newlyCompiledNames = {"TheSewers.esm"};
+        second.pluginsUpdated = {"Weapons.esp"};
+        second.pluginsUpdatedCount = 1;
         fo4mx::build_history::append(file, second);
         page->refresh();
         auto* history = childWithText<QPushButton>(page, "Build History…");
         QVERIFY(history && !history->isHidden());
         int rows = -1;
-        QString newest, moved;
+        QString newest, moved, plugins;
         whenOpen([&](QWidget* w) {
+            if (auto* p = w->findChild<QLabel*>("buildHistoryPlugins"))
+                plugins = p->text();
             if (const QString shots = qEnvironmentVariable("FO4MX_SHOTS"); !shots.isEmpty())
                 w->grab().save(shots + "/build_history.png");
             if (auto* t = w->findChild<QTableWidget*>()) {
@@ -774,6 +780,9 @@ private slots:
         QCOMPARE(rows, 2);
         QCOMPARE(newest, QString("Stopped (1 blocking)"));
         QCOMPARE(moved, gui::formatCount(357571));
+        QVERIFY2(plugins.contains("Compiled for the first time (1): TheSewers.esm") &&
+                     plugins.contains("Plugins updated (1): Weapons.esp"),
+                 qPrintable(plugins));
 
         bool offered = false;
         whenOpen([&](QWidget* w) {

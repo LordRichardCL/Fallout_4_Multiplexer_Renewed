@@ -762,6 +762,37 @@ TEST(build_cache_starts_a_fresh_file_when_its_large_parts_go)
     BuildCache::freshFileThreshold = oldThreshold;
 }
 
+// Settings → Storage: the space left by replaced entries is counted, and Compact frees it while keeping every entry.
+TEST(build_cache_compact_frees_unused_space)
+{
+    const auto path = tempDir("cachecompact") / "compact.cache.sqlite";
+    const CacheVersions v = CacheVersions::current();
+    const std::vector<uint8_t> big(64 * 1024, 3);
+    {
+        BuildCache c(path, v);
+        std::vector<uint64_t> keys;
+        std::vector<std::vector<uint8_t>> blobs;
+        for (uint64_t k = 1; k <= 40; ++k) {
+            keys.push_back(k);
+            blobs.push_back(big);
+        }
+        c.putMany("merges", keys, blobs);
+        for (auto& b : blobs)
+            b = {1, 2, 3};
+        c.putMany("merges", keys, blobs); // the large entries' pages are now unused
+    }
+    CHECK(BuildCache::unusedBytes(path) > 1024 * 1024);
+    const auto before = std::filesystem::file_size(path);
+    BuildCache::compact(path);
+    CHECK(BuildCache::unusedBytes(path) == 0);
+    CHECK(std::filesystem::file_size(path) < before);
+    BuildCache c(path, v);
+    for (const auto& comp : c.components())
+        CHECK(!comp.reset);
+    const auto kept = c.get("merges", 7);
+    CHECK(kept.has_value() && kept->size() == 3);
+}
+
 // Every compilation is added to the build history beside the results database: the first build, exported, then
 // an update compared with it.
 TEST(build_history_records_each_compilation)
@@ -806,6 +837,48 @@ TEST(build_history_records_each_compilation)
     // A damaged line is skipped, the rest still read.
     { std::ofstream(file, std::ios::app) << "{\"time\": 12\n"; }
     CHECK_EQ(build_history::read(file).size(), size_t(2));
+    // Plugin names: kept (cut to kNamesKept, the count kept whole), read back and shown.
+    BuildHistoryEntry named = h[1];
+    named.time = h[1].time + 100;
+    named.compared = true;
+    named.newlyCompiled = 1;
+    named.newlyCompiledNames = {"New.esp"};
+    named.returned = 1;
+    named.returnedNames = {"Back.esp"};
+    for (size_t i = 0; i < build_history::kNamesKept + 5; ++i)
+        named.pluginsUpdated.push_back("Upd" + std::to_string(i) + ".esp");
+    named.pluginsUpdatedCount = named.pluginsUpdated.size();
+    named.pluginsAdded = {"Added.esp"};
+    named.pluginsAddedCount = 1;
+    build_history::append(file, named);
+    const auto again = build_history::read(file);
+    CHECK_EQ(again.size(), size_t(3));
+    CHECK(again[2].newlyCompiledNames == std::vector<std::string>{"New.esp"});
+    CHECK(again[2].returnedNames == std::vector<std::string>{"Back.esp"});
+    CHECK_EQ(again[2].pluginsUpdated.size(), build_history::kNamesKept);
+    CHECK_EQ(again[2].pluginsUpdatedCount, build_history::kNamesKept + 5);
+    CHECK(again[2].pluginsAdded == std::vector<std::string>{"Added.esp"});
+    CHECK(again[1].pluginsUpdated.empty() && again[1].pluginsUpdatedCount == 0);
+    const auto shown = build_history::formatPlugins(again[2]);
+    CHECK(shown.find("Compiled for the first time (1): New.esp") != std::string::npos);
+    CHECK(shown.find("and 5 more") != std::string::npos);
+    CHECK(shown.find("Plugins added since the build before (1): Added.esp") != std::string::npos);
+    // The build a crash happened with: the newest made before it.
+    CHECK(build_history::lastBefore(again, named.time + 5) == &again[2]);
+    CHECK(build_history::lastBefore(again, named.time - 1) == &again[1]);
+    CHECK(build_history::lastBefore(again, 5) == nullptr);
+    // A crash names the build exported last before it (the compiled one after it is not what the game ran),
+    // with what that build changed.
+    auto note = build_history::crashNote(again, named.time + 3600 * 3);
+    CHECK(note.find("First build of " + build_history::formatTime(again[0].time)) != std::string::npos);
+    CHECK(note.find("exported as " + again[0].exportName) != std::string::npos);
+    auto exported = again;
+    exported[2].outcome = "exported";
+    note = build_history::crashNote(exported, named.time + 3600 * 3);
+    CHECK(note.find("3 hour(s) before it") != std::string::npos);
+    CHECK(note.find("Compiled for the first time (1): New.esp") != std::string::npos);
+    CHECK(note.find("look at these first") != std::string::npos);
+    CHECK(build_history::crashNote(again, 5).empty());
 }
 
 TEST(incremental_rebuild_reuses_unchanged_work)

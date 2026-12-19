@@ -4,7 +4,9 @@
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
 
+#include <algorithm>
 #include <cstring>
+#include <map>
 #include <fstream>
 #include <stdexcept>
 
@@ -162,8 +164,27 @@ SaveCheck checkSave(const SaveGameInfo& save, const SaveCheckInput& in)
     for (const auto& p : in.loadOrder)
         if (!inSave.count(toLower(p)))
             c.added.push_back(p);
-    if (in.comparison && !c.outputsInSave.empty())
-        c.recordsChanged = in.comparison->formIdChanges();
+    if (in.comparison && !c.outputsInSave.empty()) {
+        std::set<std::string> saveOutputs;
+        for (const auto& o : c.outputsInSave)
+            saveOutputs.insert(toLower(o));
+        std::map<std::string, size_t> byPlugin;
+        auto lost = [&](const FormMapping& m) {
+            if (saveOutputs.count(toLower(m.outputPlugin))) {
+                ++byPlugin[m.sourcePlugin];
+                ++c.recordsChanged;
+            }
+        };
+        for (const auto& ch : in.comparison->moved)
+            lost(ch.before);
+        for (const auto& ch : in.comparison->renumbered)
+            lost(ch.before);
+        for (const auto& m : in.comparison->removed)
+            lost(m);
+        c.lossByPlugin.assign(byPlugin.begin(), byPlugin.end());
+        std::stable_sort(c.lossByPlugin.begin(), c.lossByPlugin.end(),
+                         [](const auto& a, const auto& b) { return a.second > b.second; });
+    }
     // Made with another build than the one in the game: outputs it names that this build has not, or saved
     // before this build's outputs were written (a minute's grace for file times).
     if (!c.outputsInSave.empty() && !in.outputsInGame.empty()) {
@@ -219,12 +240,34 @@ std::string formatSaveCheck(const SaveGameInfo& s, const SaveCheck& c, bool next
     list("Compiled by the build: their records get new FormIDs in the outputs, so the save loses what it holds of "
          "them (start a new game, or leave them out of compiling: Plugins page)",
          c.compiledAway);
-    if (c.recordsChanged)
+    if (c.recordsChanged) {
         o += "\n" + std::to_string(c.recordsChanged) +
              " record(s) of the build the save was made with get other FormIDs or are no longer in the build "
              "(Compilation Report → Changes since the previous build): the save loses them.\n";
+        if (!c.lossByPlugin.empty()) {
+            o += "By the plugin they come from:\n";
+            for (size_t i = 0; i < c.lossByPlugin.size() && i < 30; ++i)
+                o += "  " + c.lossByPlugin[i].first + ": " + formatCount(c.lossByPlugin[i].second) + "\n";
+            if (c.lossByPlugin.size() > 30)
+                o += "  and " + std::to_string(c.lossByPlugin.size() - 30) + " more plugins\n";
+        }
+    }
     list("New to the save (usually fine: they start fresh)", c.added);
     o += "\nThis compares the plugins the save was made with; what the save holds of each one is not read.\n";
+    return o;
+}
+
+std::string formatSaveLoss(const SaveGameInfo& s, const SaveCheck& c, size_t shown)
+{
+    if (!c.recordsChanged || c.lossByPlugin.empty())
+        return {};
+    std::string o = s.player + ", level " + std::to_string(s.level) + " uses " +
+                    formatCount(c.lossByPlugin.size()) + (c.lossByPlugin.size() == 1 ? " plugin" : " plugins") +
+                    " that lose " + formatCount(c.recordsChanged) + (c.recordsChanged == 1 ? " record: " : " records: ");
+    for (size_t i = 0; i < c.lossByPlugin.size() && i < shown; ++i)
+        o += (i ? ", " : "") + c.lossByPlugin[i].first + " (" + formatCount(c.lossByPlugin[i].second) + ")";
+    if (c.lossByPlugin.size() > shown)
+        o += ", and " + std::to_string(c.lossByPlugin.size() - shown) + " more";
     return o;
 }
 

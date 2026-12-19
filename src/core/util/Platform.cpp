@@ -198,4 +198,19 @@ std::string detectGameVersion(const std::filesystem::path& gamePath)
     return "unknown";
 }
 
+KeepAwake::KeepAwake()
+{
+#ifdef _WIN32
+    active_ = SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED) != 0;
+#endif
+}
+
+KeepAwake::~KeepAwake()
+{
+#ifdef _WIN32
+    if (active_)
+        SetThreadExecutionState(ES_CONTINUOUS);
+#endif
+}
+
 } // namespace fo4mx::platform

@@ -1,6 +1,7 @@
 #include "engine/Pipeline.hpp"
 
 #include "engine/BuildHistory.hpp"
+#include "engine/DiskSpace.hpp"
 #include "engine/PluginScanner.hpp"
 #include "engine/SaveBackup.hpp"
 #include "util/BackgroundFree.hpp"
@@ -103,6 +104,29 @@ void Pipeline::openDatabase()
         databaseNotice_ = check.notice();
     db_ = std::make_unique<db::Database>(config_.databasePath);
     db::DatabaseWriter(*db_).initSchema();
+}
+
+std::filesystem::path Pipeline::cacheFile() const
+{
+    if (!config_.useCache)
+        return {};
+    if (!config_.cachePath.empty())
+        return config_.cachePath;
+    return config_.databasePath.empty() ? std::filesystem::path() : BuildCache::defaultPathFor(config_.databasePath);
+}
+
+void Pipeline::compactCache()
+{
+    const auto file = cacheFile();
+    if (file.empty())
+        return;
+    if (session_)
+        session_->cache = nullptr;
+    cache_.reset();
+    BuildCache::compact(file);
+    openCache();
+    if (session_)
+        session_->cache = cache_.get();
 }
 
 void Pipeline::openCache()
@@ -364,6 +388,34 @@ std::vector<std::string> Pipeline::saveWarnings(const InstallSnapshot& build, co
                           " lose them after the next build (its Save Impact check names each one)");
     }
     return out;
+}
+
+std::string Pipeline::diskForecast(bool build, const std::filesystem::path& exportRoot,
+                                   const std::filesystem::path& lastExport) const
+{
+    std::vector<DiskNeed> needs;
+    std::error_code ec;
+    if (build && !config_.databasePath.empty()) {
+        uint64_t stored = 0;
+        for (const auto& f : workingFiles())
+            if (auto n = std::filesystem::file_size(f, ec); !ec)
+                stored += n;
+        // A build writes its tables again (and SQLite's log holds them until written back): a quarter of what is
+        // stored now, at least a gigabyte.
+        needs.push_back({config_.databasePath, "the results database and build cache",
+                         std::max<uint64_t>(1ull << 30, stored / 4)});
+    }
+    if (!exportRoot.empty()) {
+        const uint64_t last = lastExport.empty() ? 0 : folderSize(lastExport);
+        needs.push_back({exportRoot,
+                         last ? std::string("the new export (the size of the last one)")
+                              : std::string("the new export (an estimate)"),
+                         last ? last + (256ull << 20) : 1ull << 30});
+    }
+    auto text = assessDiskSpace(needs);
+    if (!text.empty())
+        spdlog::warn("Disk space: {}", text);
+    return text;
 }
 
 std::string Pipeline::memoryForecast()
@@ -1519,7 +1571,26 @@ void Pipeline::recordInHistory(bool ok)
         e.removed = cmp->removed.size();
         e.newlyCompiled = cmp->newlyCompiled.size();
         e.returned = cmp->returned.size();
+        e.newlyCompiledNames = cmp->newlyCompiled;
+        e.returnedNames = cmp->returned;
     }
+    // What changed since the build exported before: the scan's change report against it.
+    if (changes_.status != BuildStatus::NotBuilt)
+        for (const auto& item : changes_.items) {
+            if (item.category != "Plugin")
+                continue;
+            auto add = [&](std::vector<std::string>& l, size_t& count) {
+                ++count;
+                if (l.size() < build_history::kNamesKept)
+                    l.push_back(item.name);
+            };
+            if (item.kind == "Added")
+                add(e.pluginsAdded, e.pluginsAddedCount);
+            else if (item.kind == "Updated" || item.kind == "Modified")
+                add(e.pluginsUpdated, e.pluginsUpdatedCount);
+            else if (item.kind == "Removed" || item.kind == "Missing")
+                add(e.pluginsRemoved, e.pluginsRemovedCount);
+        }
     e.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - compileStarted_).count();
     build_history::append(file, e);
 }
@@ -2591,6 +2662,23 @@ std::vector<std::filesystem::path> Pipeline::writeReports(const std::filesystem:
 
 namespace fo4mx {
 
+std::string Pipeline::newestSaveLoss() const
+{
+    if (!session_ || !session_->scanned || !compiled_)
+        return {};
+    const auto folder = save_backup::savesFolder(session_->install);
+    const auto file = folder.empty() ? std::filesystem::path() : diagnostics::newestSave(folder);
+    if (file.empty())
+        return {};
+    try {
+        const auto save = diagnostics::readSaveGame(file);
+        return diagnostics::formatSaveLoss(save, diagnostics::checkSave(save, saveCheckInput()));
+    } catch (const std::exception& e) {
+        spdlog::debug("Newest save's loss: could not read {}: {}", pathToUtf8(file), e.what());
+        return {};
+    }
+}
+
 diagnostics::SaveCheckInput Pipeline::saveCheckInput() const
 {
     diagnostics::SaveCheckInput in;
@@ -2693,12 +2781,15 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                     pathToUtf8(save.filename()) +
                         " was made with an earlier build than the one the game loads: its FormIDs may name other "
                         "records now (quests and scenes break). Start a new game.");
-            else
+            else {
+                const auto loss = diagnostics::formatSaveLoss(info, check);
                 add(S::Warn, "Your newest save",
                     pathToUtf8(save.filename()) + " would lose content (" +
                         std::to_string(check.missing.size() + check.compiledAway.size()) + " plugin(s)" +
                         (check.recordsChanged ? ", " + std::to_string(check.recordsChanged) + " records" : "") +
-                        "): test with a new game, or read Diagnostics > Check a Save.");
+                        "): test with a new game, or read Diagnostics > Check a Save." +
+                        (loss.empty() ? std::string() : " " + loss + "."));
+            }
         } catch (const std::exception& e) {
             add(S::Warn, "Your newest save", "Could not read " + pathToUtf8(save.filename()) + ": " + e.what());
         }
