@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Load Monitor: the cell being loaded is named.** The game's opens of loose precombined meshes (`Meshes\Precombined\<plugin>\<cell>_…_OC.nif`) and previs files (`Vis\<plugin>\<cell>.uvd`), which the monitor already logged, are now read as cells: a silence right after one says *Cell: 0001A2B3 of SomeMod.esp (its precombined meshes, loose files)* with how to find it in xEdit, and the reading lists the cells with loose precombine or previs files by plugin and the last one opened. Files inside archives are not seen by the monitor, so only loose ones are named.
+  *Tested:* a new test: paths read as a plugin and cell (mixed slashes, an .esm with a space; a file outside a plugin folder, a wrong extension and another folder are not), a log with three meshes of one cell and a previs file of another, the silence named after the last mesh, and the summary; the reading of a sample log checked through `fo4mx load-log`; full core and GUI suites.
+
 - **Game version against the runtime chosen.** The install check now warns both ways: a Next Gen game (1.10.980 or later) with *Old Gen* chosen in Settings → Installation, and a 1.10.163 game with *Next Gen* chosen; **Ready to Test?** has a *Game version* line (a pass names the version, and for Next Gen says that support is experimental). No record layout was changed for Next Gen: xEdit's Fallout 4 definitions gate layouts on each record's form version, not on the game version, and none of them is Next Gen-only.
   *Tested:* a new test: versions read as Old Gen or Next Gen (1.10.163, 1.10.138, 1.10.980, 1.10.984, 1.11.191; unknown and malformed ones give nothing), and the mismatch text in each direction and none when they match; full core and GUI suites.
 

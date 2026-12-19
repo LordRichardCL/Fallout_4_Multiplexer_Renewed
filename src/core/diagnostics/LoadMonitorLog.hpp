@@ -76,8 +76,20 @@ struct LoadMonitorReading {
         std::string stage, lastObserved, lastPlugin, lastArchive;
         std::string verdict;    // the plain reading of the thread samples
         std::string memory;     // what committed memory did
+        // When the last thing opened was a loose precombined mesh or previs file: the cell it belongs to.
+        std::string cellPlugin, cell;
+        bool cellPrevis = false;
     };
     std::vector<Silence> silences;
+    // The loose precombined meshes and previs files the game opened (the monitor logs each one's first open),
+    // by the cell they belong to, in the order first seen.
+    struct CellFiles {
+        std::string plugin, cell;
+        size_t meshes = 0;
+        bool previs = false;
+    };
+    std::vector<CellFiles> cellFiles;
+    size_t lastCellFile = 0; // the one whose file was opened last
     struct Hang {
         double at = 0;
         long long ms = 0;
@@ -104,6 +116,14 @@ struct LoadMonitorReading {
     };
     std::vector<PluginTime> pluginTimes;
 };
+
+// A precombined mesh (meshes\precombined\<plugin>\<cell>_<mesh>_OC.nif) or previs file (vis\<plugin>\<cell>.uvd)
+// path: the plugin and the cell's FormID (8 hex digits, as in the name). False for any other path.
+struct WorldFileCell {
+    std::string plugin, cell;
+    bool previs = false;
+};
+bool worldFileCell(std::string_view path, WorldFileCell& out);
 
 // A log's text (any version since 0.1) read line by line.
 LoadMonitorReading readLoadMonitorLog(std::string_view text);

@@ -685,3 +685,52 @@ TEST(load_monitor_compares_sessions_and_finds_the_slowest_plugins)
     times.back().ms = 125000; // within the noise: nothing to say
     CHECK(dg::slowerBuildNote(entries, times).empty());
 }
+
+TEST(load_monitor_names_the_cell_of_loose_precombines_and_previs)
+{
+    namespace dg = fo4mx::diagnostics;
+    dg::WorldFileCell c;
+    CHECK(dg::worldFileCell("C:\\Games\\Fallout 4\\Data\\Meshes\\Precombined\\SomeMod.esp\\0001a2b3_4F5E6D7C_OC.nif", c));
+    CHECK_EQ(c.plugin, std::string("SomeMod.esp"));
+    CHECK_EQ(c.cell, std::string("0001A2B3"));
+    CHECK(!c.previs);
+    CHECK(dg::worldFileCell("D:/MO2/mods/X/Vis/Other Mod.esm/00ABCDEF.uvd", c));
+    CHECK_EQ(c.plugin, std::string("Other Mod.esm"));
+    CHECK(c.previs);
+    CHECK(!dg::worldFileCell("Data\\Meshes\\Precombined\\SomeMod.esp\\readme.txt", c));
+    CHECK(!dg::worldFileCell("Data\\Meshes\\Precombined\\0001A2B3_4F5E6D7C_OC.nif", c));
+    CHECK(!dg::worldFileCell("Data\\Vis\\SomeMod.esp\\0001A2B3.nif", c));
+    CHECK(!dg::worldFileCell("Data\\Textures\\SomeMod.esp\\0001A2B3.uvd", c));
+
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.%03llds] ", static_cast<long long>(at),
+                      static_cast<long long>(at * 1000) % 1000);
+        log += stamp + text + "\r\n";
+    };
+    line(0, "Fallout 4 Multiplexer Load Monitor 0.8.0 (F4SE 0.6.23, Fallout 4 1.10.163, thread 100)");
+    line(1, "Stage: New game: the engine is loading the world | F4SE message NewGame (thread 100)");
+    line(2, "Opened loose file C:\\Data\\Meshes\\Precombined\\SomeMod.esp\\0001A2B3_11111111_OC.nif (0.2 MB, thread 7)");
+    line(2.1, "Opened loose file C:\\Data\\Meshes\\Precombined\\SomeMod.esp\\0001A2B3_22222222_OC.nif (0.1 MB, thread 7)");
+    line(2.2, "Opened loose file C:\\Data\\Vis\\Other.esp\\00000ABC.uvd (0.0 MB, thread 7)");
+    line(2.3, "Opened loose file C:\\Data\\Meshes\\Precombined\\SomeMod.esp\\0001A2B3_33333333_OC.nif (0.1 MB, thread 7)");
+    fo4mx::loadmon::Snapshot snap;
+    snap.stage = "New game: the engine is loading the world";
+    snap.stageSince = 1000;
+    snap.current = "Opened loose file 0001A2B3_33333333_OC.nif";
+    snap.lastActivity = 2300;
+    snap.lastPlugin = "Fallout4.esm";
+    line(40, fo4mx::loadmon::quietLine(snap, 40000));
+    const auto r = dg::readLoadMonitorLog(log);
+    CHECK_EQ(r.cellFiles.size(), size_t(2));
+    CHECK_EQ(r.cellFiles[0].meshes, size_t(3));
+    CHECK(r.cellFiles[1].previs);
+    CHECK_EQ(r.silences.size(), size_t(1));
+    CHECK_EQ(r.silences[0].cell, std::string("0001A2B3"));
+    CHECK_EQ(r.silences[0].cellPlugin, std::string("SomeMod.esp"));
+    const auto text = dg::formatLoadMonitorReading(r);
+    CHECK(text.find("Cell: 0001A2B3 of SomeMod.esp (its precombined meshes, loose files)") != std::string::npos);
+    CHECK(text.find("2 cells of 2 plugins") != std::string::npos);
+    CHECK(text.find("The last one opened: cell 0001A2B3 of SomeMod.esp (3 meshes)") != std::string::npos);
+}

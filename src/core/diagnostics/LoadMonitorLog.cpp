@@ -10,6 +10,8 @@
 #include "util/FileTransaction.hpp"
 
 #include <algorithm>
+#include <cctype>
+#include <map>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -321,8 +323,63 @@ bool readsLine(std::string_view t, long long& windowMs, std::string& plugin)
 
 } // namespace
 
+bool worldFileCell(std::string_view path, WorldFileCell& out)
+{
+    std::string p(path);
+    std::replace(p.begin(), p.end(), '/', '\\');
+    const std::string low = toLower(p);
+    auto hex8At = [&](size_t at) {
+        if (at + 8 > low.size())
+            return false;
+        for (size_t i = at; i < at + 8; ++i)
+            if (!std::isxdigit(static_cast<unsigned char>(low[i])))
+                return false;
+        return true;
+    };
+    // The last "\meshes\precombined\" or "\vis\" (or one at the start), then "<plugin>\<file>".
+    for (const bool previs : {false, true}) {
+        const std::string key = previs ? "vis\\" : "meshes\\precombined\\";
+        size_t at = std::string::npos;
+        for (size_t from = 0;;) {
+            const size_t f = low.find(key, from);
+            if (f == std::string::npos)
+                break;
+            if (f == 0 || low[f - 1] == '\\')
+                at = f;
+            from = f + 1;
+        }
+        if (at == std::string::npos)
+            continue;
+        const size_t pluginAt = at + key.size();
+        const size_t slash = low.find('\\', pluginAt);
+        if (slash == std::string::npos || slash == pluginAt || low.find('\\', slash + 1) != std::string::npos)
+            continue;
+        const std::string plugin = p.substr(pluginAt, slash - pluginAt);
+        const std::string lowPlugin = low.substr(pluginAt, slash - pluginAt);
+        if (!iendsWith(lowPlugin, ".esp") && !iendsWith(lowPlugin, ".esm") && !iendsWith(lowPlugin, ".esl"))
+            continue;
+        const size_t file = slash + 1;
+        if (!hex8At(file))
+            continue;
+        const std::string rest = low.substr(file + 8);
+        if (previs ? rest != ".uvd" : (rest.empty() || rest[0] != '_' || !iendsWith(rest, ".nif")))
+            continue;
+        out.plugin = plugin;
+        out.cell = p.substr(file, 8);
+        for (auto& c : out.cell)
+            c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+        out.previs = previs;
+        return true;
+    }
+    return false;
+}
+
 LoadMonitorReading readLoadMonitorLog(std::string_view text)
 {
+    // The cell of each loose precombined mesh or previs file seen opened, by its file name (lower case): the
+    // silence notes name only the file.
+    std::map<std::string, WorldFileCell> cellOfFile;
+    std::map<std::string, size_t> cellIndex; // "plugin|cell" (lower case) -> r.cellFiles
     LoadMonitorReading r;
     Samples samples;
     std::map<std::string, LoadMonitorReading::PluginTime> byPlugin; // lower-case name
@@ -388,6 +445,14 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             s.lastObserved = field(t, "Last observed: ");
             s.lastPlugin = field(t, "Last plugin: ");
             s.lastArchive = field(t, "Last archive: ");
+            if (s.lastObserved.rfind("Opened loose file ", 0) == 0) {
+                const auto it = cellOfFile.find(toLower(s.lastObserved.substr(18)));
+                if (it != cellOfFile.end()) {
+                    s.cellPlugin = it->second.plugin;
+                    s.cell = it->second.cell;
+                    s.cellPrevis = it->second.previs;
+                }
+            }
             // A later note about the same silence: the stage and last item are the same, the time longer.
             if (inSilence && !r.silences.empty() && !r.silences.back().ended &&
                 r.silences.back().lastObserved == s.lastObserved && r.silences.back().stage == s.stage) {
@@ -462,6 +527,25 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             r.lastHeartbeatAt = at;
         } else if (t.rfind("Monitor unloading", 0) == 0) {
             r.unloaded = true;
+        } else if (t.rfind("Opened loose file ", 0) == 0) {
+            std::string path(t.substr(18));
+            if (const size_t cut = path.rfind(" ("); cut != std::string::npos)
+                path.resize(cut);
+            WorldFileCell c;
+            if (worldFileCell(path, c)) {
+                const size_t slash = path.find_last_of("\\/");
+                cellOfFile[toLower(slash == std::string::npos ? path : path.substr(slash + 1))] = c;
+                const std::string key = toLower(c.plugin) + "|" + c.cell;
+                auto [it, added] = cellIndex.emplace(key, r.cellFiles.size());
+                if (added)
+                    r.cellFiles.push_back({c.plugin, c.cell, 0, false});
+                auto& cf = r.cellFiles[it->second];
+                r.lastCellFile = it->second;
+                if (c.previs)
+                    cf.previs = true;
+                else
+                    ++cf.meshes;
+            }
         } else if (t.rfind("Load time: ", 0) == 0) {
             r.loadTimes.emplace_back(t.substr(11));
         } else if (t.rfind("Warning: ", 0) == 0) {
@@ -603,6 +687,12 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
                                                                                         ? " (being read)"
                                                                                         : " (opened)"))
               << "\n";
+            if (!s.cell.empty())
+                o << "     Cell: " << s.cell << " of " << withSources(s.cellPlugin, sources)
+                  << (s.cellPrevis ? " (its previs file, a loose file)" : " (its precombined meshes, loose files)")
+                  << ". In xEdit it is the cell of " << s.cellPlugin << " whose FormID ends in " << s.cell.substr(2)
+                  << " (the file name has load order 00); Diagnostics -> Check Cells checks its precombines and "
+                     "previs against the load order.\n";
             if (!s.lastPlugin.empty() && s.lastPlugin != "(none)" && s.lastPlugin != plugin)
                 o << "     Last plugin: " << withSources(s.lastPlugin, sources) << "\n";
             if (!s.verdict.empty())
@@ -619,6 +709,32 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
             if (!h.verdict.empty())
                 o << "     Threads: " << h.verdict << "\n";
         }
+    }
+    if (!r.cellFiles.empty()) {
+        // By plugin, most cells first; the cells of the last one opened are what the game was loading last.
+        std::map<std::string, std::pair<std::string, size_t>> byPlugin;
+        for (const auto& c : r.cellFiles) {
+            auto& e = byPlugin[toLower(c.plugin)];
+            e.first = c.plugin;
+            ++e.second;
+        }
+        std::vector<std::pair<std::string, size_t>> plugins;
+        for (const auto& [k, e] : byPlugin)
+            plugins.push_back(e);
+        std::stable_sort(plugins.begin(), plugins.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        const auto& last = r.cellFiles[std::min(r.lastCellFile, r.cellFiles.size() - 1)];
+        o << "\nCells with loose precombined meshes or previs files (these override the archives' copies; stale "
+             "ones are a common cause of a crash or missing walls as a cell loads): "
+          << r.cellFiles.size() << (r.cellFiles.size() == 1 ? " cell" : " cells") << " of " << plugins.size()
+          << (plugins.size() == 1 ? " plugin" : " plugins") << ":\n";
+        for (size_t i = 0; i < plugins.size() && i < 5; ++i)
+            o << "  " << withSources(plugins[i].first, sources) << ": " << plugins[i].second
+              << (plugins[i].second == 1 ? " cell" : " cells") << "\n";
+        if (plugins.size() > 5)
+            o << "  and " << plugins.size() - 5 << " more plugins\n";
+        o << "  The last one opened: cell " << last.cell << " of " << last.plugin << " ("
+          << (last.meshes ? std::to_string(last.meshes) + (last.meshes == 1 ? " mesh" : " meshes") : std::string())
+          << (last.meshes && last.previs ? " and " : "") << (last.previs ? "its previs file" : "") << ").\n";
     }
     if (!r.warnings.empty()) {
         o << "\nMemory warnings:\n";
