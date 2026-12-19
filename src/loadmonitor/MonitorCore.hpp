@@ -1082,4 +1082,74 @@ inline std::string silenceVerdict(const ThreadReading& r)
            "% CPU): the game is mostly waiting, for the disk or another thread";
 }
 
+
+// ---- the mods behind output plugins (0.8) -------------------------------------------------------------
+//
+// The app writes "MultiplexerLoadMonitor Names.tsv" with each export: one line per output plugin of the
+// build, "<output>\t<the plugins most of its records come from>". The overlay then names them beside the
+// file being read, so "Dummy_Plugin_05.esp" says which mods it holds.
+
+constexpr const char* kNamesFile = "MultiplexerLoadMonitor Names.tsv";
+
+using SourceNames = std::unordered_map<std::string, std::string>; // output (lower case) -> its sources
+
+inline SourceNames parseSourceNames(std::string_view text)
+{
+    SourceNames out;
+    std::size_t start = 0;
+    while (start < text.size()) {
+        std::size_t end = text.find('\n', start);
+        if (end == std::string_view::npos)
+            end = text.size();
+        std::string_view line = text.substr(start, end - start);
+        start = end + 1;
+        if (!line.empty() && line.back() == '\r')
+            line.remove_suffix(1);
+        if (line.empty() || line[0] == '#')
+            continue;
+        const std::size_t tab = line.find('\t');
+        if (tab == std::string_view::npos || tab == 0 || tab + 1 >= line.size())
+            continue;
+        out[lowerAscii(std::string(line.substr(0, tab)))] = std::string(line.substr(tab + 1));
+    }
+    return out;
+}
+
+// The plugin named in an observed item ("Reading X.esp (...)", "Opened plugin X.esp"), or empty.
+inline std::string observedPluginName(const std::string& observed)
+{
+    for (const char* prefix : {"Reading ", "Opened plugin "}) {
+        const std::string p = prefix;
+        if (observed.compare(0, p.size(), p) != 0)
+            continue;
+        std::string name = observed.substr(p.size());
+        if (const std::size_t sp = name.find(" ("); sp != std::string::npos)
+            name.resize(sp);
+        const std::string l = lowerAscii(name);
+        if (l.size() > 4 && (l.compare(l.size() - 4, 4, ".esp") == 0 || l.compare(l.size() - 4, 4, ".esm") == 0 ||
+                             l.compare(l.size() - 4, 4, ".esl") == 0))
+            return name;
+    }
+    return {};
+}
+
+// "Mods in it: A.esp, B.esm, ..." for the output plugin being read, or empty when it is not one of the build's.
+inline std::string sourceNamesLine(const SourceNames& names, const std::string& current, std::size_t limit = 90)
+{
+    if (names.empty())
+        return {};
+    const std::string plugin = observedPluginName(current);
+    if (plugin.empty())
+        return {};
+    const auto it = names.find(lowerAscii(plugin));
+    if (it == names.end())
+        return {};
+    std::string line = "Mods in it: " + it->second;
+    if (line.size() > limit) {
+        line.resize(limit - 3);
+        line += "...";
+    }
+    return line;
+}
+
 } // namespace fo4mx::loadmon

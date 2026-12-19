@@ -12,6 +12,7 @@
 
 namespace fo4mx {
 struct FormMapping;
+struct BuildHistoryEntry;
 struct ResolvedInstall;
 class VirtualFileSystem;
 }
@@ -93,11 +94,32 @@ struct LoadMonitorReading {
     double lastHeartbeatAt = -1, lastLineAt = 0;
     bool unloaded = false;    // "Monitor unloading": the game closed normally
     bool mainMenu = false, saveLoaded = false;
+    // Where the loading time went, by plugin: the 5 s read windows in which it was the plugin read most, and
+    // the silences that followed it (it was the last plugin seen). Largest first.
+    struct PluginTime {
+        std::string name;
+        long long readMs = 0, quietMs = 0;
+        size_t windows = 0, silences = 0;
+        long long total() const { return readMs + quietMs; }
+    };
+    std::vector<PluginTime> pluginTimes;
 };
 
 // A log's text (any version since 0.1) read line by line.
 LoadMonitorReading readLoadMonitorLog(std::string_view text);
-// How the session ended, in one sentence.
+// How the session ended, in one sentence; and as a kind.
+enum class LoadMonitorEnd { ClosedNormally, StayedOff, Hung, Crashed };
+LoadMonitorEnd loadMonitorEndKind(const LoadMonitorReading& r);
+// The time to the main menu (seconds since the monitor loaded), or -1.
+double mainMenuAt(const LoadMonitorReading& r);
+// Two sessions side by side (A the earlier one): the stages' times and the change, the time to the main menu,
+// the silences (new ones in B), the slowest plugins, memory warnings and load times.
+std::string compareLoadMonitorReadings(const LoadMonitorReading& a, const std::string& nameA,
+                                       const LoadMonitorReading& b, const std::string& nameB,
+                                       const OutputSources* sources = nullptr);
+std::string compareLoadMonitorLogs(const std::filesystem::path& a, const std::filesystem::path& b,
+                                   const OutputSources* sources = nullptr);
+LoadMonitorReading readLoadMonitorFile(const std::filesystem::path& log);
 std::string loadMonitorEnding(const LoadMonitorReading& r);
 // The reading in plain words; output plugins it names are followed by the plugins their records come from.
 std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSources* sources = nullptr);
@@ -135,6 +157,17 @@ struct BuildLoadTimes {
 };
 std::vector<BuildLoadTimes> loadTimesPerBuild(const std::vector<std::time_t>& exportTimes,
                                               const std::vector<loadmon::LoadTime>& times);
+// When the latest exported build with load times starts up or loads saves clearly slower than the exported
+// build before it (by `ratio` and at least `minMs`): one sentence naming the plugins it added, updated,
+// compiled for the first time or returned; empty otherwise.
+std::string slowerBuildNote(const std::vector<BuildHistoryEntry>& entries, const std::vector<loadmon::LoadTime>& times,
+                            double ratio = 1.25, long long minMs = 10000);
+// The names file the overlay reads (Documents\My Games\Fallout4\F4SE\MultiplexerLoadMonitor Names.tsv): each
+// output plugin of a build with the plugins most of its records come from.
+std::string loadMonitorNamesText(const OutputSources& sources, const std::string& build);
+std::filesystem::path loadMonitorNamesFile();
+bool writeLoadMonitorNames(const OutputSources& sources, const std::string& build, const std::filesystem::path& file);
+
 // "2026-12-19 14:10:05" (local time) to Unix seconds; 0 when not a time.
 std::time_t loadTimeWhen(const std::string& when);
 

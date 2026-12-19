@@ -5,6 +5,7 @@
 
 #include "diagnostics/RecorderPackage.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
+#include "engine/BuildHistory.hpp"
 
 #include "Format.hpp"
 
@@ -1511,6 +1512,22 @@ std::vector<std::filesystem::path> AppController::loadMonitorFolders() const
 {
     const auto install = currentInstall();
     return fo4mx::diagnostics::loadMonitorFolders(install ? &*install : nullptr, installedLoadMonitors());
+}
+
+std::vector<fo4mx::loadmon::LoadTime> AppController::loadMonitorLoadTimes() const
+{
+    const auto files = fo4mx::diagnostics::findLoadMonitorFiles(loadMonitorFolders());
+    return files.loadTimes.empty() ? std::vector<fo4mx::loadmon::LoadTime>{}
+                                   : fo4mx::diagnostics::readLoadTimes(files.loadTimes);
+}
+
+std::string AppController::slowerBuildNote() const
+{
+    const auto times = loadMonitorLoadTimes();
+    if (times.empty())
+        return {};
+    const auto& cfg = pipeline_ ? pipeline_->config() : config_;
+    return fo4mx::diagnostics::slowerBuildNote(fo4mx::build_history::read(fo4mx::Pipeline::buildHistoryFile(cfg)), times);
 }
 
 void AppController::changesSettled()

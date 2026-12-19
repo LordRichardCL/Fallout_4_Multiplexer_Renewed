@@ -20,6 +20,13 @@ class DiagnosticsPage : public Page {
 public:
     explicit DiagnosticsPage(AppController* app, QWidget* parent = nullptr);
     void refresh() override;
+    // The Load Monitor's log read in plain words (empty: the newest one); with a crash ending, the crash log
+    // written at the same time is read too.
+    void readLoadMonitorLog(QString file);
+    // Two sessions side by side ("A\nB"; empty: choose them).
+    void compareLoadMonitorSessions(QString pair);
+    // After the game closes: a new log that ends in a hang or a crash is offered for reading.
+    void checkForEndedSession();
 
 private:
     void open(const QString& file);
@@ -55,11 +62,17 @@ private:
 
     void showInstallStatus();
     // The Load Monitor: its newest log read in plain words, its install status, and its package.
-    void readLoadMonitorLog(QString file);
+    QString pickLoadMonitorSessions(QWidget* parent) const;
     void showLoadMonitorStatus();
     void prepareLoadMonitor();
     void removeOldLoadMonitors();
     QLabel* loadMonitor_ = nullptr;
+    std::vector<std::filesystem::path> monitorFolders_; // cached for the check after the game closes
+    int monitorPolls_ = 0;
+    std::filesystem::path seenLog_;
+    std::filesystem::file_time_type seenTime_{}, changedTime_{};
+    qint64 changedAt_ = 0; // ms since epoch of the last change seen
+    bool offeredSeen_ = true; // the log found at start is not offered
 
     QLabel* install_;
     QLabel* summary_;

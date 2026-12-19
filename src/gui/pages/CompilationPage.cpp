@@ -1765,6 +1765,13 @@ void CompilationPage::showBuildHistory()
                                        .arg(entries.size()));
     intro->setWordWrap(true);
     l->addWidget(intro);
+    if (const auto note = app_->slowerBuildNote(); !note.empty()) {
+        auto* slower = new QLabel(qs(note));
+        slower->setObjectName("slowerBuildNote");
+        slower->setWordWrap(true);
+        slower->setStyleSheet("color: #f5c542;");
+        l->addWidget(slower);
+    }
     const QStringList headers = {"When", "Build", "Outcome", "Read", "Compiled", "Outputs", "Records",
                                  "Kept", "New", "Moved", "Renumbered", "Removed", "Returned", "Start-up",
                                  "Save load", "App"};
@@ -1837,6 +1844,25 @@ void CompilationPage::showBuildHistory()
         };
         timeCell(13, lt ? lt->startups : 0, lt ? lt->startupMs : 0, "start-up time");
         timeCell(14, lt ? lt->saves : 0, lt ? lt->saveMs : 0, "save load time");
+        // Clearly slower than the exported build before it with a time of that kind: marked.
+        for (int kind = 0; lt && kind < 2; ++kind) {
+            const long long ms = kind == 0 ? lt->startupMs : lt->saveMs;
+            if (!(kind == 0 ? lt->startups : lt->saves))
+                continue;
+            for (size_t i = ex; i-- > 0;) {
+                const auto& before = loadTimes[i];
+                if (!(kind == 0 ? before.startups : before.saves))
+                    continue;
+                const long long was = kind == 0 ? before.startupMs : before.saveMs;
+                if (ms >= was * 5 / 4 && ms - was >= 10000) {
+                    auto* item = table->item(r, 13 + kind);
+                    item->setForeground(QColor(0xf5, 0xc5, 0x42));
+                    item->setToolTip(item->toolTip() + QString(" Up from %1 with the build before.")
+                                                           .arg(qs(fo4mx::loadmon::duration(was))));
+                }
+                break;
+            }
+        }
         text(15, qs(e.appVersion));
     }
     table->resizeColumnsToContents();

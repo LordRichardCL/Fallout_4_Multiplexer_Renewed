@@ -354,6 +354,37 @@ std::wstring loadTimesFile()
 
 // At load: the last start-up and save load times, for the overlay; a file grown past 256 KB keeps its
 // newest 1,000 lines.
+// The mods behind the build's output plugins (written by the app with each export), shown in the overlay.
+SourceNames g_names;
+
+void readSourceNames()
+{
+    for (const std::wstring& dir : {g_myGames.empty() ? std::wstring() : g_myGames + L"F4SE\\", moduleDir()}) {
+        if (dir.empty())
+            continue;
+        const HANDLE h = CreateFileW((dir + wide(kNamesFile)).c_str(), GENERIC_READ, FILE_SHARE_READ, nullptr,
+                                     OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (h == INVALID_HANDLE_VALUE)
+            continue;
+        LARGE_INTEGER size{};
+        std::string text;
+        if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (4 << 20)) {
+            text.resize(static_cast<size_t>(size.QuadPart));
+            DWORD got = 0;
+            if (!ReadFile(h, text.data(), static_cast<DWORD>(text.size()), &got, nullptr))
+                got = 0;
+            text.resize(got);
+        }
+        CloseHandle(h);
+        g_names = parseSourceNames(text);
+        if (!g_names.empty()) {
+            log("Mods behind " + std::to_string(g_names.size()) + " output plugins read from " + utf8(dir) +
+                kNamesFile + " (the overlay names them beside the file being read).");
+            return;
+        }
+    }
+}
+
 void readLoadTimes()
 {
     const std::wstring file = loadTimesFile();
@@ -1344,6 +1375,8 @@ DWORD WINAPI overlayThread(LPVOID)
                     std::lock_guard<std::mutex> lock(g_verdictLock);
                     extra.push_back("Threads: " + g_verdict);
                 }
+                if (std::string mods = sourceNamesLine(g_names, s.current); !mods.empty())
+                    extra.insert(extra.begin(), std::move(mods));
                 for (const auto& l : overlayLines(s, t, memoryText, g_editionNote, extra))
                     g_lines.push_back(wide(l));
                 if (const TrackedFile* rf = g_lastRead.load())
@@ -1548,6 +1581,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
                 std::to_string(GetCurrentThreadId()) + "). Observation only: nothing is changed.",
             true);
         log(std::string("Note: ") + kNotACause + ". Times after the clock are seconds since this line.");
+        readSourceNames();
         log(std::string("Settings: overlay ") + (g_cfg.overlay < 0 ? "auto" : g_cfg.overlay ? "on" : "off") +
             ", loose files " + (g_cfg.looseFiles ? "tracked" : "counted only") + ", reads " +
             (g_cfg.trackReads ? "observed" : "not observed") + ", menu movies " + (g_cfg.menus ? "counted" : "not counted") +

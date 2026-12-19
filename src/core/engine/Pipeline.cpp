@@ -2569,6 +2569,16 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
         } else {
             diagnostics::removeLoadMonitorPackage(base);
         }
+        // The mods behind each output, for the Load Monitor's overlay (only when it is in use).
+        bool monitorInstalled = false;
+        for (const auto& m : diagnostics::installedLoadMonitors(session_->vfs))
+            monitorInstalled |= !m.old && m.winner;
+        if ((config_.loadMonitorPackage || monitorInstalled) && !result.formMap.empty()) {
+            const auto names = diagnostics::loadMonitorNamesFile();
+            if (diagnostics::writeLoadMonitorNames(
+                    diagnostics::outputSources(CompilationEngine::readFormMap(result.formMap)), result.runName, names))
+                spdlog::info("Load Monitor overlay names written: {}", pathToUtf8(names));
+        }
     }
     // The guide to switching over to this build, beside the package.
     try {
@@ -2886,6 +2896,36 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
             exported_->recorderFolder.empty()
                 ? "Not prepared: " + exported_->recorderProblem
                 : "Ready to install: " + pathToUtf8(exported_->recorderFolder) + ".");
+    // The Load Monitor: an old edition runs instead of it; where its logs go; suggested for a large load order.
+    {
+        const auto monitors = diagnostics::installedLoadMonitors(session_->vfs);
+        std::vector<std::string> old;
+        const diagnostics::InstalledLoadMonitor* current = nullptr;
+        for (const auto& m : monitors)
+            if (m.winner) {
+                if (m.old)
+                    old.push_back(m.dll + " (" + m.source + ")");
+                else
+                    current = &m;
+            }
+        if (!old.empty())
+            add(S::Warn, "Load Monitor",
+                "An old edition is installed: " + join(old, ", ") +
+                    ". It runs instead of the current Load Monitor (one edition since 0.8): remove it "
+                    "(Diagnostics > Load Monitor > Remove Old Editions).");
+        else if (current) {
+            const bool mo2 = !install.overwritePath.empty();
+            add(S::Pass, "Load Monitor",
+                "Installed (" + current->source + "). Its logs: " +
+                    (mo2 ? pathToUtf8(install.overwritePath / "F4SE" / "Plugins") + " (Mod Organizer 2's overwrite)"
+                         : pathToUtf8(install.dataPath / "F4SE" / "Plugins")) +
+                    ", or Documents\\My Games\\Fallout4\\F4SE when that folder cannot be written to.");
+        } else if (session_->plugins.size() >= 500)
+            add(S::Pass, "Load Monitor",
+                "Not installed. With " + std::to_string(session_->plugins.size()) +
+                    " plugins, it can tell where a long load or a hang stops: Diagnostics > Load Monitor > Prepare "
+                    "Install Package (optional).");
+    }
     if (config_.loadMonitorPackage && exported_)
         add(exported_->loadMonitorFolder.empty() ? S::Warn : S::Pass, "Load Monitor",
             exported_->loadMonitorFolder.empty()

@@ -655,11 +655,16 @@ TEST(readiness_before_apply)
         CHECK(r.format().find("OK    Your newest save: No save found") != std::string::npos);
     }
     writeFile(root / "Game" / "Data" / "F4SE" / "Plugins" / "Buffout4.dll", "dll");
+    // A 0.7 Load Monitor edition runs instead of the current one: a note.
+    writeFile(root / "Game" / "Data" / "F4SE" / "Plugins" / "MultiplexerLoadMonitorMemory.dll", "dll");
     Pipeline p(cfg);
     p.scan();
     p.analyse();
     CHECK(p.compile());
-    CHECK(p.readiness({}).format().find("OK    Crash logger") != std::string::npos);
+    const auto text = p.readiness({}).format();
+    CHECK(text.find("OK    Crash logger") != std::string::npos);
+    CHECK(text.find("NOTE  Load Monitor: An old edition is installed: MultiplexerLoadMonitorMemory.dll") !=
+          std::string::npos);
 }
 
 // Switching over to a build (its outputs installed and enabled, its compiled plugins disabled) is not a change

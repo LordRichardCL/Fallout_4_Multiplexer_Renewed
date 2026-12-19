@@ -57,10 +57,19 @@ Each start moves the previous log into `MultiplexerLoadMonitor Logs\` beside it,
 
 Each start-up (from the process starting to the main menu) and each save load (from `PreLoadGame` to `PostLoadGame`) is written to the log (`Load time: …`) and appended to `MultiplexerLoadMonitor Load Times.tsv` beside the log: when, what, how long, the save's name, the peak committed memory and the monitor's version. The overlay shows how long the last one took while the next one counts up (*Starting for 1 min 12 s (last time 2 min 5 s to the main menu)*). The app's **Build History** gives each exported build the typical start-up and save load time recorded while it was the build in the game, so a build that made loading slower stands out. `LoadTimes=0` turns this off. Once the file passes 256 KB it is cut to its newest 1,000 lines.
 
+## The mods behind each output, in the overlay (0.8)
+
+With each export, when the Load Monitor is installed (or *Prepare the Load Monitor with each export* is on), the app writes `Documents\My Games\Fallout4\F4SE\MultiplexerLoadMonitor Names.tsv`: each output plugin of the build with the plugins most of its records come from. The monitor reads it at start (the log says so), and while the game reads an output plugin the overlay adds a line: *Mods in it: TheSewers.esm, Weapons.esp, … (+3 more)*. It describes the latest export; if the game runs an older build, the names can be off.
+
 ## In the app (0.8)
 
 - **Diagnostics → Read Load Monitor Log** (and the Load Monitor card's **Read Log**, and `fo4mx load-log [FILE] [--times]`) reads the newest log in plain words: how the session ended, the stages with how long each took, the longest silences with what was last observed and what the threads were doing, memory warnings and growth, the load times, and, for output plugins of a Multiplexer build, the mods their records come from.
 - **The Load Monitor card** says whether your mods install it (and from which mod), names old editions left installed, says whether the overlay will be drawn in the game's picture or as a window (from `Fallout4Prefs.ini`), and gives the last load times.
+- **Where the loading time went, by plugin.** The reading ranks the plugins by the time each was the one read most (from the 5 s read summaries) plus the silences after it, so a plugin the game spends a minute on stands out. It is by time, not proof: most of a plugin's work is done in memory after its file is read.
+- **Compare Sessions…** (and `fo4mx load-log --compare [A.log B.log]`) puts two sessions side by side, by default the one before the newest and the newest: each stage's time and the change, the time to the main menu, the silences new in the later one, the slowest plugins with the earlier session's time, memory warnings and load times.
+- **A build that made loading slower** is named in Build History and on the Dashboard (and by `fo4mx history`): when the latest exported build's typical start-up or save load is at least a quarter, and 10 s, slower than the build exported before it with load times, with the plugins it added, updated, compiled for the first time or returned. The slower cells are marked in Build History.
+- **After the game closes**, the app (while it is open) checks the newest log every 20 s. When a new session ended in a hang or a likely crash, it offers to read it; for a crash, the crash log written within 5 minutes of the log's end is read with it. A session that closed normally is not offered.
+- **Ready to Test?** warns about a 0.7 edition left installed, says where the monitor's logs will be (Mod Organizer 2's overwrite, or Data\F4SE\Plugins), and with 500 plugins or more suggests it when it is not installed.
 - **The support bundle** includes the newest log and the two before it, the load times file, any 0.7 editions' logs, and the reading (`load monitor.txt`).
 
 ## What can be observed (research for v0.1)
@@ -168,6 +177,7 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - When a 0.7 edition is installed too, the overlay says so (`Also installed (off): …`), not only the log, and the 0.8 log says it is staying off.
 - `Reading: …` (0.8) follows each silence's thread samples: a plain guess at what the game is doing (waiting, busy in a mod's DLL, working in memory, busy in Windows), also shown in the overlay as `Threads: …` while the silence lasts. It is a guess from where the threads are, not a confirmed cause.
 - `Load time: …` (0.8) gives how long a start-up or a save load took.
+- `Mods behind N output plugins read from …` (0.8): the names file for the overlay was found.
 
 How the log ends tells what happened after a load:
 

@@ -127,6 +127,9 @@ public:
     // The Load Monitor DLLs the scanned mods install (empty before a scan), and the folders its logs can be in.
     std::vector<fo4mx::diagnostics::InstalledLoadMonitor> installedLoadMonitors() const;
     std::vector<std::filesystem::path> loadMonitorFolders() const;
+    // The Load Monitor's load times, and the note when the latest build made loading clearly slower.
+    std::vector<fo4mx::loadmon::LoadTime> loadMonitorLoadTimes() const;
+    std::string slowerBuildNote() const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;

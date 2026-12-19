@@ -1,11 +1,13 @@
 #include "diagnostics/LoadMonitorLog.hpp"
 
+#include "engine/BuildHistory.hpp"
 #include "engine/CompilationEngine.hpp"
 #include "util/Platform.hpp"
 #include "vfs/GameInstall.hpp"
 #include "vfs/VirtualFileSystem.hpp"
 #include "util/Text.hpp"
 #include "util/Zip.hpp"
+#include "util/FileTransaction.hpp"
 
 #include <algorithm>
 #include <cstdio>
@@ -280,10 +282,56 @@ std::string observedPlugin(const std::string& observed)
 
 } // namespace
 
+namespace {
+
+// "Reads in the last 5 s: A.esp 12.0 MB, Textures.ba2 3.0 MB (+2 more files)": the window and the plugin
+// read most in it (files are listed most read first).
+bool readsLine(std::string_view t, long long& windowMs, std::string& plugin)
+{
+    const size_t s = t.find(" s: ");
+    if (s == std::string_view::npos || s < 18)
+        return false;
+    try {
+        windowMs = std::stoll(std::string(t.substr(18, s - 18))) * 1000;
+    } catch (...) {
+        return false;
+    }
+    std::string_view list = t.substr(s + 4);
+    if (const size_t more = list.find(" (+"); more != std::string_view::npos)
+        list = list.substr(0, more);
+    plugin.clear();
+    size_t start = 0;
+    while (start < list.size()) {
+        size_t end = list.find(", ", start);
+        if (end == std::string_view::npos)
+            end = list.size();
+        std::string entry(list.substr(start, end - start));
+        start = end + 2;
+        // "<name> <number> MB": drop the last two words.
+        for (int i = 0; i < 2; ++i)
+            if (const size_t sp = entry.rfind(' '); sp != std::string::npos)
+                entry.resize(sp);
+        if (iendsWith(entry, ".esp") || iendsWith(entry, ".esm") || iendsWith(entry, ".esl")) {
+            plugin = entry;
+            return true;
+        }
+    }
+    return true;
+}
+
+} // namespace
+
 LoadMonitorReading readLoadMonitorLog(std::string_view text)
 {
     LoadMonitorReading r;
     Samples samples;
+    std::map<std::string, LoadMonitorReading::PluginTime> byPlugin; // lower-case name
+    auto pluginTime = [&](const std::string& name) -> LoadMonitorReading::PluginTime& {
+        auto& p = byPlugin[toLower(name)];
+        if (p.name.empty())
+            p.name = name;
+        return p;
+    };
     bool inSilence = false, inHang = false;
     auto lastVerdictTarget = [&]() -> std::string* {
         if (inHang && !r.hangs.empty())
@@ -381,6 +429,14 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                 r.hangs.back().ended = true;
             }
             inHang = false;
+        } else if (t.rfind("Reads in the last ", 0) == 0) {
+            long long windowMs = 0;
+            std::string plugin;
+            if (readsLine(t, windowMs, plugin) && !plugin.empty()) {
+                auto& p = pluginTime(plugin);
+                p.readMs += windowMs;
+                ++p.windows;
+            }
         } else if (t.rfind("Threads using CPU", 0) == 0) {
             samples.threads(t);
         } else if (t.rfind("  thread ", 0) == 0 && t.find(" is at: ") != std::string_view::npos) {
@@ -425,7 +481,41 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
         }
     }
     settleSamples();
+    // The silences after each plugin (the last one seen when it began).
+    for (const auto& sil : r.silences) {
+        std::string plugin = observedPlugin(sil.lastObserved);
+        if (plugin.empty() && sil.lastPlugin != "(none)")
+            plugin = sil.lastPlugin;
+        if (plugin.empty())
+            continue;
+        auto& p = pluginTime(plugin);
+        p.quietMs += sil.ms;
+        ++p.silences;
+    }
+    for (auto& [_, p] : byPlugin)
+        r.pluginTimes.push_back(std::move(p));
+    std::stable_sort(r.pluginTimes.begin(), r.pluginTimes.end(),
+                     [](const auto& a, const auto& b) { return a.total() > b.total(); });
     return r;
+}
+
+LoadMonitorEnd loadMonitorEndKind(const LoadMonitorReading& r)
+{
+    if (r.stayedOff)
+        return LoadMonitorEnd::StayedOff;
+    if (r.unloaded)
+        return LoadMonitorEnd::ClosedNormally;
+    if (!r.hangs.empty() && !r.hangs.back().ended)
+        return LoadMonitorEnd::Hung;
+    return LoadMonitorEnd::Crashed;
+}
+
+double mainMenuAt(const LoadMonitorReading& r)
+{
+    for (const auto& s : r.stages)
+        if (s.name == "Main menu reached")
+            return s.at;
+    return -1;
 }
 
 std::string loadMonitorEnding(const LoadMonitorReading& r)
@@ -475,6 +565,25 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
             o << "  " << seconds(s.at) << "  " << s.name << " (" << loadmon::duration(static_cast<long long>((next - s.at) * 1000))
               << (i + 1 < r.stages.size() ? "" : ", to the end of the log") << ")\n";
         }
+    }
+    if (!r.pluginTimes.empty()) {
+        o << "\nWhere the loading time went, by plugin (the time it was the plugin read most, and the silences "
+             "after it):\n";
+        for (size_t i = 0; i < r.pluginTimes.size() && i < 10; ++i) {
+            const auto& p = r.pluginTimes[i];
+            o << "  " << i + 1 << ". " << withSources(p.name, sources) << ": about " << loadmon::duration(p.total());
+            std::vector<std::string> parts;
+            if (p.windows)
+                parts.push_back("read most in " + std::to_string(p.windows) + " of the 5 s summaries");
+            if (p.silences)
+                parts.push_back(std::to_string(p.silences) + (p.silences == 1 ? " silence" : " silences") +
+                                " after it, " + loadmon::duration(p.quietMs));
+            if (!parts.empty())
+                o << " (" << join(parts, "; ") << ")";
+            o << "\n";
+        }
+        o << "  By time, not proof: most of a plugin's work is done in memory after its file is read, often while "
+             "the next file is being read.\n";
     }
     if (!r.silences.empty()) {
         auto sorted = r.silences;
@@ -531,6 +640,272 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
          "most of its work in memory, where the monitor sees nothing. The thread readings are a guess from where "
          "the game's threads were. Use them to choose what to test next (for example without that plugin or DLL).\n";
     return o.str();
+}
+
+LoadMonitorReading readLoadMonitorFile(const fs::path& log)
+{
+    std::ifstream in(log, std::ios::binary);
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    return readLoadMonitorLog(text);
+}
+
+namespace {
+
+struct StageTime {
+    std::string name;
+    long long ms = 0;
+};
+
+std::vector<StageTime> stageTimes(const LoadMonitorReading& r)
+{
+    std::vector<StageTime> out;
+    std::map<std::string, int> seen;
+    for (size_t i = 0; i < r.stages.size(); ++i) {
+        const auto& s = r.stages[i];
+        const double next = i + 1 < r.stages.size() ? r.stages[i + 1].at : r.lastLineAt;
+        const int n = ++seen[s.name];
+        out.push_back({n > 1 ? s.name + " (" + std::to_string(n) + ")" : s.name,
+                       static_cast<long long>((next - s.at) * 1000)});
+    }
+    return out;
+}
+
+std::string change(long long a, long long b)
+{
+    if (a < 0 || b < 0)
+        return "";
+    const long long d = b - a;
+    std::string s = (d >= 0 ? "+" : "-") + loadmon::duration(d >= 0 ? d : -d);
+    if (a >= 1000 && (d >= 1000 || d <= -1000)) {
+        const long long pct = d * 100 / a;
+        s += " (" + std::string(pct >= 0 ? "+" : "") + std::to_string(pct) + "%)";
+    }
+    return s;
+}
+
+std::string pad(std::string s, size_t width)
+{
+    if (s.size() < width)
+        s.append(width - s.size(), ' ');
+    return s;
+}
+
+} // namespace
+
+std::string compareLoadMonitorReadings(const LoadMonitorReading& a, const std::string& nameA,
+                                       const LoadMonitorReading& b, const std::string& nameB,
+                                       const OutputSources* sources)
+{
+    std::ostringstream o;
+    o << "Two Load Monitor sessions compared\n";
+    o << "  A: " << nameA << " (" << (a.version.empty() ? "?" : a.version) << "): " << loadMonitorEnding(a) << "\n";
+    o << "  B: " << nameB << " (" << (b.version.empty() ? "?" : b.version) << "): " << loadMonitorEnding(b) << "\n";
+
+    const double menuA = mainMenuAt(a), menuB = mainMenuAt(b);
+    o << "\nTo the main menu (since the monitor loaded): A "
+      << (menuA < 0 ? std::string("not reached") : loadmon::duration(static_cast<long long>(menuA * 1000))) << ", B "
+      << (menuB < 0 ? std::string("not reached") : loadmon::duration(static_cast<long long>(menuB * 1000)));
+    if (menuA >= 0 && menuB >= 0)
+        o << ": " << change(static_cast<long long>(menuA * 1000), static_cast<long long>(menuB * 1000));
+    o << "\n";
+
+    const auto sa = stageTimes(a), sb = stageTimes(b);
+    std::vector<std::string> names;
+    for (const auto* list : {&sa, &sb})
+        for (const auto& s : *list)
+            if (std::find(names.begin(), names.end(), s.name) == names.end())
+                names.push_back(s.name);
+    if (!names.empty()) {
+        auto find = [](const std::vector<StageTime>& v, const std::string& n) {
+            for (const auto& s : v)
+                if (s.name == n)
+                    return s.ms;
+            return -1LL;
+        };
+        size_t width = 28;
+        for (const auto& n : names)
+            width = std::max(width, n.size() + 2);
+        o << "\n" << pad("Stage", width) << pad("A", 14) << pad("B", 14) << "Change\n";
+        for (const auto& n : names) {
+            const long long ta = find(sa, n), tb = find(sb, n);
+            o << pad(n, width) << pad(ta < 0 ? "-" : loadmon::duration(ta), 14)
+              << pad(tb < 0 ? "-" : loadmon::duration(tb), 14) << change(ta, tb) << "\n";
+        }
+        o << "(The last stage of each runs to the end of its log.)\n";
+    }
+
+    auto silenceTotal = [](const LoadMonitorReading& r) {
+        long long t = 0;
+        for (const auto& s : r.silences)
+            t += s.ms;
+        return t;
+    };
+    o << "\nSilences while loading: A " << a.silences.size() << " (" << loadmon::duration(silenceTotal(a)) << "), B "
+      << b.silences.size() << " (" << loadmon::duration(silenceTotal(b)) << ")\n";
+    // Silences in B after something A never went quiet after.
+    std::vector<const LoadMonitorReading::Silence*> fresh;
+    for (const auto& s : b.silences) {
+        bool known = false;
+        for (const auto& x : a.silences)
+            known |= x.lastObserved == s.lastObserved || (!s.lastPlugin.empty() && x.lastPlugin == s.lastPlugin);
+        if (!known)
+            fresh.push_back(&s);
+    }
+    std::stable_sort(fresh.begin(), fresh.end(), [](const auto* x, const auto* y) { return x->ms > y->ms; });
+    if (!fresh.empty()) {
+        o << "New in B (A was not quiet there):\n";
+        for (size_t i = 0; i < fresh.size() && i < 5; ++i) {
+            const auto& s = *fresh[i];
+            const auto plugin = observedPlugin(s.lastObserved);
+            o << "  " << loadmon::duration(s.ms) << ", stage " << s.stage << ", after "
+              << (plugin.empty() ? s.lastObserved : withSources(plugin, sources)) << "\n";
+            if (!s.verdict.empty())
+                o << "     Threads: " << s.verdict << "\n";
+        }
+    }
+
+    if (!b.pluginTimes.empty()) {
+        o << "\nSlowest plugins in B, with A's time:\n";
+        for (size_t i = 0; i < b.pluginTimes.size() && i < 8; ++i) {
+            const auto& p = b.pluginTimes[i];
+            long long ta = -1;
+            for (const auto& x : a.pluginTimes)
+                if (iequals(x.name, p.name))
+                    ta = x.total();
+            o << "  " << withSources(p.name, sources) << ": B " << loadmon::duration(p.total()) << ", A "
+              << (ta < 0 ? std::string("-") : loadmon::duration(ta));
+            if (ta >= 0)
+                o << " (" << change(ta, p.total()) << ")";
+            o << "\n";
+        }
+    }
+    if (a.warnings.size() || b.warnings.size())
+        o << "\nMemory warnings: A " << a.warnings.size() << ", B " << b.warnings.size() << "\n";
+    for (const auto& b2 : b.warnings)
+        if (std::find(a.warnings.begin(), a.warnings.end(), b2) == a.warnings.end())
+            o << "  new in B: " << b2 << "\n";
+    if (!a.loadTimes.empty() || !b.loadTimes.empty()) {
+        o << "\nLoad times:\n";
+        for (const auto& l : a.loadTimes)
+            o << "  A: " << l << "\n";
+        for (const auto& l : b.loadTimes)
+            o << "  B: " << l << "\n";
+    }
+    o << "\nTimes differ from run to run (a second start is often faster, with files in Windows' cache): compare "
+         "sessions started the same way.\n";
+    return o.str();
+}
+
+std::string compareLoadMonitorLogs(const fs::path& a, const fs::path& b, const OutputSources* sources)
+{
+    return compareLoadMonitorReadings(readLoadMonitorFile(a), pathToUtf8(a.filename()), readLoadMonitorFile(b),
+                                      pathToUtf8(b.filename()), sources);
+}
+
+std::string slowerBuildNote(const std::vector<BuildHistoryEntry>& entries, const std::vector<loadmon::LoadTime>& times,
+                            double ratio, long long minMs)
+{
+    std::vector<const BuildHistoryEntry*> exported;
+    std::vector<std::time_t> when;
+    for (const auto& e : entries)
+        if (e.outcome == "exported") {
+            exported.push_back(&e);
+            when.push_back(e.time);
+        }
+    if (exported.size() < 2)
+        return {};
+    const auto per = loadTimesPerBuild(when, times);
+    auto names = [](const BuildHistoryEntry& e) {
+        std::vector<std::string> n;
+        for (const auto* list : {&e.pluginsAdded, &e.pluginsUpdated, &e.newlyCompiledNames, &e.returnedNames})
+            for (const auto& p : *list)
+                if (std::find(n.begin(), n.end(), p) == n.end())
+                    n.push_back(p);
+        const size_t total = std::max(n.size(), e.pluginsAddedCount + e.pluginsUpdatedCount + e.newlyCompiled +
+                                                    e.returnedNames.size());
+        std::string s;
+        for (size_t i = 0; i < n.size() && i < 3; ++i)
+            s += (i ? ", " : "") + n[i];
+        if (total > 3 && !s.empty())
+            s += " and " + std::to_string(total - std::min<size_t>(n.size(), 3)) + " other plugins";
+        return s;
+    };
+    for (int kind = 0; kind < 2; ++kind) {
+        auto count = [&](size_t i) { return kind == 0 ? per[i].startups : per[i].saves; };
+        auto ms = [&](size_t i) { return kind == 0 ? per[i].startupMs : per[i].saveMs; };
+        size_t newer = per.size();
+        for (size_t i = per.size(); i-- > 0;)
+            if (count(i)) {
+                newer = i;
+                break;
+            }
+        if (newer == per.size() || newer == 0)
+            continue;
+        size_t older = newer;
+        for (size_t i = newer; i-- > 0;)
+            if (count(i)) {
+                older = i;
+                break;
+            }
+        if (older == newer)
+            continue;
+        const long long n = ms(newer), o = ms(older);
+        if (n < o * ratio || n - o < minMs)
+            continue;
+        const auto& e = *exported[newer];
+        std::string s = std::string(kind == 0 ? "Start-up" : "Loading a save") + " takes " + loadmon::duration(n) +
+                        ", up from " + loadmon::duration(o) + " with the build of " +
+                        build_history::formatTime(exported[older]->time) + ", since the build of " +
+                        build_history::formatTime(e.time);
+        const auto list = names(e);
+        // Builds between the two (exported, without load times) changed plugins too.
+        s += list.empty() ? std::string(".") : ", which added or changed " + list + ".";
+        if (newer - older > 1)
+            s += " (" + std::to_string(newer - older - 1) + " builds in between have no load times.)";
+        return s + " From the Load Monitor's load times; compare two sessions in Diagnostics to see where.";
+    }
+    return {};
+}
+
+std::string loadMonitorNamesText(const OutputSources& sources, const std::string& build)
+{
+    std::string text = "# Written by Fallout 4 Multiplexer Renewed for the Load Monitor's overlay: the plugins most of "
+                       "each output's records come from";
+    if (!build.empty())
+        text += " (" + build + ")";
+    text += "\n";
+    for (const auto& [output, list] : sources) {
+        if (list.empty())
+            continue;
+        // The original spelling is not kept in the map: the overlay matches without case.
+        std::string line = output + "\t";
+        for (size_t i = 0; i < list.size() && i < 4; ++i)
+            line += (i ? ", " : "") + list[i].first;
+        if (list.size() > 4)
+            line += " (+" + std::to_string(list.size() - 4) + " more)";
+        text += line + "\n";
+    }
+    return text;
+}
+
+fs::path loadMonitorNamesFile()
+{
+    const auto docs = platform::fallout4DocumentsDir();
+    return docs.empty() ? fs::path{} : docs / "F4SE" / loadmon::kNamesFile;
+}
+
+bool writeLoadMonitorNames(const OutputSources& sources, const std::string& build, const fs::path& file)
+{
+    if (file.empty())
+        return false;
+    try {
+        std::error_code ec;
+        fs::create_directories(file.parent_path(), ec);
+        atomicWriteText(file, loadMonitorNamesText(sources, build));
+        return true;
+    } catch (const std::exception&) {
+        return false;
+    }
 }
 
 std::vector<loadmon::LoadTime> readLoadTimes(const fs::path& file)

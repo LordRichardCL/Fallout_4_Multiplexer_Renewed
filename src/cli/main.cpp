@@ -92,10 +92,12 @@ Usage:
                                             compiled for the first time or back in the load order
   fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
                                             entry (header, data, CRC); exit code 2 when damaged
-  fo4mx load-log [MultiplexerLoadMonitor.log] [--times]
+  fo4mx load-log [MultiplexerLoadMonitor.log] [--times] [--compare [A.log B.log]]
                                             the Load Monitor's log in plain words: how the session ended,
                                             the stages, the longest silences and what the threads did
-                                            (newest log by default); --times lists the load times
+                                            (newest log by default); --times lists the load times;
+                                            --compare puts two sessions side by side (by default the
+                                            session before the newest, then the newest)
   fo4mx history [--db FILE] [--all]       the builds made with this app, newest first: kind, exported or
                                             stopped, plugins, outputs, records, and the comparison with
                                             the build before each
@@ -270,7 +272,7 @@ struct Args {
 Args parseArgs(int argc, char** argv)
 {
     static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
-                                                   "--diagnostic-recorder", "--load-monitor", "--install", "--archive-loader",
+                                                   "--diagnostic-recorder", "--load-monitor", "--times", "--compare", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
                                                    "--yes", "--verbose", "-v"};
     Args a;
@@ -989,6 +991,22 @@ int cmdLoadLog(const Args& a)
                     diagnostics::formatLoadTimes(diagnostics::readLoadTimes(files.loadTimes), 1000).c_str());
         return 0;
     }
+    if (a.has("--compare")) {
+        std::filesystem::path first, second;
+        if (a.positional.size() >= 2) {
+            first = utf8ToPath(a.positional[0]);
+            second = utf8ToPath(a.positional[1]);
+        } else if (!files.log.empty() && !files.keptLogs.empty()) {
+            first = files.keptLogs.front();
+            second = files.log;
+        } else {
+            throw std::runtime_error("load-log --compare: two logs are needed (give both, or start the game twice with "
+                                     "Load Monitor 0.8 or newer, which keeps the earlier session's log)");
+        }
+        const auto sources = diagnostics::outputSourcesOf(build);
+        std::printf("%s", diagnostics::compareLoadMonitorLogs(first, second, &sources).c_str());
+        return 0;
+    }
     if (file.empty()) {
         std::string where;
         for (const auto& f : folders)
@@ -1016,6 +1034,17 @@ int cmdHistory(const Args& a)
     const auto entries = build_history::read(file);
     std::printf("Build history (%s):\n%s", pathToUtf8(file).c_str(),
                 build_history::format(entries, a.has("--all") ? entries.size() : 20).c_str());
+    // Builds that made loading slower, from the Load Monitor's load times.
+    std::optional<ResolvedInstall> install;
+    try {
+        install = resolveInstall(makeConfig(a).install);
+    } catch (const std::exception&) {
+    }
+    const auto lm = diagnostics::findLoadMonitorFiles(diagnostics::loadMonitorFolders(install ? &*install : nullptr, {}));
+    if (!lm.loadTimes.empty())
+        if (const auto note = diagnostics::slowerBuildNote(entries, diagnostics::readLoadTimes(lm.loadTimes));
+            !note.empty())
+            std::printf("\n%s\n", note.c_str());
     return 0;
 }
 

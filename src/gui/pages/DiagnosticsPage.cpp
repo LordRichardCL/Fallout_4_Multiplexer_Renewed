@@ -22,6 +22,8 @@
 #include "util/Text.hpp"
 #include <QApplication>
 #include <QDialog>
+#include <QDateTime>
+#include <QTimer>
 #include <QFileInfo>
 #include <QHBoxLayout>
 #include <QPlainTextEdit>
@@ -184,9 +186,14 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     lmOld->setObjectName("removeOldLoadMonitors");
     lmOld->setToolTip("Deletes the 0.7 editions (MultiplexerLoadMonitorMemory.dll and the others) the scanned mods "
                       "still install: one of them would run instead of this one.");
+    auto* lmCompare = makeButton("Compare Sessions…", nullptr, "conflicts");
+    lmCompare->setObjectName("compareLoadMonitorSessions");
+    lmCompare->setToolTip("Two Load Monitor sessions side by side (by default the one before the newest, and the "
+                          "newest): each stage's time and the change, the time to the main menu, new silences and "
+                          "the slowest plugins.");
     auto* lmFolder = makeButton("Log Folder", nullptr, "folder");
     lmFolder->setAccessibleName("Open Load Monitor Log Folder");
-    for (auto* b : {lmRead, lmPrepare, lmOld, lmFolder})
+    for (auto* b : {lmRead, lmCompare, lmPrepare, lmOld, lmFolder})
         lmButtons->addWidget(b);
     lmButtons->addStretch();
     lm->addLayout(lmButtons);
@@ -194,6 +201,13 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     connect(loadLog, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
     connect(lmRead, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
     connect(lmPrepare, &QPushButton::clicked, this, [this] { prepareLoadMonitor(); });
+    connect(lmCompare, &QPushButton::clicked, this, [this] { compareLoadMonitorSessions({}); });
+    // After the game closes: a session that ended in a hang or a crash is offered for reading.
+    auto* poll = new QTimer(this);
+    poll->setInterval(20000);
+    connect(poll, &QTimer::timeout, this, [this] { checkForEndedSession(); });
+    poll->start();
+    QTimer::singleShot(0, this, [this] { checkForEndedSession(); });
     connect(lmOld, &QPushButton::clicked, this, [this] { removeOldLoadMonitors(); });
     connect(lmFolder, &QPushButton::clicked, this, [this] {
         const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
@@ -1047,10 +1061,138 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const auto sources = dg::outputSourcesOf(packageRoot());
-    const auto text = dg::loadMonitorReadingOf(toPath(file), &sources, files.loadTimes);
+    QString text = qs(dg::loadMonitorReadingOf(toPath(file), &sources, files.loadTimes));
+    // A crash: the crash log written within a few minutes of the log's end, read too.
+    if (dg::loadMonitorEndKind(dg::readLoadMonitorFile(toPath(file))) == dg::LoadMonitorEnd::Crashed) {
+        std::error_code ec;
+        const auto crash = dg::newestCrashLog();
+        const auto logTime = std::filesystem::last_write_time(toPath(file), ec);
+        if (!crash.empty() && !ec) {
+            const auto crashTime = std::filesystem::last_write_time(crash, ec);
+            const auto apart = crashTime > logTime ? crashTime - logTime : logTime - crashTime;
+            QString reading;
+            if (!ec && apart <= std::chrono::minutes(5) && crashReading(toQString(crash), &reading))
+                text += "\n\n==== The crash log written at the same time: " + toQString(crash) + " ====\n\n" + reading;
+        }
+    }
     QApplication::restoreOverrideCursor();
-    showReading("Load Monitor log", file, qs(text), "Load Monitor logs (*.log)",
+    showReading("Load Monitor log", file, text, "Load Monitor logs (*.log)",
                 [this](const QString& f) { readLoadMonitorLog(f); });
+}
+
+QString DiagnosticsPage::pickLoadMonitorSessions(QWidget* parent) const
+{
+    const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
+    std::vector<std::filesystem::path> logs;
+    if (!files.log.empty())
+        logs.push_back(files.log);
+    logs.insert(logs.end(), files.keptLogs.begin(), files.keptLogs.end());
+    if (logs.size() < 2) {
+        const QStringList picked = QFileDialog::getOpenFileNames(
+            parent, "Choose two Load Monitor logs (the earlier one first)",
+            toQString(files.log.empty() ? fo4mx::platform::fallout4DocumentsDir() / "F4SE" : files.log.parent_path()),
+            "Load Monitor logs (*.log)");
+        if (picked.size() != 2) {
+            if (!picked.isEmpty())
+                QMessageBox::information(parent, "Compare sessions", "Choose exactly two logs.");
+            return {};
+        }
+        return picked[0] + "\n" + picked[1];
+    }
+    QDialog dlg(parent);
+    dlg.setWindowTitle("Compare two Load Monitor sessions");
+    auto* v = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel("The earlier session is A, the later one B. The newest is the log the game writes now; "
+                             "the others are the sessions the monitor kept.");
+    intro->setWordWrap(true);
+    v->addWidget(intro);
+    auto* grid = new QGridLayout;
+    auto* a = new QComboBox;
+    auto* b = new QComboBox;
+    for (size_t i = 0; i < logs.size(); ++i) {
+        const QString name = i == 0 ? "Newest session (" + toQString(logs[i].filename()) + ")" : toQString(logs[i].filename());
+        a->addItem(name, toQString(logs[i]));
+        b->addItem(name, toQString(logs[i]));
+    }
+    a->setCurrentIndex(1);
+    b->setCurrentIndex(0);
+    grid->addWidget(new QLabel("A (earlier):"), 0, 0);
+    grid->addWidget(a, 0, 1);
+    grid->addWidget(new QLabel("B (later):"), 1, 0);
+    grid->addWidget(b, 1, 1);
+    v->addLayout(grid);
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    box->button(QDialogButtonBox::Ok)->setText("Compare");
+    connect(box, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(box, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    v->addWidget(box);
+    if (dlg.exec() != QDialog::Accepted || a->currentIndex() == b->currentIndex())
+        return {};
+    return a->currentData().toString() + "\n" + b->currentData().toString();
+}
+
+void DiagnosticsPage::compareLoadMonitorSessions(QString pair)
+{
+    if (pair.isEmpty())
+        pair = pickLoadMonitorSessions(this);
+    const QStringList two = pair.split('\n');
+    if (two.size() != 2)
+        return;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto sources = dg::outputSourcesOf(packageRoot());
+    const auto text = dg::compareLoadMonitorLogs(toPath(two[0]), toPath(two[1]), &sources);
+    QApplication::restoreOverrideCursor();
+    showReading("Load Monitor sessions compared", two[1], qs(text), "Load Monitor logs (*.log)",
+                [this](const QString& p) { compareLoadMonitorSessions(p); },
+                [this](QWidget* parent) { return pickLoadMonitorSessions(parent); });
+}
+
+void DiagnosticsPage::checkForEndedSession()
+{
+    // The folders are worked out again now and then (they need the install), not on every check.
+    if (monitorFolders_.empty() || ++monitorPolls_ % 15 == 0)
+        monitorFolders_ = app_->loadMonitorFolders();
+    const auto log = dg::findLoadMonitorFiles(monitorFolders_).log;
+    if (log.empty())
+        return;
+    std::error_code ec;
+    const auto time = std::filesystem::last_write_time(log, ec);
+    if (ec)
+        return;
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (log != seenLog_ || time != seenTime_) {
+        const bool first = seenLog_.empty();
+        seenLog_ = log;
+        seenTime_ = time;
+        changedAt_ = now;
+        offeredSeen_ = first; // the log there when the app started is not offered
+        return;
+    }
+    // Offered once, when it has not changed for 30 s (the heartbeat writes every minute while the game runs,
+    // so the game is also checked) and no dialog is open.
+    if (offeredSeen_ || now - changedAt_ < 30000 || QApplication::activeModalWidget() ||
+        fo4mx::platform::isProcessRunning("Fallout4.exe"))
+        return;
+    offeredSeen_ = true;
+    const auto reading = dg::readLoadMonitorFile(log);
+    const auto end = dg::loadMonitorEndKind(reading);
+    if (end != dg::LoadMonitorEnd::Hung && end != dg::LoadMonitorEnd::Crashed)
+        return;
+    const QString what = end == dg::LoadMonitorEnd::Hung ? "hung" : "ended without closing normally (likely a crash)";
+    QMessageBox box(QMessageBox::Question, "Load Monitor",
+                    "The last game session " + what + ".\n\n" + qs(dg::loadMonitorEnding(reading)) +
+                        "\n\nRead the Load Monitor's log now" +
+                        (end == dg::LoadMonitorEnd::Crashed ? QString(" (with the crash log, when one was written)")
+                                                            : QString()) +
+                        "?",
+                    QMessageBox::Yes | QMessageBox::No, this);
+    box.setObjectName("loadMonitorSessionEnded");
+    box.button(QMessageBox::Yes)->setText("Read Log");
+    box.button(QMessageBox::No)->setText("Not Now");
+    if (box.exec() != QMessageBox::Yes)
+        return;
+    emit navigate("Diagnostics");
+    readLoadMonitorLog(toQString(log));
 }
 
 void DiagnosticsPage::showLoadMonitorStatus()

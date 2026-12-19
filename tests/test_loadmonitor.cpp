@@ -6,6 +6,7 @@
 #include "../src/loadmonitor/MonitorCore.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "vfs/VirtualFileSystem.hpp"
+#include "engine/BuildHistory.hpp"
 #include "Fixtures.hpp"
 
 #include <fstream>
@@ -585,4 +586,102 @@ TEST(load_monitor_install_status_package_and_load_times_per_build)
     CHECK_EQ(per[1].saves, size_t(0));
     CHECK_EQ(dg::loadTimeWhen("not a time"), std::time_t(0));
     std::filesystem::remove_all(dir);
+}
+
+TEST(load_monitor_compares_sessions_and_finds_the_slowest_plugins)
+{
+    namespace lm = fo4mx::loadmon;
+    namespace dg = fo4mx::diagnostics;
+    auto make = [](double menuAt, bool withSilence) {
+        std::string log;
+        auto line = [&](double at, const std::string& text) {
+            char stamp[48];
+            std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.%03llds] ", static_cast<long long>(at),
+                          static_cast<long long>(at * 1000) % 1000);
+            log += stamp + text + "\n";
+        };
+        line(0, "Fallout 4 Multiplexer Load Monitor 0.8.0 loaded (F4SE 0.6.23, Fallout 4 1.10.163, thread 1). Observation");
+        line(10, "Stage: Opening plugin files | First plugin file opened: Fallout4.esm");
+        line(15, "Reads in the last 5 s: Fallout4 - Textures1.ba2 30.0 MB, Big Mod.esp 12.0 MB (+3 more files)");
+        line(20, "Reads in the last 5 s: Big Mod.esp 20.0 MB, Small.esm 1.0 MB");
+        line(25, "Reads in the last 5 s: Dummy_Plugin_02.esp 9.0 MB");
+        if (withSilence) {
+            lm::Snapshot s;
+            s.stage = "Opening plugin files";
+            s.stageSince = 10000;
+            s.current = "Reading Dummy_Plugin_02.esp (9.0 MB of 20.0 MB read so far)";
+            s.lastPlugin = "Dummy_Plugin_02.esp";
+            s.lastActivity = 26000;
+            line(41, lm::quietLine(s, 41000));
+            line(66, "Activity observed again after 40.0 s: Reading Fallout4.esm");
+        }
+        line(menuAt - 20, "Stage: Game data ready | F4SE message GameDataReady");
+        line(menuAt, "Stage: Main menu reached | F4SE message GameLoaded");
+        line(menuAt + 100, "Monitor unloading: the game is closing normally (not a crash)");
+        return log;
+    };
+    const auto a = dg::readLoadMonitorLog(make(100, false));
+    const auto b = dg::readLoadMonitorLog(make(160, true));
+    CHECK(dg::loadMonitorEndKind(a) == dg::LoadMonitorEnd::ClosedNormally);
+    CHECK_EQ(dg::mainMenuAt(b), 160.0);
+    // Big Mod.esp read most in two windows; Dummy_Plugin_02.esp one window and the 40 s silence after it.
+    CHECK_EQ(b.pluginTimes.size(), size_t(2));
+    CHECK_EQ(b.pluginTimes[0].name, std::string("Dummy_Plugin_02.esp"));
+    CHECK_EQ(b.pluginTimes[0].total(), 45000LL);
+    CHECK_EQ(b.pluginTimes[0].silences, size_t(1));
+    CHECK_EQ(b.pluginTimes[1].name, std::string("Big Mod.esp"));
+    CHECK_EQ(b.pluginTimes[1].windows, size_t(2));
+    CHECK(dg::formatLoadMonitorReading(b).find("Where the loading time went, by plugin") != std::string::npos);
+
+    const auto text = dg::compareLoadMonitorReadings(a, "A.log", b, "B.log");
+    CHECK(text.find("To the main menu (since the monitor loaded): A 1 min 40 s, B 2 min 40 s: +1 min 00 s (+60%)") !=
+          std::string::npos);
+    CHECK(text.find("New in B (A was not quiet there):") != std::string::npos);
+    CHECK(text.find("Dummy_Plugin_02.esp: B 45.0 s, A 5.0 s") != std::string::npos);
+    CHECK(text.find("Opening plugin files") != std::string::npos);
+
+    // The names file for the overlay, read back the way the monitor reads it.
+    dg::OutputSources sources;
+    sources["dummy_plugin_02.esp"] = {{"TheSewers.esm", 900}, {"Weapons.esp", 100}, {"A.esp", 3}, {"B.esp", 2},
+                                      {"C.esp", 1}};
+    const auto names = lm::parseSourceNames(dg::loadMonitorNamesText(sources, "Multiplexer Output 191226"));
+    CHECK_EQ(names.size(), size_t(1));
+    CHECK_EQ(lm::sourceNamesLine(names, "Reading Dummy_Plugin_02.esp (1.0 MB of 2.0 MB read so far)"),
+             std::string("Mods in it: TheSewers.esm, Weapons.esp, A.esp, B.esp (+1 more)"));
+    CHECK_EQ(lm::sourceNamesLine(names, "Opened plugin DUMMY_PLUGIN_02.ESP"),
+             std::string("Mods in it: TheSewers.esm, Weapons.esp, A.esp, B.esp (+1 more)"));
+    CHECK(lm::sourceNamesLine(names, "Reading Other.esp (1.0 MB)").empty());
+    CHECK(lm::sourceNamesLine(names, "Opened archive Dummy_Plugin_02 - Main.ba2").empty());
+    const auto dir = fo4mx::fixtures::tempDir("load_monitor_names");
+    CHECK(dg::writeLoadMonitorNames(sources, "x", dir / "F4SE" / lm::kNamesFile));
+    CHECK(std::filesystem::exists(dir / "F4SE" / lm::kNamesFile));
+    std::filesystem::remove_all(dir);
+
+    // A build that made start-up slower is named, with the plugins it changed.
+    std::vector<fo4mx::BuildHistoryEntry> entries(3);
+    entries[0].time = dg::loadTimeWhen("2026-12-10 10:00:00");
+    entries[0].outcome = "exported";
+    entries[1].time = dg::loadTimeWhen("2026-12-11 10:00:00");
+    entries[1].outcome = "stopped";
+    entries[2].time = dg::loadTimeWhen("2026-12-12 10:00:00");
+    entries[2].outcome = "exported";
+    entries[2].pluginsAdded = {"TheSewers.esm"};
+    entries[2].pluginsAddedCount = 1;
+    entries[2].pluginsUpdated = {"Weapons.esp"};
+    entries[2].pluginsUpdatedCount = 1;
+    std::vector<lm::LoadTime> times;
+    auto add = [&](const char* when, long long ms) {
+        lm::LoadTime t;
+        t.when = when;
+        t.kind = "start-up";
+        t.ms = ms;
+        times.push_back(t);
+    };
+    add("2026-12-10 11:00:00", 120000);
+    add("2026-12-12 11:00:00", 190000);
+    const auto note = dg::slowerBuildNote(entries, times);
+    CHECK(note.find("Start-up takes 3 min 10 s, up from 2 min 00 s") != std::string::npos);
+    CHECK(note.find("which added or changed TheSewers.esm, Weapons.esp") != std::string::npos);
+    times.back().ms = 125000; // within the noise: nothing to say
+    CHECK(dg::slowerBuildNote(entries, times).empty());
 }

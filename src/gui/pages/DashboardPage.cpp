@@ -455,6 +455,14 @@ void DashboardPage::fillAttention(bool have)
             "used of them. Review shows what each costs and lets you stop allowing some.",
             review));
     }
+    // A build that made loading clearly slower (the Load Monitor's load times): a reminder.
+    if (!app_->busy())
+        if (const auto note = app_->slowerBuildNote(); !note.empty()) {
+            auto* history = makeButton("Build History");
+            connect(history, &QPushButton::clicked, this, [this] { emit navigate("Compilation"); });
+            attention_->addWidget(makeAttentionRow("warning", theme::kYellow, "Loading got slower with a recent build",
+                                                   QString::fromStdString(note), history));
+        }
     // After playing: the game's own logs, read by Diagnostics.
     auto* d = makeButton("Diagnostics");
     connect(d, &QPushButton::clicked, this, [this] { emit navigate("Diagnostics"); });

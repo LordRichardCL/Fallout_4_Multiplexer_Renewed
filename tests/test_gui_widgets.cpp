@@ -1184,6 +1184,7 @@ private slots:
         // The Load Monitor: its log reader, its status and its package.
         QVERIFY(currentPage()->findChild<QPushButton*>("readLoadMonitorLog"));
         QVERIFY(currentPage()->findChild<QPushButton*>("prepareLoadMonitor"));
+        QVERIFY(currentPage()->findChild<QPushButton*>("compareLoadMonitorSessions"));
         QVERIFY(currentPage()->findChild<QPushButton*>("removeOldLoadMonitors"));
         auto* lmStatus = currentPage()->findChild<QLabel*>("loadMonitorStatus");
         QVERIFY(lmStatus);
