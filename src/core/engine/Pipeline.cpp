@@ -149,6 +149,7 @@ void Pipeline::forgetEarlierWork()
             w.setMeta(std::string("scan_key_") + DW::scanPartName(part), "");
         for (auto part : {DW::AnalysisConflicts, DW::AnalysisDependencies})
             w.setMeta(std::string("analysis_key_") + DW::analysisPartName(part), "");
+        w.setMeta("asset_trace_key", "");
     }
     spdlog::info("Full Rebuild: the build cache was emptied and every result is worked out again; the previous "
                  "build's FormIDs are not kept");
@@ -258,6 +259,29 @@ Pipeline::BuildPreview Pipeline::previewBuild()
                  out.saveDescription.empty() ? std::string("none") : out.saveDescription +
                      (out.saveUsesBuild ? ", made with the last build" : ", not made with the last build"));
     return out;
+}
+
+const std::map<std::string, size_t>& Pipeline::previousRecordsBySource()
+{
+    std::filesystem::path map = config_.compile.previousFormMap;
+    if (map.empty() && session_ && !session_->buildRecordsDirectory.empty())
+        map = session_->buildRecordsDirectory / "Multiplexer_FormMap.tsv";
+    std::error_code ec;
+    const auto time = map.empty() ? std::filesystem::file_time_type{} : std::filesystem::last_write_time(map, ec);
+    if (map.empty() || ec) {
+        recordsBySource_.clear();
+        recordsBySourceFile_.clear();
+        return recordsBySource_;
+    }
+    if (map == recordsBySourceFile_ && time == recordsBySourceTime_)
+        return recordsBySource_;
+    log::StepTimer t("reading the previous build's records by plugin");
+    recordsBySource_.clear();
+    for (const auto& m : CompilationEngine::readFormMap(map))
+        ++recordsBySource_[toLower(m.sourcePlugin)];
+    recordsBySourceFile_ = map;
+    recordsBySourceTime_ = time;
+    return recordsBySource_;
 }
 
 // The build is in use when it replaces the plugins it compiled in the load order: saves are being made with it. A plugin
@@ -1397,6 +1421,7 @@ PipelineConfig Pipeline::compileInputs() const
 bool Pipeline::finishCompile()
 {
     exported_.reset();
+    compiledAt_ = std::time(nullptr);
     if (db_) {
         db::DatabaseWriter w(*db_);
         {
@@ -1404,8 +1429,19 @@ bool Pipeline::finishCompile()
             w.writeCompilation(*session_, *compiled_);
         }
         {
+            // Like the scan's tables: about 1.4 million rows on a large load order, kept while they are unchanged.
             log::StepTimer t("compile: writing the asset trace to the results database");
-            w.writeAssetTrace(*compiled_, assetTrace_);
+            const std::string key = std::to_string(db::DatabaseWriter::assetTraceHash(*compiled_, assetTrace_)) +
+                                    "|" + scanTablesVersion();
+            const auto stored = w.meta("asset_trace_key");
+            if (stored && *stored == key) {
+                spdlog::info("Asset trace unchanged since the last compilation: its {} rows kept",
+                             assetTrace_.assets.size());
+            } else {
+                w.setMeta("asset_trace_key", ""); // until written in full
+                w.writeAssetTrace(*compiled_, assetTrace_);
+                w.setMeta("asset_trace_key", key);
+            }
         }
         log::StepTimer t("compile: writing the validation to the results database");
         w.writeValidation("pre-export", *validation_, true);

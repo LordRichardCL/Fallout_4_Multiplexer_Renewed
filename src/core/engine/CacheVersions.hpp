@@ -13,6 +13,7 @@ struct CacheVersions {
     std::string edges;
     std::string conflicts;
     std::string merges;
+    std::string assets; // what meshes and materials name inside them
 
     static CacheVersions current();
     bool operator==(const CacheVersions&) const = default;

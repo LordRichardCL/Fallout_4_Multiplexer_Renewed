@@ -30,7 +30,7 @@ public:
     void storePluginIndex(const std::string& path, uint64_t size, int64_t modified, uint64_t sample,
                           const CachedPluginIndex& index);
 
-    // Generic content-addressed blobs: table is one of "conflicts", "merges", "edges".
+    // Generic content-addressed blobs: table is one of "conflicts", "merges", "edges", "assets".
     std::optional<std::vector<uint8_t>> get(const char* table, uint64_t key);
     void put(const char* table, uint64_t key, std::span<const uint8_t> blob);
     // Many entries at once, read in key order (the table's own order, so the reads walk it front to back
@@ -48,12 +48,12 @@ public:
         std::atomic<uint64_t> misses{0};
         std::atomic<uint64_t> unreadable{0}; // found but could not be decoded: recomputed (counted as misses too)
     };
-    Counters plugins, conflicts, merges, edges;
+    Counters plugins, conflicts, merges, edges, assets;
     void resetCounters();
 
     // What opening the cache did to each component: kept (with how many entries) or emptied, and why.
     struct ComponentState {
-        std::string name;  // "plugin index", "references", "conflicts", "merges"
+        std::string name;  // "plugin index", "references", "conflicts", "merges", "asset contents"
         std::string table;
         bool reset = false;
         std::string reason; // why it was emptied
@@ -61,13 +61,21 @@ public:
     };
     const std::vector<ComponentState>& components() const { return components_; }
 
+    // Above this size, emptying the large tables starts a new file rather than deleting their rows.
+    static inline uintmax_t freshFileThreshold = 64ull * 1024 * 1024; // tests lower it
+
 private:
+    std::filesystem::path file_;
     std::vector<ComponentState> components_;
     std::mutex mutex_;
     db::Database db_;
     // Prepared statements, by SQL text (a lookup or store per record otherwise prepares one each time).
     std::unordered_map<std::string, db::Statement> statements_;
     db::Statement& statement(const std::string& sql);
+    void openFile();
+    // Replaces the file with a new one holding Info and the tables in `keep`. False when that could not be done;
+    // the old file is then open again, unchanged.
+    bool startFreshFile(const std::vector<std::string>& keep);
     // Entries in a table, kept in Info as they are stored (callers hold mutex_ or run before any other use).
     std::optional<uint64_t> storedCount(const char* table);
     void setStoredCount(const char* table, uint64_t n);

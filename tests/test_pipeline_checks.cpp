@@ -529,6 +529,57 @@ std::vector<uint8_t> nifNaming(const std::vector<std::string>& strings)
 }
 } // namespace
 
+// What meshes name inside them comes back from the build cache while the mesh file is unchanged, and the asset
+// trace's table is kept while its rows are; a changed mesh is read again and the table written again.
+TEST(asset_trace_reuses_mesh_contents_and_keeps_its_table)
+{
+    auto root = buildInstall("assetcontents");
+    const auto mesh = root / "Game" / "Data" / "meshes" / "weapons" / "missing.nif";
+    writeBytes(mesh, nifNaming({"Materials\\Weapons\\Gun.bgsm", "Textures\\Weapons\\Gun_d.dds"}));
+    auto traced = [](const Pipeline& p, const std::string& path) {
+        return std::any_of(p.assetTrace().assets.begin(), p.assetTrace().assets.end(),
+                           [&](const TracedAsset& a) { return a.path == path; });
+    };
+    const auto cfg = configFor(root);
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        CHECK(traced(p, "materials\\weapons\\gun.bgsm"));
+        CHECK(traced(p, "textures\\weapons\\gun_d.dds"));
+        CHECK(p.cache() && p.cache()->assets.misses.load() >= 1);
+        CHECK_EQ(p.cache()->assets.hits.load(), uint64_t(0));
+        // A row the writer would not write: it survives only while the table is kept.
+        p.database()->exec("INSERT INTO RecordAssets(output_plugin, form_id, asset_path, role, found, needs_registration) "
+                           "VALUES('marker', '0', 'marker', 'Mesh', 0, 0)");
+    }
+    auto markers = [](Pipeline& p) {
+        return *p.database()->scalar("SELECT COUNT(*) FROM RecordAssets WHERE output_plugin = 'marker'");
+    };
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        CHECK(traced(p, "textures\\weapons\\gun_d.dds"));
+        CHECK(p.cache()->assets.hits.load() >= 1);
+        CHECK_EQ(p.cache()->assets.misses.load(), uint64_t(0));
+        CHECK_EQ(markers(p), int64_t(1)); // table kept
+    }
+    writeBytes(mesh, nifNaming({"Materials\\Weapons\\Gun.bgsm", "Textures\\Weapons\\Gun_new_d.dds"}));
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        CHECK(traced(p, "textures\\weapons\\gun_new_d.dds"));
+        CHECK(!traced(p, "textures\\weapons\\gun_d.dds"));
+        CHECK(p.cache()->assets.misses.load() >= 1);
+        CHECK_EQ(markers(p), int64_t(0)); // written again
+    }
+}
+
 // Stage PC1 (read only): new cells kept out for their precombine data say whether their files could move.
 // ModN's interior cell has its mesh, which names the cell: movable. ModQ's mesh is not installed: stays.
 // (A plugin with "clean" precombine geometry, - Geometry.csg, is kept out before compiling, by its filename

@@ -2799,6 +2799,15 @@ TEST(plugin_sources_choose_what_a_build_reads)
         CHECK(preview.newestSave.empty()); // the fixture has no saves
         CHECK(!p.scanned());
     }
+    // What saves made with the last build lose of each plugin that returns: its records in that build.
+    {
+        Pipeline p(cfg);
+        p.scan();
+        const auto& counts = p.previousRecordsBySource();
+        CHECK(counts.count("modi.esp") && counts.at("modi.esp") == 1);
+        CHECK(!counts.count("modj.esp"));
+        CHECK(&p.previousRecordsBySource() == &counts); // read once while the file is unchanged
+    }
 
     // An Update Build keeps the previous FormIDs; a Full Rebuild assigns them anew and empties the cache.
     {

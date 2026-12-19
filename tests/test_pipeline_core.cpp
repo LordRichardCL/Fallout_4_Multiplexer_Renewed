@@ -695,6 +695,72 @@ TEST(build_cache_keeps_entry_counts_and_reads_many)
     CHECK(entries(c, "merges") == std::optional<uint64_t>(0));
 }
 
+// When an update changes the code of the large parts (references, conflicts, merges), opening the cache starts a
+// fresh file rather than deleting their rows one page at a time, keeping the plugin index when its version holds.
+// clear() (Full Rebuild) does the same.
+TEST(build_cache_starts_a_fresh_file_when_its_large_parts_go)
+{
+    const auto path = tempDir("cachefresh") / "fresh.cache.sqlite";
+    const auto oldThreshold = BuildCache::freshFileThreshold;
+    BuildCache::freshFileThreshold = 256 * 1024;
+    CacheVersions v = CacheVersions::current();
+    const std::vector<uint8_t> big(64 * 1024, 7);
+    {
+        BuildCache c(path, v);
+        std::vector<uint64_t> keys;
+        std::vector<std::vector<uint8_t>> blobs;
+        for (uint64_t k = 1; k <= 40; ++k) {
+            keys.push_back(k);
+            blobs.push_back(big);
+        }
+        c.putMany("merges", keys, blobs);
+        c.putMany("edges", keys, blobs);
+        c.storePluginIndex("a.esp", 10, 20, 30, CachedPluginIndex{});
+        c.put("assets", 9, std::vector<uint8_t>{1, 2});
+    }
+    const auto before = std::filesystem::file_size(path);
+    CHECK(before > BuildCache::freshFileThreshold);
+    CacheVersions updated = v;
+    updated.edges += "x";
+    updated.conflicts += "x";
+    updated.merges += "x";
+    {
+        BuildCache c(path, updated);
+        CHECK(c.loadPluginIndex("a.esp", 10, 20, 30).has_value()); // kept: their versions did not change
+        CHECK(c.get("assets", 9).has_value());
+        CHECK(!c.get("merges", 1).has_value());
+        CHECK(!c.get("edges", 2).has_value());
+        for (const auto& comp : c.components())
+            CHECK(comp.reset == (comp.table != "PluginIndex" && comp.table != "assets"));
+        c.put("merges", 5, big);
+    }
+    CHECK(std::filesystem::file_size(path) < before);
+    CHECK(!std::filesystem::exists(path.string() + ".new"));
+    {
+        // Reopened with the same versions: nothing emptied, the new entry there.
+        BuildCache c(path, updated);
+        for (const auto& comp : c.components())
+            CHECK(!comp.reset);
+        CHECK(c.get("merges", 5).has_value());
+        std::vector<uint64_t> keys;
+        std::vector<std::vector<uint8_t>> blobs;
+        for (uint64_t k = 10; k <= 20; ++k) {
+            keys.push_back(k);
+            blobs.push_back(big);
+        }
+        c.putMany("conflicts", keys, blobs);
+        c.clear();
+        CHECK(!c.get("merges", 5).has_value());
+        CHECK(!c.loadPluginIndex("a.esp", 10, 20, 30).has_value());
+        c.put("merges", 6, big); // usable after the clear
+    }
+    BuildCache c(path, updated);
+    for (const auto& comp : c.components())
+        CHECK(!comp.reset); // versions survived the fresh file
+    CHECK(c.get("merges", 6).has_value());
+    BuildCache::freshFileThreshold = oldThreshold;
+}
+
 TEST(incremental_rebuild_reuses_unchanged_work)
 {
     auto root = buildInstall("incremental");

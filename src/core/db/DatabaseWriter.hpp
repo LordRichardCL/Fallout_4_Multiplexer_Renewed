@@ -64,6 +64,8 @@ public:
     void writeAutoMerge(const Session& session, const AutoMergeReport* report, const CompiledOutput* compiled);
     void updatePlugins(const Session& session);
     void writeAssetTrace(const CompiledOutput& compiled, const AssetTrace& trace);
+    // Hash of every row writeAssetTrace writes (from the same values), so an unchanged trace keeps its table.
+    static uint64_t assetTraceHash(const CompiledOutput& compiled, const AssetTrace& trace);
 
     // Mod space snapshots ("scan", "build") and the latest change report.
     void saveSnapshot(const std::string& kind, const InstallSnapshot& snapshot);

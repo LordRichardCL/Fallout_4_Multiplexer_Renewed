@@ -111,6 +111,31 @@ std::string formatBuildComparison(const BuildComparison& c, size_t limit)
     o += "  " + std::to_string(c.removed.size()) + " no longer in the build\n";
     if (c.formIdChanges())
         o += "  Saves made with the previous build lose the moved, renumbered and removed records.\n";
+    // Where the changes are, before the record lists (which are cut): moves by output, losses by plugin.
+    auto counted = [&](const std::string& title, const std::map<std::string, size_t>& counts) {
+        if (counts.empty())
+            return;
+        std::vector<std::pair<std::string, size_t>> rows(counts.begin(), counts.end());
+        std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        o += "\n" + title + " (" + std::to_string(rows.size()) + "):\n";
+        for (size_t i = 0; i < rows.size() && i < limit; ++i)
+            o += "  " + std::to_string(rows[i].second) + "  " + rows[i].first + "\n";
+        if (rows.size() > limit)
+            o += "  ... and " + std::to_string(rows.size() - limit) + " more\n";
+    };
+    std::map<std::string, size_t> byOutputs, byPlugin;
+    for (const auto* v : {&c.moved, &c.renumbered})
+        for (const auto& ch : *v) {
+            ++byOutputs[ch.before.outputPlugin + " -> " + ch.after.outputPlugin];
+            ++byPlugin[ch.after.sourcePlugin];
+        }
+    std::set<std::string> returned;
+    for (const auto& r : c.returned)
+        returned.insert(toLower(r));
+    for (const auto& m : c.removed)
+        ++byPlugin[m.sourcePlugin + (returned.count(toLower(m.sourcePlugin)) ? " (back in the load order)" : "")];
+    counted("Moved or renumbered, by output plugin", byOutputs);
+    counted("Records saves lose (moved, renumbered or removed), by the plugin they come from", byPlugin);
     auto list = [&](const std::string& title, const std::vector<std::string>& v) {
         if (v.empty())
             return;

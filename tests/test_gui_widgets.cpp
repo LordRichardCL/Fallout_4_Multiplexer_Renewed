@@ -694,6 +694,37 @@ private slots:
         QVERIFY(!said("Your load order: 1 plugin could be redirected"));
     }
 
+    // Plugins allowed back into the load order: a button with their count opens the list; unticking one stops
+    // allowing it.
+    void allowed_back_plugins_can_be_reviewed()
+    {
+        auto& allowed = app_->config().compile.allowReturn;
+        allowed = {"Weapons.esp", "Quest.esp"};
+        auto* page = window_->findChild<gui::CompilationPage*>();
+        QVERIFY(page);
+        page->refresh();
+        auto* button = childWithText<QPushButton>(page, "Allowed Back (2)…");
+        QVERIFY(button && !button->isHidden());
+        bool listed = false;
+        whenOpen([&](QWidget* w) {
+            auto* d = qobject_cast<QDialog*>(w);
+            if (!d)
+                return;
+            auto* quest = childWithText<QCheckBox>(d, "Quest.esp");
+            listed = quest && quest->isChecked() && childWithText<QCheckBox>(d, "Weapons.esp");
+            if (quest)
+                quest->setChecked(false);
+            QTest::mouseClick(childWithText<QPushButton>(d, "Save"), Qt::LeftButton);
+        });
+        QTest::mouseClick(button, Qt::LeftButton);
+        QVERIFY(listed);
+        QVERIFY(allowed == std::vector<std::string>{"Weapons.esp"});
+        QCOMPARE(button->text(), QString("Allowed Back (1)…"));
+        allowed.clear();
+        page->refresh();
+        QVERIFY(button->isHidden());
+    }
+
     // The Last build card's output rows keep their height in a small window and scroll, and a large window
     // shows them all without scrolling.
     void last_build_outputs_scroll_in_a_small_window()

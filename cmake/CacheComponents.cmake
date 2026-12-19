@@ -87,4 +87,13 @@ set(FO4MX_CACHE_SCAN_TABLES
 # DatabaseWriter.hpp names the types of every stage it writes; the scan's rows come from the session alone.
 set(FO4MX_CACHE_SCAN_TABLES_NO_GUARD ON)
 
-set(FO4MX_CACHE_COMPONENTS PLUGINS EDGES CONFLICTS MERGES SCAN_TABLES)
+# What meshes and materials name inside them (the materials and textures the asset trace follows), kept by the
+# file each was read from (path, size and date of the loose file or archive). Only the readers count, not the
+# plugin code: what is cached comes from the asset's bytes alone. AssetTracer.cpp also says how the names found are
+# turned into game paths (underRoot). Its header names the compiler's types, which the cached step does not use.
+set(FO4MX_CACHE_ASSET_CONTENTS
+    assets/AssetPreview.cpp assets/AssetPreview.hpp engine/AssetTracer.cpp engine/AssetTracer.hpp)
+set(FO4MX_CACHE_ASSET_CONTENTS_NO_GUARD ON)
+set(FO4MX_CACHE_ASSET_CONTENTS_NO_COMMON ON)
+
+set(FO4MX_CACHE_COMPONENTS PLUGINS EDGES CONFLICTS MERGES SCAN_TABLES ASSET_CONTENTS)

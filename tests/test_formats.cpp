@@ -1530,6 +1530,35 @@ TEST(support_bundle_collects_and_redacts)
     std::filesystem::remove_all(dir);
 }
 
+// Reports come from the latest export: written before the latest compilation, they are marked (README, and a
+// note at the top of a text report). A long report keeps its start, where its summary is.
+TEST(support_bundle_marks_reports_older_than_the_latest_compilation)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "fo4mx_bundle_stale";
+    std::filesystem::remove_all(dir);
+    const auto pkg = dir / "Multiplexer Output 121226 210500";
+    std::filesystem::create_directories(pkg / "Multiplexer Reports");
+    std::ofstream(pkg / "Multiplexer Reports" / "Multiplexer Report.txt")
+        << "SUMMARY: 18 outputs\n" << std::string(200, 'x') << "\nEND\n";
+    SupportBundleInputs in;
+    in.packageRoot = pkg;
+    in.maxLogBytes = 40;
+    {
+        const auto r = writeSupportBundle(in, dir / "none.zip");
+        CHECK(r.stale.empty()); // no compilation this session: nothing to compare with
+    }
+    in.latestCompile = std::time(nullptr) + 3600;
+    in.latestCompileBlocked = true;
+    const auto r = writeSupportBundle(in, dir / "bundle.zip");
+    CHECK_EQ(r.stale.size(), size_t(1));
+    CHECK_EQ(r.stale[0], std::string("reports/Multiplexer Report.txt"));
+    CHECK(std::find(r.clipped.begin(), r.clipped.end(), "reports/Multiplexer Report.txt") != r.clipped.end());
+    in.latestCompile = std::time(nullptr) - 3600; // compiled before the report was written
+    CHECK(writeSupportBundle(in, dir / "fresh.zip").stale.empty());
+    if (!std::getenv("FO4MX_KEEP_BUNDLE"))
+        std::filesystem::remove_all(dir);
+}
+
 // Build comparison: kept, new, moved to another output, renumbered, gone; plugins compiled for the first
 // time and back in the load order.
 TEST(build_comparison_sorts_every_record)
@@ -1566,6 +1595,10 @@ TEST(build_comparison_sorts_every_record)
     const auto text = formatBuildComparison(c, 10);
     CHECK(text.find("back in the load order") != std::string::npos || text.find("Back in the load order") != std::string::npos);
     CHECK(text.find("C.esp") != std::string::npos);
+    // The summary: moves by output, losses by source plugin (a returned plugin marked).
+    CHECK(text.find("  1  Dummy_1.esp -> Dummy_3.esp\n") != std::string::npos);
+    CHECK(text.find("  1  C.esp (back in the load order)\n") != std::string::npos);
+    CHECK(text.find("by the plugin they come from (3)") != std::string::npos); // A (renumbered), B (moved), C
     CHECK(compareBuilds(before, before).same());
 }
 

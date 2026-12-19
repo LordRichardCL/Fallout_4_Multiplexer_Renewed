@@ -3,6 +3,7 @@
 #include "util/Text.hpp"
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <thread>
 
@@ -22,40 +23,109 @@ CREATE TABLE IF NOT EXISTS PluginIndex (path TEXT PRIMARY KEY, size INTEGER, mod
 CREATE TABLE IF NOT EXISTS conflicts (key INTEGER PRIMARY KEY, data BLOB);
 CREATE TABLE IF NOT EXISTS merges (key INTEGER PRIMARY KEY, data BLOB);
 CREATE TABLE IF NOT EXISTS edges (key INTEGER PRIMARY KEY, data BLOB);
+CREATE TABLE IF NOT EXISTS assets (key INTEGER PRIMARY KEY, data BLOB);
 )SQL";
 
 } // namespace
 
-BuildCache::BuildCache(const std::filesystem::path& file, const CacheVersions& versions)
+void BuildCache::openFile()
 {
-    db_.open(file);
+    db_.open(file_);
     // A larger page cache (128 MB): the tables hold millions of rows on a large load order.
     db_.exec("PRAGMA cache_size=-131072");
     db_.exec(kCacheSchema);
-    // One transaction: a component is emptied and stamped with its new version together, so an interrupted
-    // run never leaves old entries under a new version (or new entries under the old one).
-    db_.begin();
+}
+
+bool BuildCache::startFreshFile(const std::vector<std::string>& keep)
+{
+    namespace fs = std::filesystem;
+    const auto started = std::chrono::steady_clock::now();
+    auto removeWithSidecars = [](const fs::path& f) {
+        std::error_code ec;
+        for (const char* suffix : {"", "-wal", "-shm"})
+            fs::remove(fs::path(f.native() + fs::path(suffix).native()), ec);
+    };
+    const fs::path fresh = fs::path(file_.native() + fs::path(".new").native());
+    statements_.clear();
+    db_.close(); // checkpoints the old file, so its rows are all in the main file
+    try {
+        removeWithSidecars(fresh);
+        db_.open(fresh);
+        db_.exec(kCacheSchema);
+        // A statement left unfinished keeps the connection open past close() (its log then outlives the rename).
+        db_.prepare("ATTACH DATABASE ? AS old").bind(1, pathToUtf8(file_)).run();
+        db_.begin();
+        db_.exec("INSERT INTO Info SELECT * FROM old.Info;");
+        for (const auto& table : keep)
+            db_.exec("INSERT INTO " + table + " SELECT * FROM old." + table + ";");
+        db_.commit();
+        db_.exec("DETACH DATABASE old");
+        db_.close();
+        if (fs::exists(fs::path(fresh.native() + fs::path("-wal").native())))
+            throw std::runtime_error("the new file's log was not written back");
+        removeWithSidecars(file_);
+        fs::rename(fresh, file_);
+    } catch (const std::exception& e) {
+        // Most likely the old file is in use elsewhere (Windows will not remove it): keep it and empty its tables
+        // in place, the slow way.
+        spdlog::warn("Build cache: could not start a fresh file ({}); emptying the old one instead", e.what());
+        db_.close();
+        removeWithSidecars(fresh);
+        openFile();
+        return false;
+    }
+    openFile();
+    spdlog::info("Build cache: started a fresh file{} in {:.1f} s (emptying the old one in place reads all of it)",
+                 keep.empty() ? std::string() : ", keeping " + join(keep, ", "),
+                 std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count());
+    return true;
+}
+
+BuildCache::BuildCache(const std::filesystem::path& file, const CacheVersions& versions) : file_(file)
+{
+    openFile();
     // Caches written before components had versions: one number for everything, kept since by clearing the
     // whole cache on every app update. Nothing in them is known to match today's code.
     const bool legacy = db_.scalar("SELECT COUNT(*) FROM Info WHERE key = 'version'").value_or(0) > 0;
     const std::pair<const char*, const std::string*> parts[] = {{"PluginIndex", &versions.pluginIndex},
                                                                {"edges", &versions.edges},
                                                                {"conflicts", &versions.conflicts},
-                                                               {"merges", &versions.merges}};
-    const char* names[] = {"plugin index", "references", "conflicts", "merges"};
+                                                               {"merges", &versions.merges},
+                                                               {"assets", &versions.assets}};
+    const char* names[] = {"plugin index", "references", "conflicts", "merges", "asset contents"};
+    std::string storedVersions[std::size(parts)];
+    bool resets[std::size(parts)] = {};
+    for (size_t i = 0; i < std::size(parts); ++i) {
+        auto q = db_.prepare("SELECT value FROM Info WHERE key = ?");
+        q.bind(1, std::string("component:") + parts[i].first);
+        if (q.step())
+            storedVersions[i] = q.columnText(0);
+        resets[i] = legacy || storedVersions[i] != *parts[i].second;
+    }
+    // An app update usually changes the code of every component. Emptying a table of gigabytes in place reads
+    // every page of it (48 s seen on a load order of 2,000 plugins); when the large tables all go, a new file
+    // holding only what is kept is near instant.
+    {
+        std::error_code ec;
+        const auto bytes = std::filesystem::file_size(file_, ec);
+        if (!ec && bytes > freshFileThreshold && resets[1] && resets[2] && resets[3]) {
+            std::vector<std::string> keep;
+            for (size_t i = 0; i < std::size(parts); ++i)
+                if (!resets[i])
+                    keep.push_back(parts[i].first);
+            startFreshFile(keep);
+        }
+    }
+    // One transaction: a component is emptied and stamped with its new version together, so an interrupted
+    // run never leaves old entries under a new version (or new entries under the old one).
+    db_.begin();
     for (size_t i = 0; i < std::size(parts); ++i) {
         const auto& [table, version] = parts[i];
         ComponentState st;
         st.name = names[i];
         st.table = table;
-        std::string stored;
-        {
-            auto q = db_.prepare("SELECT value FROM Info WHERE key = ?");
-            q.bind(1, std::string("component:") + table);
-            if (q.step())
-                stored = q.columnText(0);
-        }
-        if (legacy || stored != *version) {
+        const std::string& stored = storedVersions[i];
+        if (resets[i]) {
             st.reset = true;
             st.reason = legacy           ? "cache written before components had versions"
                         : stored.empty() ? "no version stored"
@@ -116,7 +186,7 @@ std::filesystem::path BuildCache::defaultPathFor(const std::filesystem::path& da
 
 void BuildCache::resetCounters()
 {
-    for (auto* c : {&plugins, &conflicts, &merges, &edges}) {
+    for (auto* c : {&plugins, &conflicts, &merges, &edges, &assets}) {
         c->hits = 0;
         c->misses = 0;
         c->unreadable = 0;
@@ -255,8 +325,14 @@ void BuildCache::commit()
 void BuildCache::clear()
 {
     std::lock_guard lock(mutex_);
-    db_.exec("DELETE FROM PluginIndex; DELETE FROM conflicts; DELETE FROM merges; DELETE FROM edges;");
-    for (const char* t : {"PluginIndex", "conflicts", "merges", "edges"})
+    // A fresh file when there is much to drop (a Full Rebuild on a large load order): see the constructor.
+    std::error_code ec;
+    const auto bytes = std::filesystem::file_size(file_, ec);
+    if (!ec && bytes > freshFileThreshold)
+        startFreshFile({});
+    db_.exec("DELETE FROM PluginIndex; DELETE FROM conflicts; DELETE FROM merges; DELETE FROM edges; "
+             "DELETE FROM assets;");
+    for (const char* t : {"PluginIndex", "conflicts", "merges", "edges", "assets"})
         setStoredCount(t, 0);
 }
 

@@ -52,6 +52,9 @@ private:
     void fillResults();
     // After a compile stopped because plugins the last build compiled would return: ask which may.
     void reviewReturning();
+    // The plugins allowed back into the load order, with the records saves made with the build in use lose for
+    // each; unticking one stops allowing it.
+    void reviewAllowedBack();
 
     QSpinBox* outputs_;
     QCheckBox* autoOutputs_ = nullptr;
@@ -85,6 +88,7 @@ private:
     QPushButton* compile_;
     QPushButton* export_;
     QPushButton* ready_ = nullptr;
+    QPushButton* allowedBack_ = nullptr;
     QPushButton* apply_;
     QPushButton* switchBack_ = nullptr;
     QPushButton* openFolder_;

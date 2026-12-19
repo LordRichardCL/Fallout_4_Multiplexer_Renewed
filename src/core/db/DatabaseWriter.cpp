@@ -833,6 +833,42 @@ std::optional<ValidationReport> DatabaseWriter::loadValidation(const std::string
     return r;
 }
 
+namespace {
+
+// The values of one RecordAssets row, as writeAssetTrace writes them and assetTraceHash hashes them.
+template <class F>
+void forEachAssetRow(const CompiledOutput& compiled, const AssetTrace& trace, F&& row)
+{
+    for (const auto& a : trace.assets) {
+        const auto& e = compiled.records[a.record];
+        row(compiled.outputName(e.output), formatFormId(e.rawFormId), e.editorId, a,
+            std::string_view(!a.found ? "Missing" : a.loose ? "Loose" : "Archive"));
+    }
+}
+
+} // namespace
+
+uint64_t DatabaseWriter::assetTraceHash(const CompiledOutput& compiled, const AssetTrace& trace)
+{
+    uint64_t h = fnv1a64(nullptr, 0);
+    auto text = [&](std::string_view v) {
+        h = fnv1a64(v.data(), v.size(), h);
+        h = fnv1a64("\x1f", 1, h);
+    };
+    forEachAssetRow(compiled, trace, [&](const std::string& output, const std::string& formId,
+                                         const std::string& editorId, const TracedAsset& a, std::string_view kind) {
+        for (std::string_view v : {std::string_view(output), std::string_view(formId), std::string_view(editorId),
+                                   std::string_view(a.path), std::string_view(a.role), std::string_view(a.via), kind,
+                                   std::string_view(a.mod), std::string_view(a.archive),
+                                   std::string_view(a.archiveOwner), std::string_view(a.physical)})
+            text(v);
+        const uint8_t flags = (a.found ? 1 : 0) | (a.needsRegistration ? 2 : 0);
+        h = fnv1a64(&flags, 1, h);
+    });
+    const size_t counts[] = {trace.assets.size(), trace.missing};
+    return fnv1a64(counts, sizeof(counts), h);
+}
+
 void DatabaseWriter::writeAssetTrace(const CompiledOutput& compiled, const AssetTrace& trace)
 {
     Transaction tx(db_);
@@ -841,23 +877,23 @@ void DatabaseWriter::writeAssetTrace(const CompiledOutput& compiled, const Asset
     auto st = db_.prepare("INSERT INTO RecordAssets(output_plugin, form_id, editor_id, asset_path, role, via, found, "
                           "source_kind, origin_mod, archive, archive_owner, physical, needs_registration) "
                           "VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)");
-    for (const auto& a : trace.assets) {
-        const auto& e = compiled.records[a.record];
-        st.bind(1, compiled.outputName(e.output))
-            .bind(2, formatFormId(e.rawFormId))
-            .bind(3, e.editorId)
+    forEachAssetRow(compiled, trace, [&](const std::string& output, const std::string& formId,
+                                         const std::string& editorId, const TracedAsset& a, std::string_view kind) {
+        st.bind(1, output)
+            .bind(2, formId)
+            .bind(3, editorId)
             .bind(4, a.path)
             .bind(5, a.role)
             .bind(6, a.via)
             .bind(7, a.found ? 1 : 0)
-            .bind(8, !a.found ? "Missing" : a.loose ? "Loose" : "Archive")
+            .bind(8, std::string(kind))
             .bind(9, a.mod)
             .bind(10, a.archive)
             .bind(11, a.archiveOwner)
             .bind(12, a.physical)
             .bind(13, a.needsRegistration ? 1 : 0);
         st.run();
-    }
+    });
     bulk.finish();
     tx.commit();
     setMeta("traced_assets", std::to_string(trace.assets.size()));

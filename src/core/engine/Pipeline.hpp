@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/BuildComparison.hpp"
+#include <map>
 #include "engine/WorldCheck.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "engine/PatchPlan.hpp"
@@ -25,6 +26,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <ctime>
 #include <memory>
 #include <optional>
 
@@ -158,6 +160,10 @@ public:
         bool saveUsesBuild = false;           // it lists the last build's outputs: made with that build
     };
     BuildPreview previewBuild();
+    // New records the previous build placed, by the plugin they come from (lowercase name): what saves made with
+    // that build lose of a plugin that returns to the load order. Read from its FormID map (kept while the file
+    // is unchanged); empty without one.
+    const std::map<std::string, size_t>& previousRecordsBySource();
     const ChangeReport& changes() const { return changes_; }
     // Set by checkForChanges: whether the database's earlier results still describe the install.
     const WorkspaceStatus& workspace() const { return workspace_; }
@@ -213,6 +219,8 @@ public:
     const AutoMergeReport* autoMerge() const { return autoMerge_ ? &*autoMerge_ : nullptr; }
     // This compile compared with the previous build (when there is one).
     const BuildComparison* comparison() const { return comparison_ ? &*comparison_ : nullptr; }
+    // When the latest compilation in this session finished (0: none).
+    std::time_t compiledAt() const { return compiledAt_; }
     // Previs and precombine check of the load order as it stands (scans first when nothing is scanned).
     const WorldCheckResult& checkWorld(ProgressSink& progress = nullProgress());
     const WorldCheckResult* worldCheck() const { return worldCheck_ ? &*worldCheck_ : nullptr; }
@@ -330,6 +338,7 @@ private:
     std::optional<BuildComparison> comparison_;
     std::optional<WorldCheckResult> worldCheck_;
     std::unique_ptr<BuildCache> cache_;
+    std::time_t compiledAt_ = 0;
     AssetTrace assetTrace_;
     ChangeReport changes_;
     WorkspaceStatus workspace_;
@@ -340,6 +349,9 @@ private:
     // anything else that shapes a compilation; and the FormID Stability error that stopped it, if one did.
     std::optional<PipelineConfig> lastCompileInputs_;
     std::optional<size_t> formIdGate_;
+    std::filesystem::path recordsBySourceFile_;
+    std::filesystem::file_time_type recordsBySourceTime_{};
+    std::map<std::string, size_t> recordsBySource_;
     bool reusedCompile_ = false;
     std::string formIdGateText_;
     void prepareCompileConfig();

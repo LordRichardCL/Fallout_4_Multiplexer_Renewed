@@ -6,6 +6,8 @@
 
 #include <algorithm>
 #include <cstdlib>
+#include <chrono>
+#include <ctime>
 #include <fstream>
 #include <set>
 
@@ -39,6 +41,46 @@ std::string readTail(const fs::path& p, uint64_t max)
     if (start)
         out = "[... the first " + std::to_string(start) + " bytes are left out ...]\n" + out;
     return out;
+}
+
+// The start of a report: its summary comes first, and the end of a clipped JSON or HTML file says little.
+std::string readHead(const fs::path& p, uint64_t max)
+{
+    std::ifstream in(p, std::ios::binary);
+    if (!in)
+        return {};
+    in.seekg(0, std::ios::end);
+    const auto size = static_cast<uint64_t>(in.tellg());
+    in.seekg(0);
+    std::string out(static_cast<size_t>(std::min(size, max)), '\0');
+    in.read(out.data(), static_cast<std::streamsize>(out.size()));
+    if (size > max)
+        out += "\n[... the last " + std::to_string(size - max) + " bytes are left out ...]\n";
+    return out;
+}
+
+std::time_t modifiedTime(const fs::path& p)
+{
+    std::error_code ec;
+    const auto t = fs::last_write_time(p, ec);
+    if (ec)
+        return 0;
+    return std::chrono::system_clock::to_time_t(
+        std::chrono::time_point_cast<std::chrono::system_clock::duration>(t - fs::file_time_type::clock::now() +
+                                                                           std::chrono::system_clock::now()));
+}
+
+std::string formatTime(std::time_t t)
+{
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &t);
+#else
+    localtime_r(&t, &tm);
+#endif
+    char buf[64];
+    std::strftime(buf, sizeof(buf), "%d %b %Y %H:%M", &tm);
+    return buf;
 }
 
 } // namespace
@@ -109,7 +151,14 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
         }
     } cleanup{stage};
 
+    struct Report {
+        std::string path;
+        std::time_t written = 0;
+    };
+    std::vector<Report> reports;
+    // Reports keep their start; logs their end.
     auto add = [&](const fs::path& from, const std::string& to, bool whole = false) {
+        const bool report = to.rfind("reports/", 0) == 0;
         std::error_code e;
         if (from.empty() || !fs::is_regular_file(from, e)) {
             if (!from.empty())
@@ -125,12 +174,22 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
             const uint64_t limit = whole ? kMaxRecordBytes : in.maxLogBytes;
             if (fs::file_size(from, e) > limit)
                 r.clipped.push_back(to);
-            const std::string text = redactText(readTail(from, limit), secrets);
+            std::string text = redactText(report ? readHead(from, limit) : readTail(from, limit), secrets);
+            if (report && in.latestCompile && iendsWith(to, ".txt") &&
+                modifiedTime(from) + 60 < in.latestCompile)
+                text = "[Support bundle note: this report was written on " + formatTime(modifiedTime(from)) +
+                       ", before the latest compilation (" + formatTime(in.latestCompile) +
+                       "). It describes an earlier build.]\n\n" + text;
             out.write(text.data(), static_cast<std::streamsize>(text.size()));
         } else {
             fs::copy_file(from, dest, fs::copy_options::overwrite_existing, e);
         }
         r.included.push_back(to);
+        if (report) {
+            reports.push_back({to, modifiedTime(from)});
+            if (in.latestCompile && reports.back().written && reports.back().written + 60 < in.latestCompile)
+                r.stale.push_back(to);
+        }
     };
     auto addText = [&](const std::string& text, const std::string& to) {
         const fs::path dest = stage / utf8ToPath(to);
@@ -193,10 +252,31 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
                              "\n\nContents:\n";
         for (const auto& f : r.included)
             readme += "  " + f + "\n";
-        if (!r.clipped.empty()) {
-            readme += "\nOnly the end of each of these is included (they are long):\n";
-            for (const auto& f : r.clipped)
-                readme += "  " + f + "\n";
+        std::string ends, starts;
+        for (const auto& f : r.clipped)
+            (f.rfind("reports/", 0) == 0 ? starts : ends) += "  " + f + "\n";
+        if (!ends.empty())
+            readme += "\nOnly the end of each of these is included (they are long):\n" + ends;
+        if (!starts.empty())
+            readme += "\nOnly the start of each of these is included (they are long; the summary comes first):\n" +
+                      starts;
+        if (!reports.empty()) {
+            readme += "\nReports:\n";
+            for (const auto& rep : reports)
+                readme += "  " + rep.path + ": written " + (rep.written ? formatTime(rep.written) : "(date unknown)") +
+                          "\n";
+            if (in.latestCompile)
+                readme += "Latest compilation in the app: " + formatTime(in.latestCompile) +
+                          (in.latestCompileBlocked ? ", stopped on blocking errors (not exported)" : "") + ".\n";
+            if (!r.stale.empty())
+                readme += "These reports are OLDER than the latest compilation and describe an earlier build; for "
+                          "the latest one, see validation highlights.tsv, build comparison.txt and logs/:\n" +
+                          [&] {
+                              std::string list;
+                              for (const auto& f : r.stale)
+                                  list += "  " + f + "\n";
+                              return list;
+                          }();
         }
         if (!r.missing.empty()) {
             readme += "\nNot found:\n";

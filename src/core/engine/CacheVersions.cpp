@@ -15,6 +15,7 @@ constexpr int kPluginIndexFormat = 1;
 constexpr int kEdgesFormat = 1;
 constexpr int kConflictsFormat = 1;
 constexpr int kMergesFormat = 1;
+constexpr int kAssetContentsFormat = 1;
 
 std::string compose(int format, const char* code)
 {
@@ -31,6 +32,7 @@ CacheVersions CacheVersions::current()
     v.edges = compose(kEdgesFormat, cachecode::k_edges);
     v.conflicts = compose(kConflictsFormat, cachecode::k_conflicts);
     v.merges = compose(kMergesFormat, cachecode::k_merges);
+    v.assets = compose(kAssetContentsFormat, cachecode::k_asset_contents);
     return v;
 }
 

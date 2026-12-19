@@ -829,6 +829,12 @@ void DiagnosticsPage::makeSupportBundle()
         if (const auto mcm = dg::defaultMcmLog(); std::filesystem::exists(mcm))
             in.extraFiles.push_back({mcm, "f4se/" + fo4mx::pathToUtf8(mcm.filename())});
     }
+    if (const auto* p = app_->pipeline(); p && p->compiledAt()) {
+        // Reports come from the latest export: a later compilation that stopped (or was not exported yet) makes
+        // them describe an earlier build, which the bundle's README then says.
+        in.latestCompile = p->compiledAt();
+        in.latestCompileBlocked = p->validation() && p->validation()->critical();
+    }
     if (auto* p = app_->pipeline(); p && p->scanned()) {
         if (const auto save = dg::newestSave(); !save.empty())
             in.readings.push_back({"save check.txt", ss(saveCheckReading(toQString(save)))});
@@ -864,10 +870,19 @@ void DiagnosticsPage::makeSupportBundle()
         const auto r = fo4mx::writeSupportBundle(in, toPath(where));
         QMessageBox::information(this, "Support bundle",
                                  QString("Saved %1 (%2 files). Personal details are taken out; no mod files are "
-                                         "included.%3")
+                                         "included.%3%4")
                                      .arg(where)
                                      .arg(r.included.size())
-                                     .arg(in.crashLog.empty() ? QString("\n\nNo crash log was found.") : QString()));
+                                     .arg(in.crashLog.empty() ? QString("\n\nNo crash log was found.") : QString())
+                                     .arg(r.stale.empty()
+                                              ? QString()
+                                              : QString("\n\nThe reports in it come from the last export, made "
+                                                        "before your latest compilation%1. The bundle's README says "
+                                                        "so; the log and the validation highlights cover the latest "
+                                                        "one.")
+                                                    .arg(in.latestCompileBlocked
+                                                             ? QString(" (which stopped on blocking errors)")
+                                                             : QString())));
     } catch (const std::exception& e) {
         QMessageBox::warning(this, "Support bundle", QString("Could not write it: ") + e.what());
     }

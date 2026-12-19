@@ -1,5 +1,6 @@
 #pragma once
 
+#include <ctime>
 #include <filesystem>
 #include <string>
 #include <utility>
@@ -29,13 +30,18 @@ struct SupportBundleInputs {
     // Logs and reports keep their last this many bytes; the build's own records (FormID map, build record)
     // are always included whole.
     uint64_t maxLogBytes = 20ull << 20;
+    // The latest compilation in the app (0: none this session), and whether it stopped on blocking errors (and
+    // so was not exported). Reports written before it describe an earlier build: the README says so.
+    std::time_t latestCompile = 0;
+    bool latestCompileBlocked = false;
 };
 
 struct SupportBundleResult {
     std::filesystem::path zip;
     std::vector<std::string> included; // paths inside the zip
     std::vector<std::string> missing;  // what was asked for but not found (for the summary)
-    std::vector<std::string> clipped;  // included with only their end (long logs)
+    std::vector<std::string> clipped;  // included with only their end (long logs) or start (long reports)
+    std::vector<std::string> stale;    // reports written before the latest compilation
 };
 
 SupportBundleResult writeSupportBundle(const SupportBundleInputs& inputs, const std::filesystem::path& zip);

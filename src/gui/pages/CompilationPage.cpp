@@ -24,6 +24,10 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include "util/Text.hpp"
+#include <spdlog/spdlog.h>
+#include <map>
+#include <QApplication>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QDateTime>
@@ -636,7 +640,12 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     ready_->setIcon(lineIcon("validation", theme::kText, 15));
     ready_->setToolTip("Before Apply to Game: checks what the testing guide asks for (no validation errors, "
                        "exported, plugin slots, your newest save, F4SE and a crash logger) and says what is left.");
-    for (auto* b : {saveSettings, openFolder_, export_, switchBack_, ready_, apply_, compile_})
+    allowedBack_ = makeButton("Allowed Back…");
+    allowedBack_->setToolTip("The plugins your last build compiled that you allowed back into the load order, with "
+                             "the records saves made with that build lose for each. Untick one to stop allowing it.");
+    allowedBack_->hide();
+    connect(allowedBack_, &QPushButton::clicked, this, &CompilationPage::reviewAllowedBack);
+    for (auto* b : {saveSettings, openFolder_, allowedBack_, export_, switchBack_, ready_, apply_, compile_})
         bh->addWidget(b);
     connect(ready_, &QPushButton::clicked, this, [this] {
         if (needsScanFirst(ready_, "Ready to Test?"))
@@ -1237,6 +1246,10 @@ void CompilationPage::updateButtons()
     bool valid = compiled && p->validation() && !p->validation()->critical();
     compile_->setEnabled(!busy);
     export_->setEnabled(!busy && valid);
+    const auto allowedBack = app_->config().compile.allowReturn.size();
+    allowedBack_->setVisible(allowedBack > 0);
+    allowedBack_->setText(QString("Allowed Back (%1)…").arg(allowedBack));
+    allowedBack_->setEnabled(!busy);
     // Apply works on this session's export, or on the last build reopened after a scan (verified); before a scan,
     // on the last export folder (its buttons scan first).
     const bool applicable = p && p->applySource();
@@ -1530,8 +1543,15 @@ void CompilationPage::reviewReturning()
     auto* body = new QWidget;
     auto* bl = new QVBoxLayout(body);
     std::vector<std::pair<QCheckBox*, QString>> boxes;
+    const std::map<std::string, size_t>* counts =
+        app_->pipeline() && !app_->busy() ? &app_->pipeline()->previousRecordsBySource() : nullptr;
     for (const auto& [plugin, message] : rows) {
-        auto* box = new QCheckBox(plugin);
+        QString text = plugin;
+        if (counts)
+            if (auto it = counts->find(fo4mx::toLower(plugin.toStdString())); it != counts->end())
+                text += QString(" — saves made with your current build lose %1 record%2 of it")
+                            .arg(formatCount(qint64(it->second)), it->second == 1 ? "" : "s");
+        auto* box = new QCheckBox(text);
         auto* why = new QLabel(message.toHtmlEscaped());
         why->setObjectName("OptionDescription");
         why->setWordWrap(true);
@@ -1580,6 +1600,92 @@ void CompilationPage::reviewReturning()
         app_->pipeline()->config().compile.allowReturn = c.allowReturn;
     app_->settingsEdited();
     app_->runCompile();
+}
+
+void CompilationPage::reviewAllowedBack()
+{
+    auto& allowed = app_->config().compile.allowReturn;
+    if (allowed.empty() || app_->busy())
+        return;
+    const std::map<std::string, size_t> empty;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto& counts = app_->pipeline() ? app_->pipeline()->previousRecordsBySource() : empty;
+    QApplication::restoreOverrideCursor();
+    struct Row {
+        QString name;
+        size_t records = 0;
+        bool known = false;
+    };
+    std::vector<Row> rows;
+    size_t total = 0;
+    for (const auto& n : allowed) {
+        Row row{qs(n)};
+        if (auto it = counts.find(fo4mx::toLower(n)); it != counts.end()) {
+            row.records = it->second;
+            row.known = true;
+            total += it->second;
+        }
+        rows.push_back(row);
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const Row& a, const Row& b) { return a.records > b.records; });
+
+    QDialog dlg(this);
+    dlg.setWindowTitle("Plugins allowed back into the load order");
+    dlg.resize(720, 520);
+    auto* l = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel(
+        counts.empty()
+            ? QString("<b>%1 plugins your last build compiled may return to the load order.</b> Saves made with that "
+                      "build lose what they used of each. The record counts appear once the last build's FormID map "
+                      "can be read (scan first).")
+                  .arg(rows.size())
+            : QString("<b>%1 plugins your last build compiled may return to the load order.</b> Saves made with that "
+                      "build lose %2 records of them (the counts come from its FormID map: everything the build "
+                      "placed for each). Untick a plugin to stop allowing it: the next build then stops and asks "
+                      "again, unless the plugin compiles again (when what kept it out is fixed).")
+                  .arg(rows.size())
+                  .arg(formatCount(qint64(total))));
+    intro->setWordWrap(true);
+    intro->setTextFormat(Qt::RichText);
+    l->addWidget(intro);
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    auto* body = new QWidget;
+    auto* bl = new QVBoxLayout(body);
+    std::vector<std::pair<QCheckBox*, QString>> boxes;
+    for (const auto& row : rows) {
+        auto* box = new QCheckBox(row.known ? QString("%1 — %2 record%3")
+                                                  .arg(row.name, formatCount(qint64(row.records)),
+                                                       row.records == 1 ? "" : "s")
+                                            : row.name);
+        box->setChecked(true);
+        bl->addWidget(box);
+        boxes.push_back({box, row.name});
+    }
+    bl->addStretch(1);
+    scroll->setWidget(body);
+    l->addWidget(scroll, 1);
+    auto* buttons = new QDialogButtonBox;
+    buttons->addButton("Save", QDialogButtonBox::AcceptRole);
+    buttons->addButton(QDialogButtonBox::Cancel);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    l->addWidget(buttons);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    std::vector<std::string> kept;
+    for (const auto& [box, name] : boxes)
+        if (box->isChecked())
+            kept.push_back(name.toStdString());
+    if (kept.size() == allowed.size())
+        return;
+    spdlog::info("Allowed back into the load order: {} of {} plugins kept, the others no longer allowed", kept.size(),
+                 allowed.size());
+    allowed = std::move(kept);
+    if (app_->pipeline() && !app_->busy())
+        app_->pipeline()->config().compile.allowReturn = allowed;
+    app_->settingsEdited();
+    updateButtons();
 }
 
 void CompilationPage::fillResults()
