@@ -252,6 +252,15 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         "and nothing runs until you press it. The check at start-up runs either way.",
         {autoPreCheck_}));
     connect(autoPreCheck_, &QCheckBox::toggled, this, [this](bool on) { app_->setAutoPreCheck(on); });
+    notifyDone_ = new ToggleSwitch("Tell me when a long task finishes");
+    sl->addWidget(makeOptionRow(
+        "Tell me when a long task finishes",
+        "Flashes the taskbar button, and shows a notification when the app is in the background.",
+        "For a build, export or scan that ran a minute or more: when it finishes, or stops on a question (Returning "
+        "Plugins, FormID Stability, the memory check), the app's taskbar button flashes; when the window is "
+        "minimised or behind another, a Windows notification says what happened. Click it to bring the app back.",
+        {notifyDone_}));
+    connect(notifyDone_, &QCheckBox::toggled, this, [this](bool on) { app_->setNotifyWhenDone(on); });
 
     QVBoxLayout* dl = nullptr;
     l->addWidget(makeSectionCard("diagnostics", "Diagnostics", &dl));
@@ -475,6 +484,10 @@ void SettingsPage::load()
     {
         QSignalBlocker b(autoPreCheck_);
         autoPreCheck_->setChecked(app_->autoPreCheck());
+    }
+    {
+        QSignalBlocker b(notifyDone_);
+        notifyDone_->setChecked(app_->notifyWhenDone());
     }
     threads_->setValue(static_cast<int>(c.scan.threads));
     showPath(database_, c.databasePath);

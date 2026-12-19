@@ -84,11 +84,15 @@ DashboardPage::DashboardPage(AppController* app, QWidget* parent) : Page(app, pa
     checkNow_->setIcon(lineIcon("refresh", theme::kText, 15));
     rebuild_ = makeButton("Update Build", "Big");
     fullRebuild_ = makeButton("Full Rebuild");
+    updateApply_ = makeButton("Update and Apply");
     rebuild_->setIcon(lineIcon("compile", QColor(0xea, 0xff, 0xf2), 17));
     scanBig_ = makeButton("Scan my mods", "Big");
     scanBig_->setIcon(lineIcon("scan", QColor(0xea, 0xff, 0xf2), 17));
-    for (auto* b : {review_, checkNow_, fullRebuild_, rebuild_, scanBig_})
+    for (auto* b : {review_, checkNow_, fullRebuild_, updateApply_, rebuild_, scanBig_})
         hh->addWidget(b, 0, Qt::AlignVCenter);
+    updateApply_->setToolTip("An Update Build, then Apply to Game's review as soon as it finishes: one click for mods "
+                             "added since the last build. It stops for the usual questions, and when the build stops.");
+    connect(updateApply_, &QPushButton::clicked, app_, &AppController::updateAndApply);
     review_->setToolTip("See what changed in your mods since the last build");
     checkNow_->setToolTip("Check whether the installed mods still match the last build");
     rebuild_->setToolTip("Scan, analyse, compile and export again, reusing cached work and keeping your build's "
@@ -101,7 +105,7 @@ DashboardPage::DashboardPage(AppController* app, QWidget* parent) : Page(app, pa
     connect(checkNow_, &QPushButton::clicked, app_, &AppController::runCheck);
     connect(rebuild_, &QPushButton::clicked, app_, &AppController::updateBuild);
     connect(scanBig_, &QPushButton::clicked, this, [this] { requestScan(); });
-    for (auto* b : {checkNow_, fullRebuild_, rebuild_, scanBig_})
+    for (auto* b : {checkNow_, fullRebuild_, updateApply_, rebuild_, scanBig_})
         connect(app_, &AppController::busyChanged, b, [b](bool busy) { b->setEnabled(!busy); });
     l->addWidget(hero);
 
@@ -275,6 +279,7 @@ void DashboardPage::fillHero(bool have)
     rebuild_->setVisible(have);
     rebuild_->setText(built ? "Update Build" : "Compile");
     fullRebuild_->setVisible(built);
+    updateApply_->setVisible(built && status != "Up To Date" && status != "Changes Detected");
     if (!built && have) {
         disconnect(rebuild_, nullptr, nullptr, nullptr);
         connect(rebuild_, &QPushButton::clicked, this, [this] { emit navigate("Compilation"); });
@@ -436,6 +441,20 @@ void DashboardPage::fillAttention(bool have)
     if (!count)
         attention_->addWidget(makeAttentionRow("check", theme::kGreen, "Nothing needs you right now",
                                                "Everything the last run found is handled.", nullptr));
+    // Plugins allowed back into the load order stay allowed until reviewed: a reminder, not a task.
+    if (const auto& allowed = app_->config().compile.allowReturn; !allowed.empty()) {
+        auto* review = makeButton("Review");
+        connect(review, &QPushButton::clicked, this, [this] {
+            emit navigate("Compilation");
+            emit app_->allowedBackReviewRequested();
+        });
+        attention_->addWidget(makeAttentionRow(
+            "info", theme::kBlue,
+            QString("%1 plugin%2 allowed back into the load order").arg(allowed.size()).arg(allowed.size() == 1 ? "" : "s"),
+            "Plugins your last build compiled that you allowed to return. Saves made with that build lose what they "
+            "used of them. Review shows what each costs and lets you stop allowing some.",
+            review));
+    }
     // After playing: the game's own logs, read by Diagnostics.
     auto* d = makeButton("Diagnostics");
     connect(d, &QPushButton::clicked, this, [this] { emit navigate("Diagnostics"); });

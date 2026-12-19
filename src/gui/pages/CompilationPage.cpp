@@ -24,10 +24,15 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
+#include "engine/BuildComparison.hpp"
+#include "engine/BuildHistory.hpp"
 #include "util/Text.hpp"
 #include <spdlog/spdlog.h>
 #include <map>
+#include <set>
 #include <QApplication>
+#include <QClipboard>
+#include <QTableWidget>
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QDateTime>
@@ -645,7 +650,11 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                              "the records saves made with that build lose for each. Untick one to stop allowing it.");
     allowedBack_->hide();
     connect(allowedBack_, &QPushButton::clicked, this, &CompilationPage::reviewAllowedBack);
-    for (auto* b : {saveSettings, openFolder_, allowedBack_, export_, switchBack_, ready_, apply_, compile_})
+    history_ = makeButton("Build History…");
+    history_->setToolTip("Every build made with this app, newest first: exported or stopped, what it read and "
+                         "compiled, and what changed against the build before it");
+    connect(history_, &QPushButton::clicked, this, &CompilationPage::showBuildHistory);
+    for (auto* b : {saveSettings, openFolder_, history_, allowedBack_, export_, switchBack_, ready_, apply_, compile_})
         bh->addWidget(b);
     connect(ready_, &QPushButton::clicked, this, [this] {
         if (needsScanFirst(ready_, "Ready to Test?"))
@@ -924,6 +933,18 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                 toQString(src.exported->packageRoot.empty() ? src.exported->directory : src.exported->packageRoot)));
         else if (const auto last = app_->latestExportFolder(); !last.empty())
             QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(last))); // before a scan: the last export
+    });
+    connect(app_, &AppController::allowedBackReviewRequested, this, &CompilationPage::reviewAllowedBack);
+    // Update and Apply: the build finished, Apply to Game's review is next.
+    connect(app_, &AppController::applyRequested, this, [this] {
+        emit navigate("Compilation");
+        updateButtons();
+        if (apply_->isEnabled() && apply_->isVisible())
+            apply_->click();
+        else
+            QMessageBox::information(this, "Update and Apply",
+                                     "The build is ready, but Apply to Game is not available now" +
+                                         (apply_->toolTip().isEmpty() ? QString(".") : ": " + apply_->toolTip()));
     });
     // A scan asked for by Ready to Test? or Apply to Game: continue with it.
     connect(app_, &AppController::taskFinished, this, [this](const QString& task, bool ok, const QString&) {
@@ -1250,6 +1271,10 @@ void CompilationPage::updateButtons()
     allowedBack_->setVisible(allowedBack > 0);
     allowedBack_->setText(QString("Allowed Back (%1)…").arg(allowedBack));
     allowedBack_->setEnabled(!busy);
+    {
+        std::error_code ec;
+        history_->setVisible(std::filesystem::exists(historyFile(), ec));
+    }
     // Apply works on this session's export, or on the last build reopened after a scan (verified); before a scan,
     // on the last export folder (its buttons scan first).
     const bool applicable = p && p->applySource();
@@ -1482,6 +1507,138 @@ void CompilationPage::refresh()
     updateButtons();
 }
 
+void CompilationPage::reviewFormIdStability(const QString& finding)
+{
+    // What the change costs, from the comparison with the build in use (in memory after the compile that stopped).
+    const auto* cmp = app_->pipeline() ? app_->pipeline()->comparison() : nullptr;
+    QDialog dlg(this);
+    dlg.setObjectName("formIdStability");
+    dlg.setWindowTitle("FormIDs would change");
+    dlg.resize(780, cmp ? 600 : 320); // the details take the room when there are any
+    auto* l = new QVBoxLayout(&dlg);
+    std::set<std::string> allowedBack;
+    for (const auto& n : app_->config().compile.allowReturn)
+        allowedBack.insert(fo4mx::toLower(n));
+    size_t fromAllowed = 0;
+    QString headline = "<b>This build stopped: saves made with your current build would lose records.</b>";
+    QStringList why;
+    std::map<std::string, size_t> byPlugin;
+    if (cmp) {
+        const size_t total = cmp->formIdChanges();
+        headline = QString("<b>This build stopped: saves made with your current build would lose %1 records.</b> "
+                           "A save holds each record by its FormID; these would have another FormID, or none, in the "
+                           "new build.")
+                       .arg(formatCount(qint64(total)));
+        auto note = [&](const std::string& plugin) {
+            byPlugin[plugin]++;
+            if (allowedBack.count(fo4mx::toLower(plugin)))
+                fromAllowed++;
+        };
+        for (const auto& c : cmp->moved)
+            note(c.before.sourcePlugin);
+        for (const auto& c : cmp->renumbered)
+            note(c.before.sourcePlugin);
+        for (const auto& m : cmp->removed)
+            note(m.sourcePlugin);
+        if (!cmp->moved.empty())
+            why << QString("<b>%1 moved to another output plugin</b> — the build placed them differently (for "
+                           "example more outputs than last time).")
+                       .arg(formatCount(qint64(cmp->moved.size())));
+        if (!cmp->renumbered.empty())
+            why << QString("<b>%1 renumbered</b> in the same output plugin.").arg(formatCount(qint64(cmp->renumbered.size())));
+        if (!cmp->removed.empty())
+            why << QString("<b>%1 no longer in the build</b> — their plugin was removed, updated, or is back in the "
+                           "load order%2.")
+                       .arg(formatCount(qint64(cmp->removed.size())))
+                       .arg(fromAllowed ? QString(" (%1 of all the records lost come from plugins you allowed back)")
+                                              .arg(formatCount(qint64(fromAllowed)))
+                                        : QString());
+        std::vector<std::pair<size_t, std::string>> top;
+        for (const auto& [plugin, n] : byPlugin)
+            top.push_back({n, plugin});
+        std::sort(top.rbegin(), top.rend());
+        QStringList names;
+        for (size_t i = 0; i < top.size() && i < 5; ++i)
+            names << QString("%1 (%2)").arg(qs(top[i].second).toHtmlEscaped(), formatCount(qint64(top[i].first)));
+        if (!names.isEmpty())
+            why << "Most from: " + names.join(", ") + (top.size() > 5 ? QString(", and %1 more plugins").arg(top.size() - 5)
+                                                                     : QString()) + ".";
+    } else {
+        why << finding.toHtmlEscaped();
+    }
+    auto* intro = new QLabel(headline + "<ul><li>" + why.join("</li><li>") + "</li></ul>");
+    intro->setWordWrap(true);
+    intro->setTextFormat(Qt::RichText);
+    l->addWidget(intro);
+    l->addWidget(new QLabel("<b>What would you like to do?</b>"));
+    enum class Choice { None, Anyway, Full, AllowedBack };
+    Choice choice = Choice::None;
+    auto option = [&](const QString& button, const QString& text, Choice c, bool primary) {
+        auto* row = new QHBoxLayout;
+        auto* b = new QPushButton(button);
+        b->setMinimumWidth(210);
+        if (primary)
+            b->setDefault(true);
+        connect(b, &QPushButton::clicked, &dlg, [&, c] {
+            choice = c;
+            dlg.accept();
+        });
+        auto* t = new QLabel(text);
+        t->setWordWrap(true);
+        row->addWidget(b, 0, Qt::AlignTop);
+        row->addWidget(t, 1);
+        l->addLayout(row);
+    };
+    if (fromAllowed > 0)
+        option(QString("Review Allowed Back (%1)…").arg(app_->config().compile.allowReturn.size()),
+               "Keep your saves: stop allowing the plugins that cost the most, then compile again. The build then "
+               "stops on them (Returning Plugins) until what keeps them out is fixed.",
+               Choice::AllowedBack, true);
+    option("Full Rebuild…",
+           "Starting a new game, or many records affected: build from scratch with every FormID assigned anew. Your "
+           "saves can be backed up first.",
+           Choice::Full, fromAllowed == 0);
+    option("Accept for This Build",
+           "Keep the build in use as the base, and accept that saves made with it lose these records. For this one "
+           "build only; only if you will start a new game or do not mind.",
+           Choice::Anyway, false);
+    if (cmp) {
+        auto* details = new QPlainTextEdit(qs(fo4mx::formatBuildComparison(*cmp, 200)));
+        details->setReadOnly(true);
+        details->setVisible(false);
+        auto* toggle = new QPushButton("Show Details");
+        toggle->setCheckable(true);
+        connect(toggle, &QPushButton::toggled, details, [details, toggle](bool on) {
+            details->setVisible(on);
+            toggle->setText(on ? "Hide Details" : "Show Details");
+        });
+        l->addWidget(toggle, 0, Qt::AlignLeft);
+        l->addWidget(details, 1);
+    }
+    l->addStretch(0);
+    auto* buttons = new QDialogButtonBox;
+    buttons->addButton("Not Now", QDialogButtonBox::RejectRole);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    l->addWidget(buttons);
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    switch (choice) {
+    case Choice::Full:
+        // After this task's end: the Full Rebuild asks first and starts its own task.
+        QTimer::singleShot(0, app_, &AppController::fullRebuild);
+        break;
+    case Choice::Anyway:
+        app_->config().compile.acceptFormIdChanges = true;
+        app_->runCompile();
+        break;
+    case Choice::AllowedBack:
+        QTimer::singleShot(0, this, &CompilationPage::reviewAllowedBack);
+        break;
+    case Choice::None:
+        break;
+    }
+}
+
 void CompilationPage::reviewReturning()
 {
     QSqlDatabase db = app_->readDb();
@@ -1500,27 +1657,7 @@ void CompilationPage::reviewReturning()
                "LIMIT 1");
         if (!f.next())
             return;
-        QMessageBox box(QMessageBox::Warning, "FormIDs would change",
-                        f.value(0).toString() +
-                            "\n\nCompile anyway? Choose this only if you will start a new game or accept that saves "
-                            "made with your current build lose those records. It applies to this build only.\n\n"
-                            "Starting a new game, or many records affected? A Full Rebuild starts clean instead: "
-                            "every FormID is assigned anew, nothing is compared with the build in use, and your "
-                            "saves can be backed up first.",
-                        QMessageBox::NoButton, this);
-        auto* anyway = box.addButton("Compile anyway", QMessageBox::DestructiveRole);
-        auto* full = box.addButton("Full Rebuild…", QMessageBox::AcceptRole);
-        box.addButton("Not now", QMessageBox::RejectRole);
-        box.exec();
-        if (box.clickedButton() == full) {
-            // After this task's end: the Full Rebuild asks first and starts its own task.
-            QTimer::singleShot(0, app_, &AppController::fullRebuild);
-            return;
-        }
-        if (box.clickedButton() != anyway)
-            return;
-        app_->config().compile.acceptFormIdChanges = true;
-        app_->runCompile();
+        reviewFormIdStability(f.value(0).toString());
         return;
     }
     QDialog dlg(this);
@@ -1600,6 +1737,82 @@ void CompilationPage::reviewReturning()
         app_->pipeline()->config().compile.allowReturn = c.allowReturn;
     app_->settingsEdited();
     app_->runCompile();
+}
+
+std::filesystem::path CompilationPage::historyFile() const
+{
+    return fo4mx::Pipeline::buildHistoryFile(app_->pipeline() ? app_->pipeline()->config() : app_->config());
+}
+
+void CompilationPage::showBuildHistory()
+{
+    const auto entries = fo4mx::build_history::read(historyFile());
+    QDialog dlg(this);
+    dlg.setObjectName("buildHistory");
+    dlg.setWindowTitle("Build history");
+    dlg.resize(1100, 520);
+    auto* l = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel(entries.empty()
+                                 ? QString("No builds recorded yet. Each compilation is added here from now on.")
+                                 : QString("%1 builds, newest first. <i>Moved</i>, <i>renumbered</i> and <i>removed</i> "
+                                           "are the records saves made with the build before lose; a jump there "
+                                           "shows when it started.")
+                                       .arg(entries.size()));
+    intro->setWordWrap(true);
+    l->addWidget(intro);
+    const QStringList headers = {"When", "Build", "Outcome", "Read", "Compiled", "Outputs", "Records",
+                                 "Kept", "New", "Moved", "Renumbered", "Removed", "Returned", "App"};
+    auto* table = new QTableWidget(int(entries.size()), int(headers.size()));
+    table->setHorizontalHeaderLabels(headers);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->verticalHeader()->hide();
+    int r = 0;
+    for (auto it = entries.rbegin(); it != entries.rend(); ++it, ++r) {
+        const auto& e = *it;
+        auto text = [&](int c, const QString& t, const QString& tip = {}) {
+            auto* item = new QTableWidgetItem(t);
+            if (!tip.isEmpty())
+                item->setToolTip(tip);
+            table->setItem(r, c, item);
+        };
+        auto num = [&](int c, size_t n, bool known = true) {
+            auto* item = new QTableWidgetItem(known ? formatCount(qint64(n)) : QString("—"));
+            item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            table->setItem(r, c, item);
+            return item;
+        };
+        text(0, qs(fo4mx::build_history::formatTime(e.time)));
+        text(1, qs(e.kind), qs(e.pluginSources));
+        text(2,
+             e.outcome == "stopped" ? QString("Stopped (%1 blocking)").arg(e.blockingErrors)
+             : e.outcome == "exported" ? "Exported"
+                                       : "Compiled, not exported",
+             qs(e.exportName));
+        num(3, e.pluginsRead);
+        num(4, e.pluginsCompiled);
+        num(5, e.outputs);
+        num(6, e.records);
+        num(7, e.kept, e.compared);
+        num(8, e.added, e.compared);
+        for (auto [c, n] : {std::pair{9, e.moved}, std::pair{10, e.renumbered}, std::pair{11, e.removed}}) {
+            auto* item = num(c, n, e.compared);
+            if (e.compared && n > 0)
+                item->setForeground(QColor(0xf5, 0xc5, 0x42)); // saves made with the build before lose these
+        }
+        num(12, e.returned, e.compared);
+        text(13, qs(e.appVersion));
+    }
+    table->resizeColumnsToContents();
+    l->addWidget(table, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    auto* copy = buttons->addButton("Copy as Text", QDialogButtonBox::ActionRole);
+    connect(copy, &QPushButton::clicked, &dlg, [entries] {
+        QApplication::clipboard()->setText(qs(fo4mx::build_history::format(entries, entries.size())));
+    });
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    l->addWidget(buttons);
+    dlg.exec();
 }
 
 void CompilationPage::reviewAllowedBack()

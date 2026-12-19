@@ -1,4 +1,6 @@
 #include "engine/Pipeline.hpp"
+
+#include "engine/BuildHistory.hpp"
 #include "engine/PluginScanner.hpp"
 #include "engine/SaveBackup.hpp"
 #include "util/BackgroundFree.hpp"
@@ -1446,11 +1448,94 @@ bool Pipeline::finishCompile()
         log::StepTimer t("compile: writing the validation to the results database");
         w.writeValidation("pre-export", *validation_, true);
     }
-    return !validation_->critical();
+    const bool ok = !validation_->critical();
+    recordInHistory(ok);
+    // A build that stops is never exported, so its reports would be nowhere: they go beside the results
+    // database instead (the support bundle takes them), and go once a later compilation passes.
+    if (const auto dir = stoppedReportsDirectory(config_); !dir.empty()) {
+        std::error_code ec;
+        if (ok) {
+            std::filesystem::remove_all(dir, ec);
+        } else {
+            try {
+                log::StepTimer t("compile: writing the reports of the stopped build");
+                std::filesystem::remove_all(dir, ec);
+                writeReports(dir);
+            } catch (const std::exception& e) {
+                spdlog::warn("Could not write the reports of the stopped build: {}", e.what());
+            }
+        }
+    }
+    return ok;
+}
+
+std::vector<std::string> Pipeline::allowedBackNotInstalled() const
+{
+    std::vector<std::string> out;
+    if (!scanned())
+        return out;
+    for (const auto& n : config_.compile.allowReturn)
+        if (!session_->findPlugin(n))
+            out.push_back(n);
+    return out;
+}
+
+std::filesystem::path Pipeline::buildHistoryFile(const PipelineConfig& config)
+{
+    if (config.databasePath.empty())
+        return {};
+    return (config.databasePath.has_parent_path() ? config.databasePath.parent_path()
+                                                  : std::filesystem::current_path()) /
+           build_history::kFile;
+}
+
+void Pipeline::recordInHistory(bool ok)
+{
+    const auto file = buildHistoryFile(config_);
+    if (file.empty() || !compiled_)
+        return;
+    BuildHistoryEntry e;
+    e.time = std::time(nullptr);
+    const auto* cmp = comparison();
+    e.kind = config_.fullRebuild ? "Full Rebuild" : cmp ? "Update Build" : "First build";
+    e.outcome = ok ? "compiled" : "stopped";
+    e.appVersion = versionString();
+    e.pluginSources = pluginSourcesName(config_.install.sources);
+    for (auto pi : session_->loadOrder)
+        if (!session_->plugins[pi].generated)
+            e.pluginsRead++;
+    e.pluginsCompiled = compiled_->compiledPlugins.size();
+    e.outputs = compiled_->outputs.size();
+    e.records = compiled_->records.size();
+    for (const auto& is : validation_->issues)
+        if (is.severity == Severity::Error)
+            e.blockingErrors++;
+    if (cmp) {
+        e.compared = true;
+        e.kept = cmp->kept;
+        e.added = cmp->added.size();
+        e.moved = cmp->moved.size();
+        e.renumbered = cmp->renumbered.size();
+        e.removed = cmp->removed.size();
+        e.newlyCompiled = cmp->newlyCompiled.size();
+        e.returned = cmp->returned.size();
+    }
+    e.seconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - compileStarted_).count();
+    build_history::append(file, e);
+}
+
+std::filesystem::path Pipeline::stoppedReportsDirectory(const PipelineConfig& config)
+{
+    if (config.databasePath.empty())
+        return {};
+    return (config.databasePath.has_parent_path() ? config.databasePath.parent_path()
+                                                  : std::filesystem::current_path()) /
+           "Stopped Build Reports";
 }
 
 bool Pipeline::compile(ProgressSink& progress)
 {
+    compileStarted_ = std::chrono::steady_clock::now();
     if (!conflicts_)
         analyse(progress);
     prepareCompileConfig();
@@ -2480,6 +2565,9 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
         w.setMeta("export_unchanged", std::to_string(result.unchangedOutputs.size()));
         w.setMeta("export_removed", std::to_string(result.removedOutputs.size()));
     }
+    if (const auto file = buildHistoryFile(config_); !file.empty())
+        build_history::markExported(file, result.runName.empty() ? pathToUtf8(result.packageRoot.filename())
+                                                                 : result.runName);
     return result;
 }
 

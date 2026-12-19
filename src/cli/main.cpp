@@ -4,6 +4,7 @@
 #include "diagnostics/RecorderPackage.hpp"
 #include "engine/Exporter.hpp"
 #include "ba2/Ba2Archive.hpp"
+#include "engine/BuildHistory.hpp"
 #include "engine/Pipeline.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include "diagnostics/HandleLimit.hpp"
@@ -89,6 +90,9 @@ Usage:
                                             compiled for the first time or back in the load order
   fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
                                             entry (header, data, CRC); exit code 2 when damaged
+  fo4mx history [--db FILE] [--all]       the builds made with this app, newest first: kind, exported or
+                                            stopped, plugins, outputs, records, and the comparison with
+                                            the build before each
   fo4mx support-bundle <install> [--out FILE.zip]
                                             one zip to send with a problem report: the latest
                                             export's reports and records, logs, load order, the
@@ -932,6 +936,17 @@ int cmdVerifyZip(const Args& a)
     return r.ok() ? 0 : 2;
 }
 
+int cmdHistory(const Args& a)
+{
+    PipelineConfig cfg;
+    cfg.databasePath = a.has("--db") ? utf8ToPath(a.get("--db")) : platform::applicationDataDir() / "multiplexer.sqlite";
+    const auto file = Pipeline::buildHistoryFile(cfg);
+    const auto entries = build_history::read(file);
+    std::printf("Build history (%s):\n%s", pathToUtf8(file).c_str(),
+                build_history::format(entries, a.has("--all") ? entries.size() : 20).c_str());
+    return 0;
+}
+
 int cmdSupportBundle(const Args& a)
 {
     SupportBundleInputs in;
@@ -948,6 +963,11 @@ int cmdSupportBundle(const Args& a)
         std::printf("No install found (%s): the bundle holds the logs and crash log only.\n", e.what());
     }
     in.reportDirectory = cfg.reportDirectory;
+    if (cfg.databasePath.empty())
+        cfg.databasePath = platform::applicationDataDir() / "multiplexer.sqlite";
+    in.stoppedReportDirectory = Pipeline::stoppedReportsDirectory(cfg);
+    in.readings.push_back({"build history.txt",
+                           build_history::format(build_history::read(Pipeline::buildHistoryFile(cfg)), 100)});
     std::error_code ec;
     const auto logs = platform::applicationDataDir() / "logs";
     for (auto it = std::filesystem::directory_iterator(logs, ec); !ec && it != std::filesystem::directory_iterator();
@@ -1274,8 +1294,13 @@ int runPipeline(const Args& a, const PipelineConfig& cfg, Pipeline& p)
     }
     if (!ok) {
         std::printf("Compilation stopped: critical validation errors.\n");
-        auto dir = cfg.reportDirectory.empty() ? platform::applicationDataDir() / "Reports" : cfg.reportDirectory;
-        p.writeReports(dir);
+        // Written by the compilation beside the results database (the support bundle takes them from there),
+        // or here when there is no database, or to the report folder asked for.
+        auto dir = Pipeline::stoppedReportsDirectory(p.config());
+        if (!cfg.reportDirectory.empty() || dir.empty()) {
+            dir = cfg.reportDirectory.empty() ? platform::applicationDataDir() / "Reports" : cfg.reportDirectory;
+            p.writeReports(dir);
+        }
         std::printf("Reports: %s\n", pathToUtf8(dir).c_str());
         return 2;
     }
@@ -1368,6 +1393,8 @@ int main(int argc, char** argv)
             return cmdCompareBuilds(a);
         if (a.command == "support-bundle")
             return cmdSupportBundle(a);
+        if (a.command == "history")
+            return cmdHistory(a);
         if (a.command == "verify-zip")
             return cmdVerifyZip(a);
         if (a.command == "ready")

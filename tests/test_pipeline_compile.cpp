@@ -805,6 +805,10 @@ TEST(earlier_builds_switched_off_plugins_stay_sources_without_the_database)
             blocked |= is.category == "Earlier Build" && is.severity == Severity::Error &&
                        is.message.find("list of plugins it compiled was not found") != std::string::npos;
         CHECK(blocked);
+        // A stopped build is not exported: its reports go beside the results database instead.
+        const auto stopped = Pipeline::stoppedReportsDirectory(c);
+        CHECK_EQ(stopped, root / "Stopped Build Reports");
+        CHECK(fs::exists(stopped / "Multiplexer Report.txt"));
     }
 }
 

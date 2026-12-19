@@ -11,6 +11,12 @@
 #include "pages/DashboardPage.hpp"
 #include "pages/ReportsPage.hpp"
 #include "engine/OutputRuns.hpp"
+#include "engine/BuildHistory.hpp"
+#include "engine/Pipeline.hpp"
+#include <QTableWidget>
+#include <QLabel>
+#include <QDateTime>
+#include <QSettings>
 #include <QScrollBar>
 #include <QScrollArea>
 #include <QMessageBox>
@@ -723,6 +729,79 @@ private slots:
         allowed.clear();
         page->refresh();
         QVERIFY(button->isHidden());
+    }
+
+    // The build history lists each build, newest first; the FormID Stability guide offers its choices; the
+    // Dashboard reminds of plugins allowed back; the build questions say how long the last build took.
+    void build_history_guide_and_reminders()
+    {
+        auto* page = window_->findChild<gui::CompilationPage*>();
+        QVERIFY(page);
+        const auto file = fo4mx::Pipeline::buildHistoryFile(app_->config());
+        QVERIFY(!file.empty());
+        std::filesystem::remove(file);
+        fo4mx::BuildHistoryEntry first;
+        first.time = 1765570000;
+        first.kind = "Update Build";
+        first.outcome = "exported";
+        first.exportName = "Multiplexer Output 121226 210500";
+        first.records = 1000;
+        fo4mx::build_history::append(file, first);
+        auto second = first;
+        second.time += 86400 * 5;
+        second.outcome = "stopped";
+        second.blockingErrors = 1;
+        second.compared = true;
+        second.moved = 357571;
+        fo4mx::build_history::append(file, second);
+        page->refresh();
+        auto* history = childWithText<QPushButton>(page, "Build History…");
+        QVERIFY(history && !history->isHidden());
+        int rows = -1;
+        QString newest, moved;
+        whenOpen([&](QWidget* w) {
+            if (const QString shots = qEnvironmentVariable("FO4MX_SHOTS"); !shots.isEmpty())
+                w->grab().save(shots + "/build_history.png");
+            if (auto* t = w->findChild<QTableWidget*>()) {
+                rows = t->rowCount();
+                newest = t->item(0, 2)->text();
+                moved = t->item(0, 9)->text();
+            }
+            if (auto* d = qobject_cast<QDialog*>(w))
+                d->reject();
+        });
+        QTest::mouseClick(history, Qt::LeftButton);
+        QCOMPARE(rows, 2);
+        QCOMPARE(newest, QString("Stopped (1 blocking)"));
+        QCOMPARE(moved, gui::formatCount(357571));
+
+        bool offered = false;
+        whenOpen([&](QWidget* w) {
+            if (const QString shots = qEnvironmentVariable("FO4MX_SHOTS"); !shots.isEmpty())
+                w->grab().save(shots + "/formid_guide.png");
+            offered = w->objectName() == "formIdStability" && childWithText<QPushButton>(w, "Full Rebuild…") &&
+                      childWithText<QPushButton>(w, "Accept for This Build") &&
+                      !childWithText<QPushButton>(w, "Review Allowed Back (0)…");
+            if (auto* b = childWithText<QPushButton>(w, "Not Now"))
+                QTest::mouseClick(b, Qt::LeftButton);
+        });
+        page->reviewFormIdStability("303,210 records of the build in use are no longer in this one");
+        QVERIFY(offered);
+
+        app_->config().compile.allowReturn = {"Weapons.esp"};
+        auto* dash = window_->findChild<gui::DashboardPage*>();
+        QVERIFY(dash);
+        dash->refresh();
+        QVERIFY(childWithText<QLabel>(dash, "1 plugin allowed back into the load order"));
+        app_->config().compile.allowReturn.clear();
+
+        QSettings s;
+        s.setValue("progress/Update Build/ms", QVariantList{qint64(60000), qint64(120000)});
+        s.setValue("progress/Update Build/finished", QDateTime(QDate(2026, 12, 12), QTime(21, 0)));
+        QVERIFY(gui::AppController::lastTaskText("Update Build").startsWith("The last Update Build took about 3 min ("));
+        s.remove("progress/Update Build");
+        QVERIFY(gui::AppController::lastTaskText("Update Build").isEmpty());
+        std::filesystem::remove(file);
     }
 
     // The Last build card's output rows keep their height in a small window and scroll, and a large window

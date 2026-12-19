@@ -9,6 +9,7 @@
 #include <QStandardPaths>
 #include <QSettings>
 #include <QDate>
+#include "engine/BuildHistory.hpp"
 #include "engine/SupportBundle.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include <QComboBox>
@@ -789,6 +790,13 @@ void DiagnosticsPage::makeSupportBundle()
     fo4mx::SupportBundleInputs in;
     in.packageRoot = packageRoot();
     in.reportDirectory = app_->config().reportDirectory;
+    in.stoppedReportDirectory = fo4mx::Pipeline::stoppedReportsDirectory(
+        app_->pipeline() ? app_->pipeline()->config() : app_->config());
+    in.readings.push_back({"build history.txt",
+                           fo4mx::build_history::format(fo4mx::build_history::read(fo4mx::Pipeline::buildHistoryFile(
+                                                            app_->pipeline() ? app_->pipeline()->config()
+                                                                             : app_->config())),
+                                                        100)});
     std::error_code ec;
     const auto logs = fo4mx::platform::applicationDataDir() / "logs";
     for (auto it = std::filesystem::directory_iterator(logs, ec); !ec && it != std::filesystem::directory_iterator();

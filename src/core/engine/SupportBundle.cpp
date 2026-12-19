@@ -225,6 +225,11 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
              it.increment(ec))
             if (it->is_regular_file(ec))
                 add(it->path(), "reports/" + pathToUtf8(it->path().filename()));
+    if (!in.stoppedReportDirectory.empty())
+        for (auto it = fs::directory_iterator(in.stoppedReportDirectory, ec); !ec && it != fs::directory_iterator();
+             it.increment(ec))
+            if (it->is_regular_file(ec))
+                add(it->path(), "reports/stopped build/" + pathToUtf8(it->path().filename()));
     for (const auto& l : in.logs)
         add(l, "logs/" + pathToUtf8(l.filename()));
     for (const auto& f : in.loadOrder)
@@ -268,9 +273,14 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
             if (in.latestCompile)
                 readme += "Latest compilation in the app: " + formatTime(in.latestCompile) +
                           (in.latestCompileBlocked ? ", stopped on blocking errors (not exported)" : "") + ".\n";
+            if (std::any_of(reports.begin(), reports.end(),
+                            [](const Report& rep) { return rep.path.rfind("reports/stopped build/", 0) == 0; }))
+                readme += "reports/stopped build/ holds the reports of the latest compilation, which stopped on "
+                          "blocking errors and was not exported.\n";
             if (!r.stale.empty())
                 readme += "These reports are OLDER than the latest compilation and describe an earlier build; for "
-                          "the latest one, see validation highlights.tsv, build comparison.txt and logs/:\n" +
+                          "the latest one, see reports/stopped build/ (when there), validation highlights.tsv, build "
+                          "comparison.txt and logs/:\n" +
                           [&] {
                               std::string list;
                               for (const auto& f : r.stale)

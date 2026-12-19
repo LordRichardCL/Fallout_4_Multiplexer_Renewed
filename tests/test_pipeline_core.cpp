@@ -1,6 +1,7 @@
 // Pipeline tests: the whole pipeline end to end, the build cache and change detection.
 
 #include "PipelineFixtures.hpp"
+#include "engine/BuildHistory.hpp"
 #include "Test.hpp"
 
 using namespace fo4mx;
@@ -759,6 +760,52 @@ TEST(build_cache_starts_a_fresh_file_when_its_large_parts_go)
         CHECK(!comp.reset); // versions survived the fresh file
     CHECK(c.get("merges", 6).has_value());
     BuildCache::freshFileThreshold = oldThreshold;
+}
+
+// Every compilation is added to the build history beside the results database: the first build, exported, then
+// an update compared with it.
+TEST(build_history_records_each_compilation)
+{
+    auto root = buildInstall("buildhistory");
+    const auto cfg = configFor(root);
+    const auto file = Pipeline::buildHistoryFile(cfg);
+    std::filesystem::remove(file);
+    {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        p.exportOutputs();
+    }
+    {
+        auto c = cfg;
+        c.compile.allowReturn = {"Gone.esp", "moda.esp"}; // one no longer installed
+        Pipeline p(c);
+        CHECK(p.allowedBackNotInstalled().empty()); // not scanned: nothing known yet
+        p.scan();
+        CHECK(p.allowedBackNotInstalled() == std::vector<std::string>{"Gone.esp"});
+        p.analyse();
+        CHECK(p.compile());
+    }
+    const auto h = build_history::read(file);
+    CHECK_EQ(h.size(), size_t(2));
+    CHECK_EQ(h[0].kind, std::string("First build"));
+    CHECK_EQ(h[0].outcome, std::string("exported"));
+    CHECK(!h[0].exportName.empty());
+    CHECK(h[0].pluginsCompiled > 0 && h[0].records > 0 && h[0].outputs > 0);
+    CHECK(!h[0].compared);
+    CHECK_EQ(h[1].kind, std::string("Update Build"));
+    CHECK_EQ(h[1].outcome, std::string("compiled"));
+    CHECK(h[1].compared);
+    CHECK(h[1].kept > 0); // the new records the FormID map holds (overrides keep their own FormIDs)
+    CHECK_EQ(h[1].added, size_t(0));
+    CHECK_EQ(h[1].moved + h[1].renumbered + h[1].removed, size_t(0));
+    const auto text = build_history::format(h);
+    CHECK(text.find("Update Build, compiled") < text.find("First build, exported")); // newest first
+    CHECK(text.find("Against the build before") != std::string::npos);
+    // A damaged line is skipped, the rest still read.
+    { std::ofstream(file, std::ios::app) << "{\"time\": 12\n"; }
+    CHECK_EQ(build_history::read(file).size(), size_t(2));
 }
 
 TEST(incremental_rebuild_reuses_unchanged_work)

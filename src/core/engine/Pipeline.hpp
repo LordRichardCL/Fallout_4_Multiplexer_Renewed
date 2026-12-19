@@ -26,6 +26,7 @@
 
 #include <filesystem>
 #include <functional>
+#include <chrono>
 #include <ctime>
 #include <memory>
 #include <optional>
@@ -137,6 +138,13 @@ public:
     // Written in the package folder when an export fails (removed by the next successful one).
     static constexpr const char* kBuildFailedMarker = "MULTIPLEXER_BUILD_FAILED.txt";
     std::vector<std::filesystem::path> writeReports(const std::filesystem::path& directory);
+    // Where a compilation that stops on blocking errors writes its reports (it is not exported): beside the
+    // results database. Empty without a database. Emptied when a later compilation passes.
+    static std::filesystem::path stoppedReportsDirectory(const PipelineConfig& config);
+    // The build history (BuildHistory.hpp) beside the results database; empty without a database.
+    static std::filesystem::path buildHistoryFile(const PipelineConfig& config);
+    // Plugins in compile.allowReturn that are not installed at all any more (after a scan): nothing to allow.
+    std::vector<std::string> allowedBackNotInstalled() const;
     // Decodes every record of the supported types and reports layouts that look wrong.
     DefinitionCheck checkDefinitions(const std::vector<Signature>& types = {}, ProgressSink& progress = nullProgress());
 
@@ -339,6 +347,8 @@ private:
     std::optional<WorldCheckResult> worldCheck_;
     std::unique_ptr<BuildCache> cache_;
     std::time_t compiledAt_ = 0;
+    std::chrono::steady_clock::time_point compileStarted_ = std::chrono::steady_clock::now();
+    void recordInHistory(bool ok);
     AssetTrace assetTrace_;
     ChangeReport changes_;
     WorkspaceStatus workspace_;

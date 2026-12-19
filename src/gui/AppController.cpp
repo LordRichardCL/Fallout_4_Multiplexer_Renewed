@@ -1,5 +1,6 @@
 #include "AppController.hpp"
 #include <QFileInfo>
+#include <set>
 #include "engine/SwitchBack.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
@@ -31,6 +32,7 @@
 #include <QMetaObject>
 #include <QCoreApplication>
 #include <QDateTime>
+#include <QLocale>
 #include <QSet>
 #include <QSettings>
 #include <QSqlError>
@@ -789,6 +791,7 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
     if (busy_)
         return;
     busy_ = true;
+    taskClock_.start();
     progress_ = std::make_unique<QtProgress>(this);
     emit busyChanged(true);
     emit taskStarted(name);
@@ -840,8 +843,14 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
         }
         if (*ok && (name == "Scan" || name == "Analyse" || isBuildTask(name)))
             QSettings().setValue("results/build", appBuild_); // the results now come from this build
+        if (*ok && pipeline_ && (name == "Scan" || isBuildTask(name)))
+            dropUninstalledAllowedBack();
         reopenDatabase();
         emit busyChanged(false);
+        const bool applyNext = applyAfterBuild_ && isBuildTask(name) && *ok;
+        if (isBuildTask(name))
+            applyAfterBuild_ = false;
+        emit taskEnding(name, *ok, *message, taskClock_.elapsed());
         emit taskFinished(name, *ok, *message);
         emit dataChanged();
         if (name == "Scan" || isBuildTask(name))
@@ -850,6 +859,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
             watchPending_ = false;
             watchDelay_->start();
         }
+        if (applyNext)
+            QTimer::singleShot(0, this, &AppController::applyRequested);
     });
     worker_->start();
 }
@@ -885,6 +896,39 @@ void AppController::setAskBeforeScan(bool ask)
 bool AppController::autoPreCheck() const
 {
     return QSettings().value("changes/autoPreCheck", false).toBool();
+}
+
+bool AppController::notifyWhenDone() const
+{
+    return QSettings().value("notify/whenDone", true).toBool();
+}
+
+void AppController::setNotifyWhenDone(bool on)
+{
+    QSettings().setValue("notify/whenDone", on);
+}
+
+qint64 AppController::lastTaskMs(const QString& task)
+{
+    qint64 total = 0;
+    for (const auto& v : QSettings().value("progress/" + task + "/ms").toList())
+        total += v.toLongLong();
+    return total;
+}
+
+QString AppController::lastTaskText(const QString& task)
+{
+    const qint64 ms = lastTaskMs(task);
+    if (ms < 1000)
+        return {};
+    const qint64 s = ms / 1000;
+    const QString length = s < 60 ? QString("%1 s").arg(s) : s < 5400 ? QString("about %1 min").arg((s + 30) / 60)
+                                                                         : QString("about %1 h %2 min")
+                                                                               .arg(s / 3600)
+                                                                               .arg((s % 3600 + 30) / 60);
+    const QDateTime when = QSettings().value("progress/" + task + "/finished").toDateTime();
+    return QString("The last %1 took %2%3.")
+        .arg(task, length, when.isValid() ? " (" + QLocale().toString(when.date(), "d MMM") + ")" : QString());
 }
 
 void AppController::setAutoPreCheck(bool on)
@@ -944,6 +988,17 @@ void AppController::runWorldCheck()
     });
 }
 
+std::string AppController::stoppedMessage() const
+{
+    std::string text = pipeline_->validation()->blockingSummary();
+    const auto dir = Pipeline::stoppedReportsDirectory(pipeline_->config());
+    std::error_code ec;
+    if (!dir.empty() && std::filesystem::exists(dir, ec))
+        text += "\n\nThe reports of this build are in " + fo4mx::pathToUtf8(dir) +
+                " (a support bundle includes them).";
+    return text;
+}
+
 void AppController::runCompile()
 {
     ensurePipeline(false);
@@ -954,7 +1009,7 @@ void AppController::runCompile()
         const auto* v = pipeline_->validation();
         const auto* c = pipeline_->compiledOutput();
         if (!ok)
-            throw std::runtime_error(v->blockingSummary());
+            throw std::runtime_error(stoppedMessage());
         return QString("Compiled %1 records; %2 checks passed, %3 warnings")
             .arg(formatCount(qint64(c->records.size())))
             .arg(formatCount(qint64(v->passed)))
@@ -1125,7 +1180,8 @@ bool AppController::choosePluginSources(bool* full, const Pipeline::BuildPreview
             if (!details.isEmpty())
                 box.setDetailedText(details.join("\n"));
         }
-        box.setInformativeText(all + "\n\n" + enabled);
+        const QString last = lastTaskText(*full ? "Full Rebuild" : "Update Build");
+        box.setInformativeText(all + "\n\n" + enabled + (last.isEmpty() ? QString() : "\n\n" + last));
         auto* allButton = box.addButton("All Plugins", QMessageBox::AcceptRole);
         auto* enabledButton = box.addButton("Enabled Only", QMessageBox::AcceptRole);
         box.addButton(QMessageBox::Cancel);
@@ -1207,8 +1263,10 @@ bool AppController::confirmFullRebuild(const Pipeline::BuildPreview* preview)
                          .arg(fo4mx::save_backup::kSaves)
                          .arg(toQString(preview->saveBackupRoot))
                    : QString()) +
-        "\n\nNo cached work is reused, so it takes as long as a first build. Use it for a new playthrough, or when "
-        "something looks wrong. To add or update mods for the game you are playing, use Update Build instead.");
+        "\n\nNo cached work is reused, so it takes as long as a first build" +
+        (lastTaskText("Full Rebuild").isEmpty() ? QString(".") : QString(". ") + lastTaskText("Full Rebuild")) +
+        " Use it for a new playthrough, or when something looks wrong. To add or update mods for the game you are "
+        "playing, use Update Build instead.");
     QAbstractButton* backUp = canBackUp ? box.addButton("Back Up Saves and Rebuild", QMessageBox::AcceptRole) : nullptr;
     auto* go = box.addButton(canBackUp ? "Rebuild Without Backup" : "Start Full Rebuild",
                              canBackUp ? QMessageBox::DestructiveRole : QMessageBox::AcceptRole);
@@ -1249,6 +1307,31 @@ void AppController::updateBuild()
     runBuild(full);
 }
 
+void AppController::dropUninstalledAllowedBack()
+{
+    const auto gone = pipeline_->allowedBackNotInstalled();
+    if (gone.empty())
+        return;
+    auto& allowed = config_.compile.allowReturn;
+    const std::set<std::string> drop(gone.begin(), gone.end());
+    std::erase_if(allowed, [&](const std::string& n) { return drop.count(n) != 0; });
+    pipeline_->config().compile.allowReturn = allowed;
+    spdlog::info("Allowed back into the load order: {} plugin(s) no longer installed taken off the list: {}",
+                 gone.size(), fo4mx::join(gone, ", "));
+    settingsEdited();
+}
+
+void AppController::updateAndApply()
+{
+    if (busy_)
+        return;
+    spdlog::info("Update and Apply: an Update Build, then Apply to Game");
+    applyAfterBuild_ = true;
+    updateBuild();
+    if (!busy_)
+        applyAfterBuild_ = false; // a question was cancelled: nothing runs
+}
+
 void AppController::fullRebuild()
 {
     if (busy_)
@@ -1285,7 +1368,7 @@ void AppController::runBuild(bool full)
         pipeline_->scan(p);
         pipeline_->analyse(p);
         if (!pipeline_->compile(p))
-            throw std::runtime_error(pipeline_->validation()->blockingSummary());
+            throw std::runtime_error(stoppedMessage());
         auto r = pipeline_->exportOutputs(p);
         const auto* c = pipeline_->compiledOutput();
         if (full)

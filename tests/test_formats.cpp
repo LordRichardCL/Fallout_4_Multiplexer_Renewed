@@ -1547,13 +1547,20 @@ TEST(support_bundle_marks_reports_older_than_the_latest_compilation)
         const auto r = writeSupportBundle(in, dir / "none.zip");
         CHECK(r.stale.empty()); // no compilation this session: nothing to compare with
     }
-    in.latestCompile = std::time(nullptr) + 3600;
+    in.latestCompile = std::time(nullptr) - 30; // the stopped build's reports were written after it
     in.latestCompileBlocked = true;
+    std::filesystem::create_directories(dir / "Stopped Build Reports");
+    std::ofstream(dir / "Stopped Build Reports" / "Multiplexer Report.txt") << "SUMMARY: 21 outputs\n";
+    std::filesystem::last_write_time(pkg / "Multiplexer Reports" / "Multiplexer Report.txt",
+                                     std::filesystem::file_time_type::clock::now() - std::chrono::hours(2));
+    in.stoppedReportDirectory = dir / "Stopped Build Reports";
     const auto r = writeSupportBundle(in, dir / "bundle.zip");
+    CHECK(std::find(r.included.begin(), r.included.end(), "reports/stopped build/Multiplexer Report.txt") !=
+          r.included.end());
     CHECK_EQ(r.stale.size(), size_t(1));
     CHECK_EQ(r.stale[0], std::string("reports/Multiplexer Report.txt"));
     CHECK(std::find(r.clipped.begin(), r.clipped.end(), "reports/Multiplexer Report.txt") != r.clipped.end());
-    in.latestCompile = std::time(nullptr) - 3600; // compiled before the report was written
+    in.latestCompile = std::time(nullptr) - 3 * 3600; // compiled before either report was written
     CHECK(writeSupportBundle(in, dir / "fresh.zip").stale.empty());
     if (!std::getenv("FO4MX_KEEP_BUNDLE"))
         std::filesystem::remove_all(dir);

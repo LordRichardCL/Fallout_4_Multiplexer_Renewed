@@ -28,6 +28,10 @@ class SegmentedControl;
 class CompilationPage : public Page {
     Q_OBJECT
 public:
+    // The guided choice after a build stopped on FormID Stability: what saves would lose and why, and what to do.
+    void reviewFormIdStability(const QString& finding);
+    // Every build made with the app (build history), newest first.
+    void showBuildHistory();
     explicit CompilationPage(AppController* app, QWidget* parent = nullptr);
     void refresh() override;
 
@@ -55,6 +59,7 @@ private:
     // The plugins allowed back into the load order, with the records saves made with the build in use lose for
     // each; unticking one stops allowing it.
     void reviewAllowedBack();
+    std::filesystem::path historyFile() const;
 
     QSpinBox* outputs_;
     QCheckBox* autoOutputs_ = nullptr;
@@ -89,6 +94,7 @@ private:
     QPushButton* export_;
     QPushButton* ready_ = nullptr;
     QPushButton* allowedBack_ = nullptr;
+    QPushButton* history_ = nullptr;
     QPushButton* apply_;
     QPushButton* switchBack_ = nullptr;
     QPushButton* openFolder_;

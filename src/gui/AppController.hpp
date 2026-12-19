@@ -71,6 +71,14 @@ public:
     // Whether a change to the mods or load order (a watched file) runs Pre-Check (the changes check) by itself.
     // Off by default: the status bar then offers a Pre-Check button instead (preCheckSuggested).
     bool autoPreCheck() const;
+    // Alert (taskbar flash, and a notification when the window is in the background) when a task of a minute
+    // or more finishes or stops on a question. On by default.
+    bool notifyWhenDone() const;
+    void setNotifyWhenDone(bool on);
+    // How long the task took the last time it finished, from the steps the status bar remembers (0: unknown).
+    static qint64 lastTaskMs(const QString& task);
+    // "The last Update Build took about 38 min (12 Dec)." or empty.
+    static QString lastTaskText(const QString& task);
     void setAutoPreCheck(bool on);
     // The app itself just wrote watched files (Apply to Game, Switch Back, Export): the change events they cause
     // in the next few seconds are not the user's, so they do not offer Pre-Check.
@@ -216,6 +224,9 @@ public slots:
     // Update Build: scan, analyse, compile and export in one go, reusing cached work and keeping the previous
     // build's FormIDs (saves keep working). Asks which plugins to read (pluginChoice) first.
     void updateBuild();
+    // One click for mods added day after day: an Update Build (with its usual questions), then, when it
+    // finishes, Apply to Game's review. Stops wherever a question is answered with Cancel or the build stops.
+    void updateAndApply();
     // Full Rebuild: the same from scratch (no cached work, FormIDs assigned anew), after a confirmation that
     // saves made with the current build may not load. Asks which plugins to read too.
     void fullRebuild();
@@ -240,7 +251,13 @@ signals:
     void taskStarted(const QString& task);
     void stageStarted(const QString& stage);
     void progressChanged(qint64 done, qint64 total, const QString& detail);
+    // Just before taskFinished (whose handlers can open questions): how long the task ran, for the alert.
+    void taskEnding(const QString& task, bool ok, const QString& message, qint64 elapsedMs);
     void taskFinished(const QString& task, bool ok, const QString& message);
+    // An Update and Apply's build finished: Apply to Game is next (the Compilation page opens its review).
+    void applyRequested();
+    // The Dashboard's Review for plugins allowed back: the Compilation page opens its list.
+    void allowedBackReviewRequested();
     void dataChanged();
     void logMessage(int level, const QString& text);
     // The settings state was loaded, saved or reset: pages show it again.
@@ -253,7 +270,13 @@ private:
     QString databaseNotice_;
     std::filesystem::path switchBackDirectory() const;
     void runTask(const QString& name, std::function<QString(fo4mx::ProgressSink&)> work);
+    QElapsedTimer taskClock_;
     void runBuild(bool full);
+    // Plugins allowed back that are not installed any more (after a scan or build) leave the list.
+    void dropUninstalledAllowedBack();
+    bool applyAfterBuild_ = false; // Update and Apply: open Apply to Game when the build finishes
+    // Why a compilation stopped, and where its reports went.
+    std::string stoppedMessage() const;
     // The plugin choice for a build, asked if so set: false when cancelled. May turn an Update Build into a
     // Full Rebuild (*full) when the user takes that advice.
     bool choosePluginSources(bool* full, const fo4mx::Pipeline::BuildPreview* preview);

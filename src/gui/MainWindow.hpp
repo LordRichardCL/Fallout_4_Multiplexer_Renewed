@@ -15,6 +15,8 @@ class QDockWidget;
 class QFrame;
 class QTimer;
 
+class QSystemTrayIcon;
+
 namespace gui {
 
 class AppController;
@@ -59,6 +61,9 @@ private:
     QPushButton* cancel_;
     QPushButton* preCheck_ = nullptr; // offered when the mods changed since the last Pre-Check
     QElapsedTimer stageClock_; // since the current stage started, for the time left
+    QElapsedTimer taskClock_;  // since the task started, for the time in all
+    QSystemTrayIcon* tray_ = nullptr; // made for the first alert while the window is in the background
+    void alertDone(const QString& task, bool ok, const QString& message, qint64 elapsedMs);
     // Where a task is: step n of the steps the same task took last time (remembered in the settings), and
     // the time each took then, for the time left in the whole task.
     QString task_;

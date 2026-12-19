@@ -541,11 +541,15 @@ TEST(asset_trace_reuses_mesh_contents_and_keeps_its_table)
                            [&](const TracedAsset& a) { return a.path == path; });
     };
     const auto cfg = configFor(root);
+    // Reports of an earlier stopped build: a compilation that passes removes them.
+    const auto stopped = Pipeline::stoppedReportsDirectory(cfg);
+    writeFile(stopped / "Multiplexer Report.txt", "old");
     {
         Pipeline p(cfg);
         p.scan();
         p.analyse();
         CHECK(p.compile());
+        CHECK(!std::filesystem::exists(stopped));
         CHECK(traced(p, "materials\\weapons\\gun.bgsm"));
         CHECK(traced(p, "textures\\weapons\\gun_d.dds"));
         CHECK(p.cache() && p.cache()->assets.misses.load() >= 1);

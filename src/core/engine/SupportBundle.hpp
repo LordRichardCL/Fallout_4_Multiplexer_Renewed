@@ -16,6 +16,9 @@ namespace fo4mx {
 struct SupportBundleInputs {
     std::filesystem::path packageRoot;   // the latest export ("Multiplexer Output DDMMYY HHMMSS"), if any
     std::filesystem::path reportDirectory;
+    // Reports of a compilation that stopped on blocking errors (Pipeline::stoppedReportsDirectory), if any:
+    // newer than the export's, they go under "reports/stopped build/".
+    std::filesystem::path stoppedReportDirectory;
     std::vector<std::filesystem::path> logs;        // app logs
     std::vector<std::filesystem::path> loadOrder;   // plugins.txt, loadorder.txt, modlist.txt
     std::filesystem::path crashLog;                 // newest Buffout 4 log, if any

@@ -41,6 +41,7 @@ private:
     QPushButton* checkNow_;
     QPushButton* rebuild_;
     QPushButton* fullRebuild_;
+    QPushButton* updateApply_ = nullptr;
     QPushButton* scanBig_;
     QStringList stepKeys_; // the steps shown, by icon key
     JourneyView* journey_;

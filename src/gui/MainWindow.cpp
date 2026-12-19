@@ -1,5 +1,7 @@
 #include "MainWindow.hpp"
 #include <QSettings>
+#include <QApplication>
+#include <QSystemTrayIcon>
 
 #include "AppController.hpp"
 #include "Format.hpp"
@@ -287,6 +289,7 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
     });
     connect(app_, &AppController::taskStarted, this, [this](const QString& task) {
         tick_->start();
+        taskClock_.start();
         task_ = task;
         step_ = 0;
         steps_.clear();
@@ -334,7 +337,9 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
         QSettings s;
         s.setValue("progress/" + task + "/steps", steps_);
         s.setValue("progress/" + task + "/ms", ms);
+        s.setValue("progress/" + task + "/finished", QDateTime::currentDateTime());
     });
+    connect(app_, &AppController::taskEnding, this, &MainWindow::alertDone);
     connect(app_, &AppController::taskFinished, this, [this](const QString& task, bool ok, const QString& msg) {
         if (task == AppController::kAutoCheck) { // quiet: the Dashboard and status line say it
             stageLabel_->setText(ok ? "Checked for changes after a file changed: " + msg : QString());
@@ -678,7 +683,38 @@ QString MainWindow::progressText(qint64 done, qint64 total, const QString& detai
     const qint64 s = ms / 1000;
     text += s < 60 ? QString("  · %1 s in this step").arg(s)
                    : QString("  · %1 min %2 s in this step").arg(s / 60).arg(s % 60, 2, 10, QChar('0'));
+    // And the whole task's, once it has run a few minutes (a build is many steps).
+    if (taskClock_.isValid() && taskClock_.elapsed() >= 180000)
+        text += QString(", %1 min in all").arg(taskClock_.elapsed() / 60000);
     return text;
+}
+
+void MainWindow::alertDone(const QString& task, bool ok, const QString& message, qint64 elapsedMs)
+{
+    // Only long tasks: a build or export left to run while you do something else.
+    if (!app_->notifyWhenDone() || elapsedMs < 60000 || task == AppController::kAutoCheck)
+        return;
+    QApplication::alert(this); // flashes the taskbar button while the window is in the background
+    if (isActiveWindow() && !isMinimized())
+        return;
+    if (!QSystemTrayIcon::isSystemTrayAvailable() || !QSystemTrayIcon::supportsMessages())
+        return;
+    if (!tray_) {
+        tray_ = new QSystemTrayIcon(windowIcon(), this);
+        connect(tray_, &QSystemTrayIcon::messageClicked, this, [this] {
+            showNormal();
+            raise();
+            activateWindow();
+        });
+    }
+    tray_->show();
+    const qint64 min = (elapsedMs + 30000) / 60000;
+    const QString title = ok ? task + " finished" : message == "Cancelled" ? task + " cancelled" : task + " stopped";
+    tray_->showMessage(title,
+                       QString("After %1 min. %2").arg(min).arg(ok ? message.section('\n', 0, 0)
+                                                                     : "It needs you: " + message.section('\n', 0, 0)),
+                       ok ? QSystemTrayIcon::Information : QSystemTrayIcon::Warning, 15000);
+    QTimer::singleShot(20000, tray_, [this] { tray_->hide(); });
 }
 
 } // namespace gui
