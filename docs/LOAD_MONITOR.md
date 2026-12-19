@@ -1,67 +1,67 @@
 # Fallout 4 Multiplexer Load Monitor
 
-`MultiplexerLoadMonitor.dll` is an F4SE plugin that **only watches**. (For exclusive full screen, see the [ExclusiveFS edition](#exclusivefs-edition-for-exclusive-full-screen); for memory use, the [Memory edition](#memory-edition-memory-use-alongside-the-load).) It logs and shows which part of the start-up or a load the game is in, and which file it was last seen working on. It is for narrowing down a long load or a hang. It changes nothing: not the load order, records, archives, file loading, engine limits or saves. Every call it observes is passed on with the same arguments, and the game gets back the same result and error code.
+`MultiplexerLoadMonitor.dll` is an F4SE plugin that **only watches**. It logs and shows which part of the start-up or a load the game is in, and which file it was last seen working on, with the game's memory use beside it. It is for narrowing down a long load or a hang. It changes nothing: not the load order, records, archives, file loading, engine limits or saves. Every call it observes is passed on with the same arguments, and the game gets back the same result and error code.
 
 > **LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG.**
 > The monitor sees F4SE events and the game's file activity. Most of the game's work happens in memory: building forms, linking references, loading cells and running scripts. While that work goes on, no file is opened or read, so nothing here can see it. When the game goes quiet, the last item shown is where activity **stopped being visible**. It is not proof of what the game is stuck on. Use it to choose what to test next, for example by removing that plugin and loading again.
 
 ## Install
 
-1. Copy `MultiplexerLoadMonitor.dll` into `Data\F4SE\Plugins\`. It is in the release package.
-2. Optionally, copy `MultiplexerLoadMonitor.ini` from the package next to it (see Settings).
-3. Start the game through F4SE.
+The easiest way is from the app: **Diagnostics → Load Monitor → Prepare Install Package** puts it, with a zip to install as a mod and install notes, in the output folder's `Load Monitor` folder (Settings → Diagnostics → *Prepare the Load Monitor with each export* does the same with each export). Install `Multiplexer Load Monitor.zip` with your mod manager and start the game through F4SE.
 
-The log is written to `Data\F4SE\Plugins\MultiplexerLoadMonitor.log` and is replaced at each start. If that folder can't be written to, the log goes to `Documents\My Games\Fallout4\F4SE\` instead. Under MO2, files the game writes into `Data` land in the `overwrite` folder.
+By hand: copy `MultiplexerLoadMonitor.dll` (and optionally `MultiplexerLoadMonitor.ini`, see Settings) from the release package into `Data\F4SE\Plugins\`.
 
-To remove it, delete the DLL. It leaves nothing behind except its log.
+The log is written to `Data\F4SE\Plugins\MultiplexerLoadMonitor.log` at each start. If that folder can't be written to, the log goes to `Documents\My Games\Fallout4\F4SE\` instead. Under MO2, files the game writes into `Data` land in the `overwrite` folder.
 
-## ExclusiveFS edition (for exclusive full screen)
+To remove it, delete the DLL (or the mod). It leaves nothing behind except its logs and its load times file.
 
-`MultiplexerLoadMonitorExclusiveFS.dll` is a second edition, also in the release package, for players who run the game in **exclusive full screen**. There the standard overlay can't appear, because Windows shows only the game's own picture. The ExclusiveFS edition draws the same box **into the game's picture** instead.
+## One edition (0.8)
 
-- **Install one edition, not both.** Copy `MultiplexerLoadMonitorExclusiveFS.dll` (and optionally `MultiplexerLoadMonitorExclusiveFS.ini`) into `Data\F4SE\Plugins\`, and remove `MultiplexerLoadMonitor.dll`. If both are there, the ExclusiveFS edition runs and the standard one stays off. F4SE's log then shows the standard one as not loaded, and the ExclusiveFS log says so.
-- **Its log** is `MultiplexerLoadMonitorExclusiveFS.log`, with the same content as the standard edition's plus `In-game overlay:` lines. Its settings are the standard ones (see Settings) in `MultiplexerLoadMonitorExclusiveFS.ini`.
-- **What it observes is the same**, and it is still observation only: no record, file, load order or save is changed.
-- **What it adds is a hook into the game's rendering**, which the standard edition never makes. It wraps the swap chain's `Present`, the call that shows each finished frame. Before each frame is shown in exclusive full screen, it copies the box onto the frame, then calls the game's `Present` with the same arguments and returns its result. The copy sets no shader or render state. The swap chain is found by wrapping Fallout4.exe's import of `D3D11CreateDeviceAndSwapChain`. If the game has no such import, it is found with a small swap chain of the monitor's own, 3 s after the game window appears. Works with ENB and ReShade, whose `d3d11.dll` is the one used.
-- **Outside exclusive full screen** (windowed, borderless) nothing is drawn in the game: the overlay is its own window, as in the standard edition.
-- **The toggle key** (F10 by default) works in exclusive full screen too.
-- **Limit: when the game hangs, the box freezes.** The picture changes only when the game shows a new frame, so during a hang the last frame stays on screen with the box as it was. The log keeps being written. To watch a hang as it happens, the standard edition in borderless windowed keeps counting.
+Up to 0.7 there were four DLLs: the standard one, ExclusiveFS (drawn in the game's picture), Memory, and Memory ExclusiveFS. From 0.8 there is one, `MultiplexerLoadMonitor.dll`, that does all of it:
+
+- **Memory is always read** (`Memory=0` turns it off).
+- **The overlay is drawn in the game's picture only when `Fallout4Prefs.ini` asks for exclusive full screen** (`DrawInGame=auto`). In windowed and borderless it is its own small window, which keeps counting while the game hangs. `DrawInGame=1` always draws in the picture, `DrawInGame=0` never does (then the swap chain is not wrapped at all).
+- **Remove the 0.7 editions.** `MultiplexerLoadMonitorExclusiveFS.dll`, `MultiplexerLoadMonitorMemory.dll` and `MultiplexerLoadMonitorMemoryExclusiveFS.dll` rank themselves above the new one, so with one of them installed it runs and 0.8 stays off (its log then says `staying off`). The app's Load Monitor card names the old editions your mods install, and **Remove Old Editions…** deletes them.
+
+### Drawn in the game's picture (exclusive full screen)
+
+In exclusive full screen the window overlay can't appear, because Windows shows only the game's own picture. The monitor then draws the same box **into the game's picture** instead:
+
+- **What it adds is a hook into the game's rendering**, made only in this mode. It wraps the swap chain's `Present`, the call that shows each finished frame. Before each frame is shown, it copies the box onto the frame, then calls the game's `Present` with the same arguments and returns its result. The copy sets no shader or render state. The swap chain is found by wrapping Fallout4.exe's import of `D3D11CreateDeviceAndSwapChain`. If the game has no such import, it is found with a small swap chain of the monitor's own, 3 s after the game window appears. Works with ENB and ReShade, whose `d3d11.dll` is the one used. The log has `In-game overlay:` lines.
+- **The toggle key** (F10 by default) works there too.
+- **Limit: when the game hangs, the box freezes.** The picture changes only when the game shows a new frame, so during a hang the last frame stays on screen with the box as it was. The log keeps being written. To watch a hang as it happens, borderless windowed keeps counting.
 - **Not drawn** when the game's frame is in HDR (16-bit float) format or uses multisampling. The log says which. Fallout 4 normally uses 8-bit colour, which is supported (10-bit too).
 - The box is opaque (the window overlay is slightly see-through).
-- `Overlay=0` turns the overlay off entirely: then `Present` is not wrapped at all.
-- Virus scanners may like this edition even less than the standard one, because it also hooks the game's rendering.
+- Virus scanners may like this hook less than the rest, which is why it is made only when needed.
 
-## Memory edition (memory use alongside the load)
+### Memory use alongside the load
 
-`MultiplexerLoadMonitorMemory.dll` is a third edition, also in the release package. It does everything the standard edition does and also reads **memory use**, so a slow or failing load on a large load order can be told apart: is the game still building something in memory, running out of RAM, or short of page file?
+Memory use tells a slow or failing load on a large load order apart: is the game still building something in memory, running out of RAM, or short of page file?
 
-- **Install one edition.** Copy `MultiplexerLoadMonitorMemory.dll` (and optionally `MultiplexerLoadMonitorMemory.ini`, the same settings) into `Data\F4SE\Plugins\`, and remove the other editions. With more than one installed, the highest-ranked runs (Memory ExclusiveFS, Memory, ExclusiveFS, standard); the others stay off, and the log says which.
-- **Its log** is `MultiplexerLoadMonitorMemory.log`. Its overlay is the standard window (so it needs windowed or borderless, like the standard edition), with a `Memory:` line added.
-- **What it reads, about once a second, all from Windows.** Nothing more is hooked than in the standard edition, and the game's own memory manager is not touched.
+- **What it reads, about once a second, all from Windows.** Nothing more is hooked, and the game's own memory manager is not touched.
   - The game: **committed memory** (private bytes: what counts against RAM plus page file) and its peak, the **working set** (what is in RAM) and its peak, and the handle count. The working set can be larger than committed memory: it also counts files the game has mapped into memory, such as archives, which Windows can drop and re-read at any time.
   - The system: **free RAM**, and the **commit charge** against the **commit limit** (RAM plus page files).
   - **Video memory**: the game's use of the graphics card's memory against the budget Windows gives it, from game data ready on (Windows 10 and later; the log names the graphics card).
-- **What it adds to the log**
-  - A `Memory:` line at each stage, and every 5 s during loads, beside the read summaries.
+- **What it adds to the log and the overlay**
+  - A `Memory:` line in the overlay, and in the log at each stage and every 5 s during loads, beside the read summaries.
   - With each silence note: what committed memory did since the silence began. *Grew* means the game is still working in memory (building forms, cells, scripts), even though no file is being read. *Did not change* means it is not allocating: it is computing or waiting, and the thread samples that follow tell which (a thread near 100% is computing).
   - At game data ready, the main menu and each loaded save, each covering the time since the previous one: **memory growth by the plugin or archive being read at the time** (the 15 largest, e.g. `BigMod.esp +1.2 GB (4 s)`), and **memory by stage** (committed at its start and end, and its peak).
   - **Warnings**, once each time a limit is crossed (not again while the value hovers at it): the system's commit charge near its limit (Windows can soon refuse the game memory; a larger page file raises the limit), free RAM low (Windows is paging, loads slow down), video memory at its budget (textures move to system memory, which stutters).
 - **Growth by file is by time, not proof.** Each second's change in committed memory is put against the plugin or archive the game read in the last 3 seconds. Loose files are left out: the game reads some, like the main menu music, now and then for minutes. Most of what a plugin's records use is built after its file is read, often while the next file is being read, so treat the list as where to look, not as each mod's memory use. Growth while no plugin or archive was being read is listed under the stage.
 
-## Memory ExclusiveFS edition (both)
+## Earlier sessions' logs (0.8)
 
-`MultiplexerLoadMonitorMemoryExclusiveFS.dll` is the fourth edition: the [Memory edition](#memory-edition-memory-use-alongside-the-load)'s readings, warnings and reports, with the overlay drawn into the game's picture in exclusive full screen like the [ExclusiveFS edition](#exclusivefs-edition-for-exclusive-full-screen). Everything said about those two applies, including the ExclusiveFS limits (the box freezes with the last frame when the game hangs; not drawn in HDR or with multisampling). Its ini and log are `MultiplexerLoadMonitorMemoryExclusiveFS.ini` and `.log`. It ranks first: with other editions installed, it runs and they stay off.
+Each start moves the previous log into `MultiplexerLoadMonitor Logs\` beside it, named by when it was written (`MultiplexerLoadMonitor 2026-12-19 14-10-05.log`), and keeps the newest `KeepLogs` (5 by default; 0 replaces the log as before). So the log of the session that hung is still there after you start the game again to check.
 
-**Which edition?**
+## Load times (0.8)
 
-| You play in | You want memory use | Install |
-|---|---|---|
-| Windowed or borderless | No | `MultiplexerLoadMonitor.dll` |
-| Windowed or borderless | Yes | `MultiplexerLoadMonitorMemory.dll` |
-| Exclusive full screen | No | `MultiplexerLoadMonitorExclusiveFS.dll` |
-| Exclusive full screen | Yes | `MultiplexerLoadMonitorMemoryExclusiveFS.dll` |
+Each start-up (from the process starting to the main menu) and each save load (from `PreLoadGame` to `PostLoadGame`) is written to the log (`Load time: …`) and appended to `MultiplexerLoadMonitor Load Times.tsv` beside the log: when, what, how long, the save's name, the peak committed memory and the monitor's version. The overlay shows how long the last one took while the next one counts up (*Starting for 1 min 12 s (last time 2 min 5 s to the main menu)*). The app's **Build History** gives each exported build the typical start-up and save load time recorded while it was the build in the game, so a build that made loading slower stands out. `LoadTimes=0` turns this off. Once the file passes 256 KB it is cut to its newest 1,000 lines.
 
-Only the two ExclusiveFS editions hook the game's rendering.
+## In the app (0.8)
+
+- **Diagnostics → Read Load Monitor Log** (and the Load Monitor card's **Read Log**, and `fo4mx load-log [FILE] [--times]`) reads the newest log in plain words: how the session ended, the stages with how long each took, the longest silences with what was last observed and what the threads were doing, memory warnings and growth, the load times, and, for output plugins of a Multiplexer build, the mods their records come from.
+- **The Load Monitor card** says whether your mods install it (and from which mod), names old editions left installed, says whether the overlay will be drawn in the game's picture or as a window (from `Fallout4Prefs.ini`), and gives the last load times.
+- **The support bundle** includes the newest log and the two before it, the load times file, any 0.7 editions' logs, and the reading (`load monitor.txt`).
 
 ## What can be observed (research for v0.1)
 
@@ -103,7 +103,7 @@ The mechanisms were checked against the F4SE source (`PluginAPI.h`, `Hooks_Papyr
   - Its own thread draws it with GDI, so it keeps counting when the game stops responding. It stays visible when Windows replaces the hung game window with its "not responding" ghost.
   - It appears once the game window exists, which is the sign that rendering has started. Until then, everything is in the log.
   - It hides when another program is in front, and 10 s after the main menu is reached or a save has loaded. After `NewGame` it stays, because no event says the world has loaded.
-  - **It needs windowed or borderless windowed mode.** In exclusive full screen, Windows sends only the game's own picture to the screen, so no other window can appear over it: not this overlay, and not even with `Overlay=1`. With `Overlay=1` it shows only for a moment at start-up, while the screen mode changes. The toggle key (`ToggleKey`, F10) doesn't bring it back either: it still switches the overlay on and off, but Windows keeps it out of sight. Alt+Tab doesn't bring it back: the overlay only shows while the game is in front, and in front the game is full screen again (while you are away, the game is minimised and the overlay hides). `Overlay=auto` doesn't start it at all when `Fallout4Prefs.ini` asks for exclusive full screen. To see it while loading, use borderless windowed, or the [ExclusiveFS edition](#exclusivefs-edition-for-exclusive-full-screen), which draws it in the game's picture: in `Fallout4Prefs.ini`, `[Display]` `bFull Screen=0` and `bBorderless=1`, or the launcher's *Windowed* + *Borderless* options. The log has everything the overlay shows, in any mode.
+  - **It needs windowed or borderless windowed mode.** In exclusive full screen, Windows sends only the game's own picture to the screen, so no other window can appear over it: not this overlay, and not even with `Overlay=1`. With `Overlay=1` it shows only for a moment at start-up, while the screen mode changes. The toggle key (`ToggleKey`, F10) doesn't bring it back either: it still switches the overlay on and off, but Windows keeps it out of sight. Alt+Tab doesn't bring it back: the overlay only shows while the game is in front, and in front the game is full screen again (while you are away, the game is minimised and the overlay hides). `Overlay=auto` doesn't start it at all when `Fallout4Prefs.ini` asks for exclusive full screen. To see it while loading, use borderless windowed, or let the monitor draw it in the game's picture (`DrawInGame=auto` does when exclusive full screen is set): in `Fallout4Prefs.ini`, `[Display]` `bFull Screen=0` and `bBorderless=1`, or the launcher's *Windowed* + *Borderless* options. The log has everything the overlay shows, in any mode.
 - **Log.** Lines are written without forcing each to disk: Windows keeps written data when the game hangs or is ended. Milestones and watchdog notes are flushed. Times are computed in integer milliseconds, because the game changes the floating-point settings of its threads.
 - **Thread samples** (v0.2). Each silence note is followed by two lines. The first lists which of the game's threads used CPU over one second. The second gives where the main thread, and the two busiest other threads, are in the code: a call stack written as module+offset (`Fallout4.exe+0x…`, `SomeMod.dll+0x…`), like a crash log. This tells you whether the game is computing inside Fallout4.exe, waiting in Windows (`ntdll.dll`, `KERNELBASE.dll`), or inside a mod's DLL. A thread is suspended only long enough to read its registers: nothing is allocated and no lock is taken while it is stopped. Its stack is walked after it runs again, and only the memory above its stack pointer is read, guarded against bad memory. An offset in Fallout4.exe names a place in the game's code. It does not name a mod. `ThreadSamples=0` turns this off.
 - **Shutdown.** When the process exits, a last line is written and the log is closed. If the DLL were ever unloaded before the process ends, the game's imports are put back first.
@@ -132,7 +132,7 @@ All settings are optional. They go in `MultiplexerLoadMonitor.ini`, next to the 
 
 ```ini
 [Monitor]
-Overlay=auto        ; auto (not over exclusive full screen), 1 = always (still hidden by exclusive full screen), 0 = never
+Overlay=auto        ; auto (a window when windowed or borderless; drawn in the game's picture in exclusive full screen), 1 = always, 0 = never
 LooseFiles=0        ; 1 = also track and log loose files under Data (many lines); loose precombines and previs are always logged
 TrackReads=1        ; 0 = only opens, no read observation
 MenuMovies=1        ; 0 = do not register the Scaleform callback
@@ -144,6 +144,10 @@ FontSize=14         ; overlay text size in pixels (10 to 48); the box and its ba
 ToggleKey=F10       ; shows or hides the overlay at any time (e.g. F10, Ctrl+X, Ctrl+Shift+M); none = no key
 Position=TopLeft    ; TopLeft, TopCenter, TopRight, BottomLeft, BottomCenter or BottomRight
 Margin=12           ; pixels from the game window's edges
+DrawInGame=auto     ; draw the overlay in the game's picture: auto (only in exclusive full screen), 1 = always, 0 = never
+Memory=1            ; read memory use (0 = off)
+KeepLogs=5          ; earlier sessions' logs kept in "MultiplexerLoadMonitor Logs" (0 to 50; 0 = replace the log)
+LoadTimes=1         ; write each start-up and save load time to "MultiplexerLoadMonitor Load Times.tsv" (0 = off)
 ```
 
 The toggle key (0.4) shows the overlay at any time, also in the game after a load, or hides it, until it is pressed again. The monitor only reads the key's state while the game is in front: it never catches the key, so the game gets it too. That's why the default is F10, which Fallout 4 doesn't use. Ctrl is sneak by default, so Ctrl+X also crouches. With `Overlay=0` there is no overlay, and the key does nothing.
@@ -157,11 +161,13 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - `No observed activity for …` lines are the watchdog notes. Read them together with the warning at their end.
 - `Threads using CPU …` follows each note. One thread near 100% means it is computing. All threads near 0% means everything is waiting, which can be a deadlock.
 - `thread … (main) is at: A <- B <- C` is the main thread's call stack, innermost first. The same stack in note after note means the thread isn't moving on. A stack that changes each time while the thread uses 100% CPU means a long computation or a loop.
-- `Still running. Game window: responding …` (0.7) is the heartbeat, written every `HeartbeatSeconds` once the game has reached the main menu or loaded a save, with the stage and the last thing observed (the Memory editions add the memory line).
+- `Still running. Game window: responding …` (0.7) is the heartbeat, written every `HeartbeatSeconds` once the game has reached the main menu or loaded a save, with the stage and the last thing observed with the memory line.
 - `Game window NOT RESPONDING for …` (0.7) means the game's main thread stopped handling window messages for 10 s or more after a load: a hang or a long freeze. Thread samples follow, as with the silence notes, and repeat while it lasts. `Game window responding again after …` ends it.
 - `Monitor unloading: the game is closing normally` is written when the game quits normally.
 - `Opened loose file …\Meshes\Precombined\…` and `…\Vis\…` (0.7) are logged even with `LooseFiles=0`: a loose precombined mesh or previs file overrides the archives' copies, so it is the first thing to compare with the cell's plugins when a crash names a precombined mesh (the app's Read Crash Log and Check Cells do that).
-- When more than one edition is installed, the overlay says so too (`Also installed (off): …`), not only the log.
+- When a 0.7 edition is installed too, the overlay says so (`Also installed (off): …`), not only the log, and the 0.8 log says it is staying off.
+- `Reading: …` (0.8) follows each silence's thread samples: a plain guess at what the game is doing (waiting, busy in a mod's DLL, working in memory, busy in Windows), also shown in the overlay as `Threads: …` while the silence lasts. It is a guess from where the threads are, not a confirmed cause.
+- `Load time: …` (0.8) gives how long a start-up or a save load took.
 
 How the log ends tells what happened after a load:
 

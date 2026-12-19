@@ -4,6 +4,7 @@
 #include "engine/SwitchBack.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
+#include "diagnostics/LoadMonitorLog.hpp"
 
 #include "Format.hpp"
 
@@ -389,6 +390,9 @@ void AppController::loadSettings()
     // MultiplexerDiagnosticRecorder.dll ships next to the application.
     config_.diagnosticRecorderDll =
         toPath(QCoreApplication::applicationDirPath()) / fo4mx::diagnostics::kRecorderDllName;
+    config_.loadMonitorPackage = s.value("diagnostics/loadMonitor", false).toBool();
+    config_.loadMonitorDll = toPath(QCoreApplication::applicationDirPath()) / fo4mx::diagnostics::kLoadMonitorDll;
+    config_.loadMonitorIni = toPath(QCoreApplication::applicationDirPath()) / fo4mx::diagnostics::kLoadMonitorIni;
     config_.f4seArchiveLoader = s.value("archives/f4seLoader", false).toBool();
     config_.archiveLoaderDll = toPath(QCoreApplication::applicationDirPath()) / fo4mx::Exporter::kArchiveLoaderDll;
     config_.formIdReference = toPath(QCoreApplication::applicationDirPath()) / fo4mx::FormIdReference::kFileName;
@@ -477,6 +481,7 @@ void AppController::saveSettings()
     s.setValue("analysis/onlySelected", config_.analysis.onlySelected);
     s.setValue("analysis/selected", chosenPlugins());
     s.setValue("diagnostics/recorder", config_.diagnosticRecorder);
+    s.setValue("diagnostics/loadMonitor", config_.loadMonitorPackage);
     s.setValue("archives/f4seLoader", config_.f4seArchiveLoader);
     s.setValue("analysis/allTypes", config_.conflicts.analyseAllRecordTypes);
     s.setValue("advanced/threads", config_.scan.threads);
@@ -783,6 +788,7 @@ void AppController::ensurePipeline(bool fresh)
         pc.conflicts = cfg.conflicts;
         pc.reportDirectory = cfg.reportDirectory;
         pc.diagnosticRecorder = cfg.diagnosticRecorder;
+        pc.loadMonitorPackage = cfg.loadMonitorPackage;
         pc.f4seArchiveLoader = cfg.f4seArchiveLoader;
     }
 }
@@ -1492,6 +1498,19 @@ std::optional<fo4mx::ResolvedInstall> AppController::currentInstall() const
         spdlog::warn("The install could not be read: {}", e.what());
         return std::nullopt;
     }
+}
+
+std::vector<fo4mx::diagnostics::InstalledLoadMonitor> AppController::installedLoadMonitors() const
+{
+    if (pipeline_ && pipeline_->scanned())
+        return fo4mx::diagnostics::installedLoadMonitors(pipeline_->session().vfs);
+    return {};
+}
+
+std::vector<std::filesystem::path> AppController::loadMonitorFolders() const
+{
+    const auto install = currentInstall();
+    return fo4mx::diagnostics::loadMonitorFolders(install ? &*install : nullptr, installedLoadMonitors());
 }
 
 void AppController::changesSettled()

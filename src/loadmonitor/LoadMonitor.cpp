@@ -19,19 +19,18 @@
 // when the game stops responding. It needs windowed or borderless mode: in exclusive full screen Windows
 // shows only the game's own picture, so no other window can appear over it (the log has everything).
 //
-// The ExclusiveFS edition (MultiplexerLoadMonitorExclusiveFS.dll) is this file built with
-// FO4MX_LOADMON_IN_GAME: it observes exactly the same, and in exclusive full screen, where no window can
-// appear over the game, it draws the overlay into the game's own picture instead (InGameOverlay.inl):
-// it wraps the swap chain's Present and copies the overlay onto the back buffer before each frame is
-// shown. That is a hook into the game's rendering, which the standard edition never makes.
-//
-// The Memory edition (MultiplexerLoadMonitorMemory.dll) is this file built with FO4MX_LOADMON_MEMORY: it
-// observes the same and also reads the game's and the system's memory from Windows about once a second
-// (MemoryMonitor.inl), putting each change against the file being read, the stage and any silence.
-// Nothing more is hooked for it.
-//
-// The Memory ExclusiveFS edition (MultiplexerLoadMonitorMemoryExclusiveFS.dll) is built with both: the
-// Memory edition's readings, drawn in the game in exclusive full screen like the ExclusiveFS edition.
+// Since 0.8 there is one edition (before: standard, ExclusiveFS, Memory and Memory ExclusiveFS):
+//   - Memory readings (MemoryMonitor.inl, Memory=1, the default): the game's and the system's memory, read
+//     from Windows about once a second and put against the file being read, the stage and any silence.
+//     Nothing is hooked for them.
+//   - In exclusive full screen, where no window can appear over the game, the overlay is drawn into the
+//     game's own picture (InGameOverlay.inl): the swap chain's Present is wrapped and the box copied onto
+//     the back buffer before each frame is shown. That hook into the game's rendering is made only when
+//     Fallout4Prefs.ini asks for exclusive full screen (DrawInGame=auto, the default), or with DrawInGame=1.
+// An older edition left installed beside it (their DLLs have other names) runs instead: this one stays off
+// and its log says which to remove.
+// Each start moves the log before to "MultiplexerLoadMonitor Logs" (the newest KeepLogs are kept), and each
+// load's time goes to "MultiplexerLoadMonitor Load Times.tsv" beside the log.
 //
 // LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG. The monitor sees file activity and F4SE events
 // only; most of the game's work (building forms, cells, scripts) happens in memory where nothing here
@@ -72,34 +71,14 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 7, 0);
-constexpr const char* kVersionText = "0.7.0";
-#if FO4MX_LOADMON_MEMORY && FO4MX_LOADMON_IN_GAME
-#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorMemoryExclusiveFS"
-constexpr bool kInGame = true;
-constexpr int kRank = 3;
-constexpr const char* kEdition =
-    " (Memory ExclusiveFS edition: reads memory and draws in the game in exclusive full screen)";
-#elif FO4MX_LOADMON_MEMORY
-#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorMemory"
-constexpr bool kInGame = false;
-constexpr int kRank = 2;
-constexpr const char* kEdition = " (Memory edition: also reads the game's and the system's memory)";
-#elif FO4MX_LOADMON_IN_GAME
-#define FO4MX_LOADMON_NAME "MultiplexerLoadMonitorExclusiveFS"
-constexpr bool kInGame = true;
-constexpr int kRank = 1;
-constexpr const char* kEdition = " (ExclusiveFS edition: draws in the game in exclusive full screen)";
-#else
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 8, 0);
+constexpr const char* kVersionText = "0.8.0";
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
-constexpr bool kInGame = false;
-constexpr int kRank = 0;
-constexpr const char* kEdition = "";
-#endif
-// The editions, by rank: with more than one installed, the highest runs and the others stay off (two
-// would observe and draw everything twice).
-constexpr const wchar_t* kEditions[] = {L"MultiplexerLoadMonitor.dll", L"MultiplexerLoadMonitorExclusiveFS.dll",
-                                        L"MultiplexerLoadMonitorMemory.dll", L"MultiplexerLoadMonitorMemoryExclusiveFS.dll"};
+// The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
+// know this one, which has the old standard edition's name) and this one stays off: two would observe and
+// draw everything twice.
+constexpr const wchar_t* kOldEditions[] = {L"MultiplexerLoadMonitorExclusiveFS.dll", L"MultiplexerLoadMonitorMemory.dll",
+                                           L"MultiplexerLoadMonitorMemoryExclusiveFS.dll"};
 constexpr const char* kName = FO4MX_LOADMON_NAME;
 constexpr const wchar_t* kStem = L"" FO4MX_LOADMON_NAME; // the DLL's, ini's and log's name
 
@@ -120,7 +99,24 @@ struct Config {
     Corner position = Corner::TopLeft; // where in the game window
     std::string positionText = "TopLeft";
     int margin = 12;                    // pixels from the window's edges
+    bool memory = true;                 // read the game's and the system's memory (Memory=0: off)
+    int drawInGame = -1;                // -1 auto (in exclusive full screen), 0 never, 1 always
+    int keepLogs = 5;                   // earlier sessions' logs kept (0: the log is replaced, as before 0.8)
+    bool loadTimes = true;              // write each load's time to the load times file
 } g_cfg;
+// Whether the overlay is drawn into the game's picture (Present wrapped): DrawInGame, and for auto whether
+// Fallout4Prefs.ini asks for exclusive full screen. Set once at load.
+bool g_drawInGame = false;
+std::wstring g_logDir; // where the log went (the DLL's folder, or My Games\Fallout4\F4SE)
+long long g_processAgeMs = 0; // how long the game process had run when the monitor loaded
+std::atomic<long long> g_saveStart{-1};
+std::atomic<bool> g_loadingSave{false};
+std::atomic<bool> g_startupTimed{false};
+long long g_lastStartupMs = 0, g_lastSaveMs = 0; // from the load times file, at load
+std::mutex g_verdictLock;
+std::string g_verdict;              // what the last thread samples say, in plain words
+std::atomic<long long> g_verdictAt{-1};
+std::string g_saveName; // the save being loaded (under g_verdictLock)
 
 HMODULE g_module = nullptr;
 HANDLE g_log = INVALID_HANDLE_VALUE;
@@ -293,6 +289,156 @@ void readConfig()
         const int beat = static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"HeartbeatSeconds", 60, file.c_str()));
         g_cfg.heartbeatMs = beat <= 0 ? 0 : 1000LL * std::clamp(beat, 10, 3600);
     }
+    g_cfg.memory = GetPrivateProfileIntW(L"Monitor", L"Memory", 1, file.c_str()) != 0;
+    {
+        wchar_t d[32] = {};
+        GetPrivateProfileStringW(L"Monitor", L"DrawInGame", L"auto", d, 32, file.c_str());
+        const std::string v = lowerAscii(utf8(d));
+        g_cfg.drawInGame = (v == "0" || v == "off") ? 0 : (v == "1" || v == "on") ? 1 : -1;
+    }
+    g_cfg.keepLogs = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"KeepLogs", 5, file.c_str())), 0, 50);
+    g_cfg.loadTimes = GetPrivateProfileIntW(L"Monitor", L"LoadTimes", 1, file.c_str()) != 0;
+}
+
+// ---- the log before, and the load times ------------------------------------------------------------
+
+std::string localStamp(const SYSTEMTIME& t)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%04u-%02u-%02u %02u:%02u:%02u", t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute,
+                  t.wSecond);
+    return buf;
+}
+
+// The log of the session before moves to the kept logs' folder under the time it was last written; the
+// oldest kept beyond KeepLogs go. Before the new log is created.
+void keepPreviousLog(const std::wstring& dir)
+{
+    if (g_cfg.keepLogs <= 0)
+        return;
+    const std::wstring log = dir + kStem + L".log";
+    WIN32_FILE_ATTRIBUTE_DATA a{};
+    if (!GetFileAttributesExW(log.c_str(), GetFileExInfoStandard, &a) || (!a.nFileSizeHigh && !a.nFileSizeLow))
+        return;
+    FILETIME local{};
+    SYSTEMTIME t{};
+    if (!FileTimeToLocalFileTime(&a.ftLastWriteTime, &local) || !FileTimeToSystemTime(&local, &t))
+        return;
+    const std::wstring folder = dir + wide(kKeptLogsFolder) + L"\\";
+    CreateDirectoryW(folder.c_str(), nullptr);
+    const std::wstring kept = folder + wide(keptLogName(t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond));
+    if (!MoveFileExW(log.c_str(), kept.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED))
+        return;
+    std::vector<std::string> names;
+    WIN32_FIND_DATAW fd{};
+    const HANDLE find = FindFirstFileW((folder + L"*.log").c_str(), &fd);
+    if (find != INVALID_HANDLE_VALUE) {
+        do
+            names.push_back(utf8(fd.cFileName));
+        while (FindNextFileW(find, &fd));
+        FindClose(find);
+    }
+    for (const auto& n : keptLogsToRemove(names, static_cast<size_t>(g_cfg.keepLogs)))
+        DeleteFileW((folder + wide(n)).c_str());
+}
+
+std::string wide_to_utf8_name(const std::wstring& path)
+{
+    return fileName(utf8(path));
+}
+
+std::wstring loadTimesFile()
+{
+    return g_logDir.empty() ? std::wstring() : g_logDir + wide(kLoadTimesFile);
+}
+
+// At load: the last start-up and save load times, for the overlay; a file grown past 256 KB keeps its
+// newest 1,000 lines.
+void readLoadTimes()
+{
+    const std::wstring file = loadTimesFile();
+    if (file.empty())
+        return;
+    const HANDLE h = CreateFileW(file.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+                                 FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    LARGE_INTEGER size{};
+    std::string text;
+    if (GetFileSizeEx(h, &size) && size.QuadPart > 0 && size.QuadPart < (16 << 20)) {
+        text.resize(static_cast<size_t>(size.QuadPart));
+        DWORD got = 0;
+        if (!ReadFile(h, text.data(), static_cast<DWORD>(text.size()), &got, nullptr))
+            got = 0;
+        text.resize(got);
+    }
+    CloseHandle(h);
+    std::vector<std::string> lines;
+    size_t start = 0;
+    for (size_t i = 0; i <= text.size(); ++i)
+        if (i == text.size() || text[i] == '\n') {
+            if (i > start)
+                lines.push_back(text.substr(start, i - start));
+            start = i + 1;
+        }
+    for (const auto& l : lines) {
+        LoadTime t;
+        if (!parseLoadTime(l, t))
+            continue;
+        if (t.kind == "start-up")
+            g_lastStartupMs = t.ms;
+        else if (t.kind == "save")
+            g_lastSaveMs = t.ms;
+    }
+    if (text.size() > 256 * 1024 && lines.size() > 1000) {
+        std::string keep;
+        for (size_t i = lines.size() - 1000; i < lines.size(); ++i) {
+            keep += lines[i];
+            if (keep.back() != '\r')
+                keep += '\r';
+            keep += '\n';
+        }
+        const HANDLE w = CreateFileW(file.c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr, CREATE_ALWAYS,
+                                     FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (w != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(w, keep.data(), static_cast<DWORD>(keep.size()), &written, nullptr);
+            CloseHandle(w);
+        }
+    }
+}
+
+std::uint64_t peakCommitNow();
+
+void recordLoadTime(const char* kind, long long ms, const std::string& detail, long long last)
+{
+    log(std::string("Load time: ") + kind + " " + duration(ms) +
+            (std::string(kind) == "start-up" ? " (from the game starting to the main menu)" : "") +
+            (detail.empty() ? std::string() : " (" + detail + ")") +
+            (last > 0 ? "; last time " + duration(last) : std::string()),
+        true);
+    if (!g_cfg.loadTimes)
+        return;
+    const std::wstring file = loadTimesFile();
+    if (file.empty())
+        return;
+    SYSTEMTIME now{};
+    GetLocalTime(&now);
+    LoadTime t;
+    t.when = localStamp(now);
+    t.kind = kind;
+    t.ms = ms;
+    t.detail = detail;
+    t.peakCommit = peakCommitNow();
+    t.version = kVersionText;
+    const std::string line = loadTimeLine(t) + "\r\n";
+    const HANDLE h = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                                 OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    WriteFile(h, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    CloseHandle(h);
 }
 
 // ---- observed file activity -------------------------------------------------------------------------
@@ -511,12 +657,15 @@ void onMessage(Msg::Message* msg)
             g_loading.store(false);
             milestone("Main menu reached", "F4SE message GameLoaded" + thread);
             log("At main menu: " + counts(), true);
+            if (!g_startupTimed.exchange(true))
+                recordLoadTime("start-up", g_processAgeMs + now(), {}, g_lastStartupMs);
 #if FO4MX_LOADMON_MEMORY
             memoryReport();
 #endif
             break;
         case Msg::kNewGame:
             g_loading.store(true);
+            g_loadingSave.store(false);
             milestone("New game: the engine is loading the world",
                       "F4SE message NewGame (world loading is inside the engine: not observable in v0.1)" + thread);
             break;
@@ -527,10 +676,27 @@ void onMessage(Msg::Message* msg)
                 save.assign(static_cast<const char*>(msg->data),
                             strnlen(static_cast<const char*>(msg->data), msg->dataLen));
             milestone("Loading a save", "F4SE message PreLoadGame: " + fileName(save) + thread);
+            {
+                std::lock_guard<std::mutex> lock(g_verdictLock);
+                g_saveName = fileName(save);
+            }
+            g_saveStart.store(now());
+            g_loadingSave.store(true);
             break;
         }
         case Msg::kPostLoadGame:
             g_loading.store(false);
+            if (g_loadingSave.exchange(false)) {
+                std::string name;
+                {
+                    std::lock_guard<std::mutex> lock(g_verdictLock);
+                    name = g_saveName;
+                }
+                const long long ms = now() - g_saveStart.load();
+                recordLoadTime(msg->data ? "save" : "save failed", ms, name, g_lastSaveMs);
+                if (msg->data)
+                    g_lastSaveMs = ms;
+            }
             milestone(msg->data ? "Save loaded" : "Save load failed",
                       std::string("F4SE message PostLoadGame: ") + (msg->data ? "loaded" : "the game reports failure") +
                           thread);
@@ -744,15 +910,49 @@ void sampleThreads()
         if (look.size() < 3 && u.tid != g_mainThread && u.tid != g_watchThread && u.tid != GetCurrentThreadId() &&
             percent(u.delta) >= 5)
             look.push_back(u.tid);
+    // The busiest of the game's threads (not the monitor's own) for the plain reading.
+    ThreadReading reading;
+    DWORD busiest = 0;
+    for (const auto& u : usage)
+        if (u.tid != g_watchThread && u.tid != GetCurrentThreadId()) {
+            busiest = u.tid;
+            reading.busiestPercent = static_cast<int>(percent(u.delta));
+            break;
+        }
+    for (const auto& u : usage)
+        if (u.tid == g_mainThread)
+            reading.mainPercent = static_cast<int>(percent(u.delta));
     for (const DWORD tid : look)
-        if (tid && tid != GetCurrentThreadId())
-            log("  " + label(tid) + " is at: " + stackText(tid));
+        if (tid && tid != GetCurrentThreadId()) {
+            const std::string stack = stackText(tid);
+            if (tid == busiest)
+                readStack(reading, stack);
+            log("  " + label(tid) + " is at: " + stack);
+        }
+    const std::string verdict = silenceVerdict(reading);
+    log("Reading: " + verdict + " (a guess from where the threads are, not a confirmed cause)");
+    {
+        std::lock_guard<std::mutex> lock(g_verdictLock);
+        g_verdict = verdict;
+    }
+    g_verdictAt.store(now());
     FlushFileBuffers(g_log);
 }
 
 #if FO4MX_LOADMON_MEMORY
 #include "MemoryMonitor.inl"
 #endif
+
+// The game's peak committed memory so far (0 when memory is not read), for the load times file.
+std::uint64_t peakCommitNow()
+{
+#if FO4MX_LOADMON_MEMORY
+    MemorySample m;
+    if (g_cfg.memory && g_mem.last(m))
+        return m.peakCommit;
+#endif
+    return 0;
+}
 
 // ---- watchdog: quiet notes, read summaries and the heartbeat ----------------------------------------
 
@@ -834,7 +1034,8 @@ DWORD WINAPI watchdog(LPVOID)
             Snapshot s = g_state.snapshot();
             s.lastActivity = std::max(s.lastActivity, g_lastReadAt.load(std::memory_order_relaxed));
 #if FO4MX_LOADMON_MEMORY
-            memoryTick(t, s);
+            if (g_cfg.memory)
+                memoryTick(t, s);
 #endif
             heartbeat.tick(t, s);
             if (s.lastActivity < 0)
@@ -1085,7 +1286,7 @@ DWORD WINAPI overlayThread(LPVOID)
                 g_userShow = shown ? 0 : 1;
                 log(std::string("Toggle key ") + g_cfg.toggleKeyText + ": overlay " + (g_userShow ? "shown" : "hidden") +
                     " until the key is pressed again" +
-                    (!kInGame && g_userShow && exclusiveFullScreen()
+                    (!g_drawInGame && g_userShow && exclusiveFullScreen()
                          ? " (not visible: exclusive full screen shows no window over the game)"
                          : ""));
                 // Falls through to show or hide it at once.
@@ -1118,7 +1319,7 @@ DWORD WINAPI overlayThread(LPVOID)
 #if FO4MX_LOADMON_IN_GAME
                 // The game's swap chain was not seen being made (no import to wrap, or made before the
                 // monitor loaded): Present is found with a swap chain of our own, 3 s after the window.
-                if (!triedOwnSwapChain && !g_presentHooked.load() && t - announcedAt >= 3000) {
+                if (g_drawInGame && !triedOwnSwapChain && !g_presentHooked.load() && t - announcedAt >= 3000) {
                     triedOwnSwapChain = true;
                     wrapPresentFromOwnSwapChain();
                 }
@@ -1131,7 +1332,19 @@ DWORD WINAPI overlayThread(LPVOID)
 #else
                 const std::string memoryText;
 #endif
-                for (const auto& l : overlayLines(s, t, memoryText, g_editionNote))
+                // How long this load has run (and the last one), and during a silence what the threads say.
+                std::vector<std::string> extra;
+                if (g_loading.load()) {
+                    if (g_loadingSave.load())
+                        extra.push_back(elapsedLine(true, t - g_saveStart.load(), g_lastSaveMs));
+                    else if (!g_startupTimed.load())
+                        extra.push_back(elapsedLine(false, g_processAgeMs + t, g_lastStartupMs));
+                }
+                if (s.lastActivity >= 0 && t - s.lastActivity >= g_cfg.quietMs && g_verdictAt.load() > s.lastActivity) {
+                    std::lock_guard<std::mutex> lock(g_verdictLock);
+                    extra.push_back("Threads: " + g_verdict);
+                }
+                for (const auto& l : overlayLines(s, t, memoryText, g_editionNote, extra))
                     g_lines.push_back(wide(l));
                 if (const TrackedFile* rf = g_lastRead.load())
                     g_bar = fileBar(rf->name, rf->bytes.load(std::memory_order_relaxed),
@@ -1166,8 +1379,10 @@ DWORD WINAPI overlayThread(LPVOID)
                 const auto [dx, dy] = placeBox(g_cfg.position, static_cast<int>(client.right),
                                                static_cast<int>(client.bottom), width, height, g_cfg.margin);
 #if FO4MX_LOADMON_IN_GAME
-                publishFrame(width, height);
-                g_frameVisible.store(true);
+                if (g_drawInGame) {
+                    publishFrame(width, height);
+                    g_frameVisible.store(true);
+                }
                 // In exclusive full screen the box is drawn in the game's picture; a window over the game
                 // would only risk making it leave full screen.
                 if (g_inGameActive.load())
@@ -1263,11 +1478,12 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
     try {
         if (!f4se || f4se->isEditor)
             return false;
-        // More than one edition installed: the highest-ranked one runs (Memory ExclusiveFS, Memory,
-        // ExclusiveFS, then the standard edition) and this one stays off. F4SE loads every plugin's DLL before it starts any.
-        for (int r = kRank + 1; r < static_cast<int>(std::size(kEditions)); ++r)
-            if (GetModuleHandleW(kEditions[r]))
-                return false;
+        // An edition of 0.7 or earlier installed too: it runs (it does not know this one) and this one stays
+        // off, saying so in its log. F4SE loads every plugin's DLL before it starts any.
+        std::string oldEditions;
+        for (const wchar_t* old : kOldEditions)
+            if (GetModuleHandleW(old))
+                oldEditions += (oldEditions.empty() ? "" : ", ") + utf8(old);
         QueryPerformanceFrequency(&g_freq);
         QueryPerformanceCounter(&g_start);
         readConfig();
@@ -1286,18 +1502,49 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         if (const std::wstring docs = knownFolder(FOLDERID_Documents); !docs.empty())
             g_myGames = docs + L"My Games\\" + saveFolder + L"\\";
 
-        g_log = CreateFileW((moduleDir() + kStem + L".log").c_str(), GENERIC_WRITE, FILE_SHARE_READ,
-                            nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-        if (g_log == INVALID_HANDLE_VALUE && !g_myGames.empty()) {
-            CreateDirectoryW((g_myGames + L"F4SE").c_str(), nullptr);
-            g_log = CreateFileW((g_myGames + L"F4SE\\" + kStem + L".log").c_str(), GENERIC_WRITE,
-                                FILE_SHARE_READ, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        // The log of the session before is kept (KeepLogs), then the new one is created: beside the DLL, or
+        // where the game keeps its F4SE logs when that folder cannot be written to.
+        for (const std::wstring& dir : {moduleDir(), g_myGames.empty() ? std::wstring() : g_myGames + L"F4SE\\"}) {
+            if (dir.empty())
+                continue;
+            CreateDirectoryW(dir.c_str(), nullptr);
+            if (oldEditions.empty())
+                keepPreviousLog(dir);
+            g_log = CreateFileW((dir + kStem + L".log").c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+            if (g_log != INVALID_HANDLE_VALUE) {
+                g_logDir = dir;
+                break;
+            }
         }
+        if (!oldEditions.empty()) {
+            log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText +
+                    ": staying off, because an older edition is installed too and runs instead: " + oldEditions +
+                    ". Since 0.8 there is one edition (memory readings included, drawn in the game in exclusive full "
+                    "screen): remove " + oldEditions +
+                    " from Data\\F4SE\\Plugins (in Mod Organizer 2 or Vortex: from the mod that installed it). The "
+                    "app's Diagnostics > Load Monitor finds and removes them.",
+                true);
+            return false;
+        }
+        // How long the game had run before this: the start-up's time counts from the process starting.
+        {
+            FILETIME created{}, exited{}, kernel{}, user{}, nowFt{};
+            if (GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) {
+                GetSystemTimeAsFileTime(&nowFt);
+                const auto q = [](const FILETIME& f) {
+                    return (static_cast<unsigned long long>(f.dwHighDateTime) << 32) | f.dwLowDateTime;
+                };
+                if (q(nowFt) > q(created))
+                    g_processAgeMs = static_cast<long long>((q(nowFt) - q(created)) / 10000ULL);
+            }
+        }
+        readLoadTimes();
         char v[160];
         std::snprintf(v, sizeof(v), "F4SE %u.%u.%u, Fallout 4 %u.%u.%u", f4se->f4seVersion >> 24,
                       (f4se->f4seVersion >> 16) & 0xFF, (f4se->f4seVersion >> 4) & 0xFFF, f4se->runtimeVersion >> 24,
                       (f4se->runtimeVersion >> 16) & 0xFF, (f4se->runtimeVersion >> 4) & 0xFFF);
-        log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText + kEdition + " loaded (" + v + ", thread " +
+        log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText + " loaded (" + v + ", thread " +
                 std::to_string(GetCurrentThreadId()) + "). Observation only: nothing is changed.",
             true);
         log(std::string("Note: ") + kNotACause + ". Times after the clock are seconds since this line.");
@@ -1308,7 +1555,10 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             (g_cfg.heartbeatMs ? "every " + std::to_string(g_cfg.heartbeatMs / 1000) + " s" : std::string("off")) +
             ", thread samples " +
             (g_cfg.threads ? "on" : "off") + ", font size " + std::to_string(g_cfg.fontSize) + ", position " + g_cfg.positionText +
-            " (margin " + std::to_string(g_cfg.margin) + ")" + ", toggle key " +
+            " (margin " + std::to_string(g_cfg.margin) + ")" + ", memory readings " + (g_cfg.memory ? "on" : "off") +
+            ", draw in the game " + (g_cfg.drawInGame < 0 ? "auto" : g_cfg.drawInGame ? "always" : "never") +
+            ", logs kept " + std::to_string(g_cfg.keepLogs) + ", load times " + (g_cfg.loadTimes ? "on" : "off") +
+            ", toggle key " +
             (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +
                  (g_cfg.toggleKeyText.empty() || lowerAscii(g_cfg.toggleKeyText) == "none"
                       ? std::string()
@@ -1347,31 +1597,31 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, &g_watchThread))
             CloseHandle(t);
         const bool fullScreen = exclusiveFullScreen();
-        for (int r = 0; r < kRank; ++r)
-            if (GetModuleHandleW(kEditions[r])) {
-                log("Note: " + utf8(kEditions[r]) + " (another Load Monitor edition) is installed too and stays off; "
-                    "remove it to keep one");
-                g_editionNote = (g_editionNote.empty() ? std::string("Also installed (off): ") : g_editionNote + ", ") +
-                                utf8(kEditions[r]);
-            }
-        if (!g_editionNote.empty())
-            g_editionNote += ". Keep one edition";
+        g_drawInGame = g_cfg.overlay != 0 && (g_cfg.drawInGame == 1 || (g_cfg.drawInGame < 0 && fullScreen));
+        if (g_lastStartupMs || g_lastSaveMs)
+            log("Last load times (" + wide_to_utf8_name(loadTimesFile()) + "): start-up " +
+                (g_lastStartupMs ? duration(g_lastStartupMs) : std::string("not recorded")) + ", save " +
+                (g_lastSaveMs ? duration(g_lastSaveMs) : std::string("not recorded")));
 #if FO4MX_LOADMON_MEMORY
-        log("Memory: the game's and the system's memory are read about once a second (from Windows: nothing more "
-            "is hooked); changes are put against the file being read, the stage and any silence");
+        log(g_cfg.memory ? "Memory: the game's and the system's memory are read about once a second (from Windows: "
+                           "nothing more is hooked); changes are put against the file being read, the stage and any "
+                           "silence"
+                         : "Memory: not read (Memory=0)");
 #endif
 #if FO4MX_LOADMON_IN_GAME
-        if (g_cfg.overlay != 0) {
+        if (g_drawInGame) {
             const bool d3d = wrapImport("D3D11CreateDeviceAndSwapChain", &onCreateDevice, g_prevCreateDevice, "d3d11.dll");
             log(std::string("In-game overlay (exclusive full screen): ") +
                 (d3d ? "waiting for the game's swap chain (D3D11CreateDeviceAndSwapChain is observed)"
                      : "the game's D3D11CreateDeviceAndSwapChain import was not found: Present is looked for once the "
                        "game window exists"));
         }
-        if (g_cfg.overlay != 0) {
-#else
-        if (g_cfg.overlay == 1 || (g_cfg.overlay < 0 && !fullScreen)) {
+        else if (g_cfg.overlay != 0)
+            log(std::string("In-game overlay: not drawn in the game's picture (") +
+                (g_cfg.drawInGame == 0 ? "DrawInGame=0" : "the game is not set to exclusive full screen") +
+                "): the game's rendering is not hooked; the overlay is its own window");
 #endif
+        if (g_cfg.overlay == 1 || (g_cfg.overlay < 0 && (!fullScreen || g_drawInGame))) {
             if (HANDLE t = CreateThread(nullptr, 0, overlayThread, nullptr, 0, nullptr))
                 CloseHandle(t);
             log("Overlay: waiting for the game window");
@@ -1380,7 +1630,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
                                    : "Overlay: off, the game is set to exclusive full screen (Fallout4Prefs.ini), where "
                                      "Windows shows no other window over the game. Use borderless windowed to see it");
         }
-        if (!kInGame && g_cfg.overlay == 1 && fullScreen)
+        if (!g_drawInGame && g_cfg.overlay == 1 && fullScreen)
             log("Overlay=1 with exclusive full screen (Fallout4Prefs.ini): Windows shows no other window over the game "
                 "there, so the overlay appears only for a moment at start-up while the screen mode changes. Use "
                 "borderless windowed to see it while loading");

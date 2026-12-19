@@ -762,7 +762,7 @@ private slots:
         auto* history = childWithText<QPushButton>(page, "Build History…");
         QVERIFY(history && !history->isHidden());
         int rows = -1;
-        QString newest, moved, plugins;
+        QString newest, moved, plugins, startupHeader, startup;
         whenOpen([&](QWidget* w) {
             if (auto* p = w->findChild<QLabel*>("buildHistoryPlugins"))
                 plugins = p->text();
@@ -772,6 +772,8 @@ private slots:
                 rows = t->rowCount();
                 newest = t->item(0, 2)->text();
                 moved = t->item(0, 9)->text();
+                startupHeader = t->horizontalHeaderItem(13)->text();
+                startup = t->item(1, 13)->text();
             }
             if (auto* d = qobject_cast<QDialog*>(w))
                 d->reject();
@@ -780,6 +782,8 @@ private slots:
         QCOMPARE(rows, 2);
         QCOMPARE(newest, QString("Stopped (1 blocking)"));
         QCOMPARE(moved, gui::formatCount(357571));
+        QCOMPARE(startupHeader, QString("Start-up"));
+        QVERIFY(!startup.isEmpty()); // "—" without Load Monitor load times
         QVERIFY2(plugins.contains("Compiled for the first time (1): TheSewers.esm") &&
                      plugins.contains("Plugins updated (1): Weapons.esp"),
                  qPrintable(plugins));
@@ -1177,6 +1181,15 @@ private slots:
         auto* mod = childWithText<QPushButton>(currentPage(), "Check a Mod…");
         QVERIFY(mod);
         QVERIFY(mod->toolTip().contains("later plugins"));
+        // The Load Monitor: its log reader, its status and its package.
+        QVERIFY(currentPage()->findChild<QPushButton*>("readLoadMonitorLog"));
+        QVERIFY(currentPage()->findChild<QPushButton*>("prepareLoadMonitor"));
+        QVERIFY(currentPage()->findChild<QPushButton*>("removeOldLoadMonitors"));
+        auto* lmStatus = currentPage()->findChild<QLabel*>("loadMonitorStatus");
+        QVERIFY(lmStatus);
+        static_cast<gui::Page*>(currentPage())->refresh();
+        QVERIFY2(lmStatus->text().contains("Installed") || lmStatus->text().contains("installed"),
+                 qPrintable(lmStatus->text()));
         window_->grab().save(QDir::temp().filePath("fo4mx_diagnostics_page.png"));
     }
 

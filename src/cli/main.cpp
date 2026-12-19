@@ -4,6 +4,7 @@
 #include "diagnostics/RecorderPackage.hpp"
 #include "engine/Exporter.hpp"
 #include "ba2/Ba2Archive.hpp"
+#include "diagnostics/LoadMonitorLog.hpp"
 #include "engine/BuildHistory.hpp"
 #include "vfs/VirtualFileSystem.hpp"
 #include "engine/Pipeline.hpp"
@@ -91,6 +92,10 @@ Usage:
                                             compiled for the first time or back in the load order
   fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
                                             entry (header, data, CRC); exit code 2 when damaged
+  fo4mx load-log [MultiplexerLoadMonitor.log] [--times]
+                                            the Load Monitor's log in plain words: how the session ended,
+                                            the stages, the longest silences and what the threads did
+                                            (newest log by default); --times lists the load times
   fo4mx history [--db FILE] [--all]       the builds made with this app, newest first: kind, exported or
                                             stopped, plugins, outputs, records, and the comparison with
                                             the build before each
@@ -229,6 +234,8 @@ Compile options:
                  the package; no 1,023-character limit; the game must start through F4SE)
   --diagnostic-recorder  also prepare the optional Diagnostic Recorder (F4SE plugin) beside
                        the package, in "Multiplexer Output\Diagnostic Recorder"
+  --load-monitor  also prepare the Load Monitor (F4SE plugin that watches loading) beside the
+                 package, in "Multiplexer Output\Load Monitor"
   --dry-run            compile and validate without writing files
   --no-cache           ignore the build cache (full rescan, analysis and merge)
   --full-rebuild       from scratch: empty the build cache and assign FormIDs anew (the previous build's
@@ -263,7 +270,7 @@ struct Args {
 Args parseArgs(int argc, char** argv)
 {
     static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
-                                                   "--diagnostic-recorder", "--install", "--archive-loader",
+                                                   "--diagnostic-recorder", "--load-monitor", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
                                                    "--yes", "--verbose", "-v"};
     Args a;
@@ -398,6 +405,9 @@ PipelineConfig makeConfig(const Args& a)
     cfg.analysis.onlySelected = !cfg.analysis.selectedPlugins.empty();
     cfg.diagnosticRecorder = a.has("--diagnostic-recorder");
     cfg.diagnosticRecorderDll = g_exeDir / diagnostics::kRecorderDllName;
+    cfg.loadMonitorPackage = a.has("--load-monitor");
+    cfg.loadMonitorDll = g_exeDir / diagnostics::kLoadMonitorDll;
+    cfg.loadMonitorIni = g_exeDir / diagnostics::kLoadMonitorIni;
     cfg.f4seArchiveLoader = a.has("--archive-loader");
     cfg.archiveLoaderDll = g_exeDir / Exporter::kArchiveLoaderDll;
     cfg.formIdReference = g_exeDir / FormIdReference::kFileName;
@@ -956,6 +966,48 @@ int cmdVerifyZip(const Args& a)
     return r.ok() ? 0 : 2;
 }
 
+// The Load Monitor's log in plain words: the newest one (beside the DLL, MO2's overwrite, or Documents)
+// or the one given, read against the latest export's FormID map.
+int cmdLoadLog(const Args& a)
+{
+    auto cfg = makeConfig(a);
+    std::optional<ResolvedInstall> install;
+    std::filesystem::path build;
+    try {
+        install = resolveInstall(cfg.install);
+        const auto loc = output::locate(*install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+        build = output::latestRun(loc).value_or(loc.root);
+    } catch (const std::exception&) {
+    }
+    const auto folders = diagnostics::loadMonitorFolders(install ? &*install : nullptr, {});
+    const auto files = diagnostics::findLoadMonitorFiles(folders);
+    const auto file = a.positional.empty() ? files.log : utf8ToPath(a.positional[0]);
+    if (a.has("--times")) {
+        if (files.loadTimes.empty())
+            throw std::runtime_error("load-log: no load times file found (Load Monitor 0.8 or newer writes it)");
+        std::printf("%s\n%s", pathToUtf8(files.loadTimes).c_str(),
+                    diagnostics::formatLoadTimes(diagnostics::readLoadTimes(files.loadTimes), 1000).c_str());
+        return 0;
+    }
+    if (file.empty()) {
+        std::string where;
+        for (const auto& f : folders)
+            where += "\n  " + pathToUtf8(f);
+        throw std::runtime_error("load-log: no MultiplexerLoadMonitor.log found in:" + where);
+    }
+    const auto sources = diagnostics::outputSourcesOf(build);
+    const auto text = diagnostics::loadMonitorReadingOf(file, &sources, a.positional.empty() ? files.loadTimes
+                                                                                             : std::filesystem::path());
+    if (text.empty())
+        throw std::runtime_error("load-log: cannot read " + pathToUtf8(file));
+    std::printf("%s\n%s", pathToUtf8(file.parent_path()).c_str(), text.c_str());
+    if (!files.keptLogs.empty() && a.positional.empty())
+        std::printf("\nEarlier sessions' logs (newest first):\n");
+    for (size_t i = 0; a.positional.empty() && i < files.keptLogs.size(); ++i)
+        std::printf("  %s\n", pathToUtf8(files.keptLogs[i]).c_str());
+    return 0;
+}
+
 int cmdHistory(const Args& a)
 {
     PipelineConfig cfg;
@@ -1003,6 +1055,20 @@ int cmdSupportBundle(const Args& a)
     if (const auto handles = diagnostics::defaultHandleLog(); std::filesystem::exists(handles, ec)) {
         in.extraFiles.push_back({handles, "f4se/" + pathToUtf8(handles.filename())});
         in.readings.push_back({"reference handles.txt", diagnostics::formatHandleLog(diagnostics::readHandleLog(handles))});
+    }
+    {
+        std::optional<ResolvedInstall> install;
+        try {
+            install = resolveInstall(cfg.install);
+        } catch (const std::exception&) {
+        }
+        const auto sources = diagnostics::outputSourcesOf(in.packageRoot);
+        auto lm = diagnostics::loadMonitorForBundle(diagnostics::loadMonitorFolders(install ? &*install : nullptr, {}),
+                                                    &sources);
+        for (auto& f : lm.files)
+            in.extraFiles.push_back(std::move(f));
+        if (!lm.reading.empty())
+            in.readings.push_back({"load monitor.txt", lm.reading});
     }
     const auto out = a.has("--out") ? utf8ToPath(a.get("--out"))
                                     : std::filesystem::current_path() /
@@ -1424,6 +1490,8 @@ int main(int argc, char** argv)
             return cmdSupportBundle(a);
         if (a.command == "history")
             return cmdHistory(a);
+        if (a.command == "load-log")
+            return cmdLoadLog(a);
         if (a.command == "verify-zip")
             return cmdVerifyZip(a);
         if (a.command == "ready")

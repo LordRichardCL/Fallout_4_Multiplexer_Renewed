@@ -522,7 +522,7 @@ inline std::pair<int, int> placeBox(Corner c, int clientW, int clientH, int boxW
 
 // The overlay's text, one entry per line. `memory` (the Memory edition) is shown above the last line.
 inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, const std::string& memory = {},
-                                             const std::string& note = {})
+                                             const std::string& note = {}, const std::vector<std::string>& extra = {})
 {
     std::vector<std::string> out;
     out.push_back("Multiplexer Load Monitor");
@@ -533,6 +533,8 @@ inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, c
     if (s.lastActivity >= 0 && now - s.lastActivity >= 5000)
         times += "   No new activity: " + duration(now - s.lastActivity);
     out.push_back(times);
+    for (const auto& e : extra)
+        out.push_back(e);
     if (!memory.empty())
         out.push_back(memory);
     if (!note.empty())
@@ -901,6 +903,183 @@ inline std::string stagesLine(const std::vector<MemoryTracker::StageMemory>& st)
              gigabytes(st[i].peak) + ")";
     }
     return s;
+}
+
+// ---- logs kept from earlier sessions -----------------------------------------------------------------
+//
+// The log is replaced at each start; the one before is moved to the "MultiplexerLoadMonitor Logs" folder
+// beside it under the time it was last written, so the log of a hang survives starting the game again to
+// retry. The newest KeepLogs (default 5) are kept.
+
+constexpr const char* kKeptLogsFolder = "MultiplexerLoadMonitor Logs";
+
+// "MultiplexerLoadMonitor 2026-12-19 14-10-05.log": sorts by time as text.
+inline std::string keptLogName(int year, int month, int day, int hour, int minute, int second)
+{
+    char buf[96];
+    std::snprintf(buf, sizeof(buf), "MultiplexerLoadMonitor %04d-%02d-%02d %02d-%02d-%02d.log", year, month, day, hour,
+                  minute, second);
+    return buf;
+}
+
+// Of the kept logs' file names, the ones to delete so that the newest `keep` stay (other files are not
+// touched: only names keptLogName makes).
+inline std::vector<std::string> keptLogsToRemove(std::vector<std::string> names, size_t keep)
+{
+    std::vector<std::string> ours;
+    for (auto& n : names)
+        if (n.rfind("MultiplexerLoadMonitor ", 0) == 0 && endsWith(lowerAscii(n), ".log") && n.size() == 46)
+            ours.push_back(std::move(n));
+    std::sort(ours.begin(), ours.end());
+    if (ours.size() <= keep)
+        return {};
+    ours.resize(ours.size() - keep);
+    return ours;
+}
+
+// ---- load times --------------------------------------------------------------------------------------
+//
+// One line per load in "MultiplexerLoadMonitor Load Times.tsv" beside the log, kept across sessions: when
+// it ended, what (start-up: from the game process starting to the main menu; save: from PreLoadGame to
+// PostLoadGame), how long, the save's name, the game's peak committed memory, and the monitor's version.
+// The app puts them against its builds (Build History), so a build that made loading slower shows.
+
+constexpr const char* kLoadTimesFile = "MultiplexerLoadMonitor Load Times.tsv";
+
+struct LoadTime {
+    std::string when;  // "2026-12-19 14:10:05" (local time)
+    std::string kind;  // "start-up", "save", "save failed"
+    long long ms = 0;
+    std::string detail; // the save's file name
+    std::uint64_t peakCommit = 0;
+    std::string version;
+};
+
+inline std::string loadTimeLine(const LoadTime& t)
+{
+    std::string d = t.detail;
+    std::replace(d.begin(), d.end(), '\t', ' ');
+    return t.when + "\t" + t.kind + "\t" + std::to_string(t.ms) + "\t" + d + "\t" + std::to_string(t.peakCommit) +
+           "\t" + t.version;
+}
+
+// False for a header, a damaged line, or anything else.
+inline bool parseLoadTime(std::string_view line, LoadTime& out)
+{
+    if (!line.empty() && line.back() == '\r')
+        line.remove_suffix(1);
+    std::vector<std::string> f;
+    size_t start = 0;
+    for (size_t i = 0; i <= line.size(); ++i)
+        if (i == line.size() || line[i] == '\t') {
+            f.emplace_back(line.substr(start, i - start));
+            start = i + 1;
+        }
+    if (f.size() < 3 || f[0].size() != 19 || f[0][4] != '-' || f[2].empty() ||
+        !std::all_of(f[2].begin(), f[2].end(), [](char c) { return c >= '0' && c <= '9'; }) || f[2].size() > 12)
+        return false;
+    out = LoadTime{};
+    out.when = f[0];
+    out.kind = f[1];
+    out.ms = std::stoll(f[2]);
+    if (f.size() > 3)
+        out.detail = f[3];
+    if (f.size() > 4 && !f[4].empty() && f[4].size() < 20 &&
+        std::all_of(f[4].begin(), f[4].end(), [](char c) { return c >= '0' && c <= '9'; }))
+        out.peakCommit = std::stoull(f[4]);
+    if (f.size() > 5)
+        out.version = f[5];
+    return true;
+}
+
+// The overlay's line while loading: how long so far and, when known, how long the same kind of load took
+// last time ("Loading for 1 min 12 s (last time 3 min 10 s to the main menu)").
+inline std::string elapsedLine(bool save, long long elapsedMs, long long lastMs)
+{
+    std::string s = (save ? "Loading the save for " : "Starting for ") + duration(elapsedMs);
+    if (lastMs > 0)
+        s += std::string(" (last time ") + duration(lastMs) + (save ? " for a save)" : " to the main menu)");
+    return s;
+}
+
+// ---- what the threads say during a silence -----------------------------------------------------------
+//
+// A plain reading of the thread samples: computing in the game, waiting, or busy inside a DLL that is not
+// the game's or Windows'. A guess from where the threads are, never a confirmed cause.
+
+struct ThreadReading {
+    int mainPercent = -1;     // -1: unknown
+    int busiestPercent = 0;   // the busiest thread (any)
+    std::string busiestModule; // the module its innermost frame is in ("Fallout4.exe", "ntdll.dll", "X.dll")
+    std::string busiestModDll; // the first frame of that thread in a DLL that is neither the game's nor Windows'
+};
+
+inline bool windowsModule(std::string_view name)
+{
+    const std::string n = lowerAscii(name);
+    static const char* kWindows[] = {"ntdll.dll",    "kernelbase.dll", "kernel32.dll", "ucrtbase.dll", "msvcrt.dll",
+                                     "user32.dll",   "win32u.dll",     "gdi32.dll",    "gdi32full.dll", "combase.dll",
+                                     "d3d11.dll",    "dxgi.dll",       "xinput1_3.dll", "ws2_32.dll",  "advapi32.dll",
+                                     "rpcrt4.dll",   "sechost.dll",    "shell32.dll",  "ole32.dll",    "dbghelp.dll",
+                                     "nvwgf2umx.dll", "amdxx64.dll",   "igd10iumd64.dll"};
+    for (const char* w : kWindows)
+        if (n == w)
+            return true;
+    return n.rfind("msvcp", 0) == 0 || n.rfind("vcruntime", 0) == 0 || n.rfind("api-ms-", 0) == 0;
+}
+
+inline bool gameModule(std::string_view name)
+{
+    const std::string n = lowerAscii(name);
+    return n == "fallout4.exe" || n == "fallout4vr.exe";
+}
+
+// The module names of a stack written as "A.dll+0x1 <- B.exe+0x2 <- ...", innermost first.
+inline std::vector<std::string> stackModules(std::string_view stack)
+{
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start < stack.size()) {
+        size_t end = stack.find(" <- ", start);
+        if (end == std::string_view::npos)
+            end = stack.size();
+        const std::string_view frame = stack.substr(start, end - start);
+        if (const size_t plus = frame.find("+0x"); plus != std::string_view::npos && plus > 0)
+            out.emplace_back(frame.substr(0, plus));
+        start = end + 4;
+    }
+    return out;
+}
+
+// Fills the reading's modules from the busiest thread's stack.
+inline void readStack(ThreadReading& r, std::string_view stack)
+{
+    const auto mods = stackModules(stack);
+    r.busiestModule = mods.empty() ? std::string() : mods.front();
+    r.busiestModDll.clear();
+    for (const auto& m : mods)
+        if (!windowsModule(m) && !gameModule(m) && lowerAscii(m) != "multiplexerloadmonitor.dll") {
+            r.busiestModDll = m;
+            break;
+        }
+}
+
+inline std::string silenceVerdict(const ThreadReading& r)
+{
+    if (r.busiestPercent < 2)
+        return "Waiting: no thread is using the CPU. If this lasts for minutes, the game may be stuck (a deadlock)";
+    if (r.busiestPercent >= 20 && !r.busiestModDll.empty())
+        return "Busy inside " + r.busiestModDll + " (" + std::to_string(r.busiestPercent) +
+               "% CPU), a DLL that is neither the game's nor Windows': if this lasts, test without the mod it comes "
+               "from";
+    if (r.busiestPercent >= 50 && (gameModule(r.busiestModule) || r.busiestModule.empty()))
+        return "Working in memory (CPU busy in the game, " + std::to_string(r.busiestPercent) +
+               "%): normal for a large load order";
+    if (r.busiestPercent >= 50)
+        return "Busy in Windows (" + r.busiestModule + ", " + std::to_string(r.busiestPercent) +
+               "% CPU): often memory being allocated or files being found";
+    return "Working slowly (busiest thread " + std::to_string(r.busiestPercent) +
+           "% CPU): the game is mostly waiting, for the disk or another thread";
 }
 
 } // namespace fo4mx::loadmon

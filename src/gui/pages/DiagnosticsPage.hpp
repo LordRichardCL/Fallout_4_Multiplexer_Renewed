@@ -54,6 +54,12 @@ private:
     std::filesystem::path packageRoot() const;
 
     void showInstallStatus();
+    // The Load Monitor: its newest log read in plain words, its install status, and its package.
+    void readLoadMonitorLog(QString file);
+    void showLoadMonitorStatus();
+    void prepareLoadMonitor();
+    void removeOldLoadMonitors();
+    QLabel* loadMonitor_ = nullptr;
 
     QLabel* install_;
     QLabel* summary_;

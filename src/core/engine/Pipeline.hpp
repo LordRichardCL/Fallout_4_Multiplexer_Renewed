@@ -99,6 +99,10 @@ struct PipelineConfig {
     // "Multiplexer Output\Diagnostic Recorder" (never inside the package's Data folder).
     bool diagnosticRecorder = false;
     std::filesystem::path diagnosticRecorderDll; // MultiplexerDiagnosticRecorder.dll (next to the application)
+    // The optional Load Monitor (F4SE plugin that watches loading): when on, export puts it, ready to install,
+    // in "Multiplexer Output\Load Monitor" (never inside the package's Data folder).
+    bool loadMonitorPackage = false;
+    std::filesystem::path loadMonitorDll, loadMonitorIni; // next to the application
     // The F4SE archive loader (MultiplexerArchiveLoader.dll, next to the application): when on, compiled
     // plugins' archives are not limited by the 1,023 characters the game reads of SResourceArchiveList2.
     // Export ships the DLL and the full list (Data\F4SE\Plugins\MultiplexerArchives.txt) in the package;

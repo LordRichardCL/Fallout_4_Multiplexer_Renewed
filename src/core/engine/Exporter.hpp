@@ -60,6 +60,8 @@ struct ExportResult {
     std::filesystem::path outputRoot;
     bool latestRecorded = false;
     std::string recorderProblem;
+    std::filesystem::path loadMonitorFolder; // the Load Monitor ready to install (when asked for)
+    std::string loadMonitorProblem;
 };
 
 // Stage Export: writes the output plugins and everything needed to switch

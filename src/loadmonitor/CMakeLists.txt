@@ -2,15 +2,10 @@
 # loads, and logs and shows which stage and file it last saw. Independent of the rest of the project,
 # static C runtime, like the Diagnostic Recorder and the archive loader.
 #
-# MultiplexerLoadMonitorExclusiveFS.dll: the same source with FO4MX_LOADMON_IN_GAME, which also draws the
-# overlay into the game's picture in exclusive full screen (InGameOverlay.inl: wraps the swap chain's
-# Present). A separate download choice: the standard edition never touches the game's rendering.
-#
-# MultiplexerLoadMonitorMemory.dll: the same source with FO4MX_LOADMON_MEMORY, which also reads the game's
-# and the system's memory from Windows (MemoryMonitor.inl) and puts changes against files and stages.
-#
-# MultiplexerLoadMonitorMemoryExclusiveFS.dll: both, the Memory edition's readings drawn in exclusive full
-# screen.
+# Since 0.8 there is one edition: the memory readings (MemoryMonitor.inl) and the in-game overlay for
+# exclusive full screen (InGameOverlay.inl, which wraps the swap chain's Present only when the game is set
+# to exclusive full screen, or with DrawInGame=1) are both built in. The 0.7 editions
+# (MultiplexerLoadMonitorExclusiveFS, ...Memory, ...MemoryExclusiveFS) are no longer built.
 function(fo4mx_add_load_monitor target in_game memory description)
     add_library(${target} SHARED
         LoadMonitor.cpp
@@ -32,10 +27,4 @@ function(fo4mx_add_load_monitor target in_game memory description)
     fo4mx_add_version_info(${target} DESCRIPTION "${description}")
 endfunction()
 
-fo4mx_add_load_monitor(MultiplexerLoadMonitor 0 0 "Multiplexer Load Monitor (F4SE plugin)")
-fo4mx_add_load_monitor(MultiplexerLoadMonitorExclusiveFS 1 0
-    "Multiplexer Load Monitor, ExclusiveFS edition (F4SE plugin, draws in exclusive full screen)")
-fo4mx_add_load_monitor(MultiplexerLoadMonitorMemory 0 1
-    "Multiplexer Load Monitor, Memory edition (F4SE plugin, also reads memory use)")
-fo4mx_add_load_monitor(MultiplexerLoadMonitorMemoryExclusiveFS 1 1
-    "Multiplexer Load Monitor, Memory ExclusiveFS edition (F4SE plugin, memory use, draws in exclusive full screen)")
+fo4mx_add_load_monitor(MultiplexerLoadMonitor 1 1 "Multiplexer Load Monitor (F4SE plugin, observation only)")

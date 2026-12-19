@@ -1,4 +1,6 @@
 #include "pages/CompilationPage.hpp"
+
+#include "diagnostics/LoadMonitorLog.hpp"
 #include <QSettings>
 #include "diagnostics/SaveGame.hpp"
 
@@ -1764,7 +1766,23 @@ void CompilationPage::showBuildHistory()
     intro->setWordWrap(true);
     l->addWidget(intro);
     const QStringList headers = {"When", "Build", "Outcome", "Read", "Compiled", "Outputs", "Records",
-                                 "Kept", "New", "Moved", "Renumbered", "Removed", "Returned", "App"};
+                                 "Kept", "New", "Moved", "Renumbered", "Removed", "Returned", "Start-up",
+                                 "Save load", "App"};
+    // The Load Monitor's load times, given to the exported build that was in the game at the time.
+    std::vector<std::time_t> exportTimes;
+    std::vector<size_t> exportIndex; // entry index -> position in exportTimes (npos when not exported)
+    for (const auto& e : entries) {
+        exportIndex.push_back(e.outcome == "exported" ? exportTimes.size() : size_t(-1));
+        if (e.outcome == "exported")
+            exportTimes.push_back(e.time);
+    }
+    std::vector<fo4mx::diagnostics::BuildLoadTimes> loadTimes;
+    if (!exportTimes.empty()) {
+        const auto files = fo4mx::diagnostics::findLoadMonitorFiles(app_->loadMonitorFolders());
+        if (!files.loadTimes.empty())
+            loadTimes = fo4mx::diagnostics::loadTimesPerBuild(exportTimes,
+                                                              fo4mx::diagnostics::readLoadTimes(files.loadTimes));
+    }
     auto* table = new QTableWidget(int(entries.size()), int(headers.size()));
     table->setHorizontalHeaderLabels(headers);
     table->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -1804,7 +1822,22 @@ void CompilationPage::showBuildHistory()
                 item->setForeground(QColor(0xf5, 0xc5, 0x42)); // saves made with the build before lose these
         }
         num(12, e.returned, e.compared);
-        text(13, qs(e.appVersion));
+        const size_t entryIndex = entries.size() - 1 - size_t(r);
+        const size_t ex = exportIndex[entryIndex];
+        const auto* lt = ex < loadTimes.size() ? &loadTimes[ex] : nullptr;
+        auto timeCell = [&](int c, size_t count, long long ms, const char* what) {
+            auto* item = new QTableWidgetItem(count ? qs(fo4mx::loadmon::duration(ms)) : QString("—"));
+            item->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
+            item->setToolTip(count ? QString("Typical %1 of %2 recorded by the Load Monitor while this build was "
+                                             "in the game.")
+                                         .arg(what)
+                                         .arg(count)
+                                   : QString("No %1 recorded by the Load Monitor for this build.").arg(what));
+            table->setItem(r, c, item);
+        };
+        timeCell(13, lt ? lt->startups : 0, lt ? lt->startupMs : 0, "start-up time");
+        timeCell(14, lt ? lt->saves : 0, lt ? lt->saveMs : 0, "save load time");
+        text(15, qs(e.appVersion));
     }
     table->resizeColumnsToContents();
     l->addWidget(table, 1);

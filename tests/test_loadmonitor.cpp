@@ -4,6 +4,11 @@
 #include "Test.hpp"
 
 #include "../src/loadmonitor/MonitorCore.hpp"
+#include "diagnostics/LoadMonitorLog.hpp"
+#include "vfs/VirtualFileSystem.hpp"
+#include "Fixtures.hpp"
+
+#include <fstream>
 
 using namespace fo4mx::loadmon;
 
@@ -379,4 +384,205 @@ TEST(load_monitor_memory_warning_does_not_repeat_while_hovering_at_its_limit)
     CHECK(t.sample(m, 3000, "", "Loading a save").empty());
     m.ramFree = 1 * GB;
     CHECK_EQ(t.sample(m, 4000, "", "Loading a save").size(), size_t(1)); // a new low spell
+}
+
+// 0.8: the logs of earlier sessions are kept under their time; only the newest are kept, and only files
+// named that way are ever removed.
+TEST(load_monitor_keeps_the_newest_logs)
+{
+    CHECK_EQ(fo4mx::loadmon::keptLogName(2026, 12, 9, 4, 5, 6), std::string("MultiplexerLoadMonitor 2026-12-09 04-05-06.log"));
+    std::vector<std::string> names = {fo4mx::loadmon::keptLogName(2026, 12, 19, 14, 0, 0), fo4mx::loadmon::keptLogName(2026, 12, 1, 9, 0, 0),
+                                      fo4mx::loadmon::keptLogName(2026, 12, 18, 8, 0, 0), "notes.txt",
+                                      "MultiplexerLoadMonitor mine.log", fo4mx::loadmon::keptLogName(2026, 11, 30, 23, 0, 0)};
+    const auto gone = fo4mx::loadmon::keptLogsToRemove(names, 2);
+    CHECK(gone == std::vector<std::string>({fo4mx::loadmon::keptLogName(2026, 11, 30, 23, 0, 0),
+                                            fo4mx::loadmon::keptLogName(2026, 12, 1, 9, 0, 0)}));
+    CHECK(fo4mx::loadmon::keptLogsToRemove(names, 5).empty());
+}
+
+// 0.8: one line per load, read back by the app; damaged and header lines are skipped.
+TEST(load_monitor_load_times_round_trip)
+{
+    fo4mx::loadmon::LoadTime t;
+    t.when = "2026-12-19 14:10:05";
+    t.kind = "save";
+    t.ms = 73250;
+    t.detail = "Save 12\tNora.fos";
+    t.peakCommit = 12884901888ull;
+    t.version = "0.8.0";
+    const auto line = fo4mx::loadmon::loadTimeLine(t);
+    fo4mx::loadmon::LoadTime back;
+    CHECK(fo4mx::loadmon::parseLoadTime(line + "\r", back));
+    CHECK_EQ(back.kind, std::string("save"));
+    CHECK_EQ(back.ms, 73250LL);
+    CHECK_EQ(back.detail, std::string("Save 12 Nora.fos"));
+    CHECK_EQ(back.peakCommit, 12884901888ull);
+    CHECK_EQ(back.version, std::string("0.8.0"));
+    CHECK(!fo4mx::loadmon::parseLoadTime("when\tkind\tms", back));
+    CHECK(!fo4mx::loadmon::parseLoadTime("2026-12-19 14:10:05\tsave", back));
+    CHECK(!fo4mx::loadmon::parseLoadTime("2026-12-19 14:10:05\tsave\t12x", back));
+    CHECK_EQ(fo4mx::loadmon::elapsedLine(false, 72000, 190000),
+             std::string("Starting for 1 min 12 s (last time 3 min 10 s to the main menu)"));
+    CHECK_EQ(fo4mx::loadmon::elapsedLine(true, 5000, 0), std::string("Loading the save for 5.0 s"));
+}
+
+// 0.8: the plain reading of the thread samples during a silence.
+TEST(load_monitor_reads_what_the_threads_are_doing)
+{
+    fo4mx::loadmon::ThreadReading r;
+    CHECK(fo4mx::loadmon::silenceVerdict(r).rfind("Waiting: no thread", 0) == 0);
+    r.busiestPercent = 98;
+    fo4mx::loadmon::readStack(r, "Fallout4.exe+0x1A2B <- Fallout4.exe+0x33 <- KERNEL32.DLL+0x1");
+    CHECK_EQ(r.busiestModule, std::string("Fallout4.exe"));
+    CHECK(r.busiestModDll.empty());
+    CHECK(fo4mx::loadmon::silenceVerdict(r).rfind("Working in memory", 0) == 0);
+    fo4mx::loadmon::readStack(r, "ntdll.dll+0x10 <- KERNELBASE.dll+0x20 <- SomeMod.dll+0x30 <- Fallout4.exe+0x40");
+    CHECK_EQ(r.busiestModDll, std::string("SomeMod.dll"));
+    CHECK(fo4mx::loadmon::silenceVerdict(r).rfind("Busy inside SomeMod.dll (98% CPU)", 0) == 0);
+    fo4mx::loadmon::readStack(r, "ntdll.dll+0x10 <- MultiplexerLoadMonitor.dll+0x5 <- Fallout4.exe+0x40");
+    CHECK(r.busiestModDll.empty());
+    CHECK(fo4mx::loadmon::silenceVerdict(r).rfind("Busy in Windows (ntdll.dll", 0) == 0);
+    r.busiestPercent = 12;
+    CHECK(fo4mx::loadmon::silenceVerdict(r).rfind("Working slowly", 0) == 0);
+    CHECK(fo4mx::loadmon::stackModules("could not be read").empty());
+}
+
+// The app reads a monitor log: built here from the monitor's own line functions, so the two stay in step.
+TEST(load_monitor_log_is_read_in_plain_words)
+{
+    namespace lm = fo4mx::loadmon;
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.%03llds] ", static_cast<long long>(at),
+                      static_cast<long long>(at * 1000) % 1000);
+        log += stamp + text + "\r\n";
+    };
+    line(0, "Fallout 4 Multiplexer Load Monitor 0.8.0 loaded (F4SE 0.6.23, Fallout 4 1.10.163, thread 100). "
+            "Observation only: nothing is changed.");
+    line(14.2, "Stage: Opening archives (BA2) | First archive opened: Fallout4 - Textures1.ba2");
+    line(20.5, "Stage: Opening plugin files | First plugin file opened: Fallout4.esm");
+    lm::Snapshot s;
+    s.stage = "Opening plugin files";
+    s.stageSince = 20500;
+    s.current = "Reading Dummy_Plugin_02.esp (10.0 MB of 20.0 MB read so far)";
+    s.previous = "Opened plugin Big.esp";
+    s.lastPlugin = "Dummy_Plugin_02.esp";
+    s.lastArchive = "Fallout4 - Textures1.ba2";
+    s.lastActivity = 30000;
+    line(45, lm::quietLine(s, 45000));
+    line(45.1, lm::memoryDuringSilence(1200ll << 20));
+    line(46, "Threads using CPU, measured over 1.0 s (80 threads; 100% = one core): thread 100 (main) 97%, thread 7 3%; "
+             "main thread 97%");
+    line(46, "  thread 100 (main) is at: Fallout4.exe+0x1A <- Fallout4.exe+0x2B");
+    line(75, lm::quietLine(s, 75000));
+    line(76, "Threads using CPU, measured over 1.0 s (80 threads; 100% = one core): thread 100 (main) 99%; main thread 99%");
+    line(76, "  thread 100 (main) is at: ntdll.dll+0x1 <- SomeMod.dll+0x20 <- Fallout4.exe+0x2B");
+    line(90, "Activity observed again after 1 min 00 s: Reading Fallout4.esm");
+    line(150, "Stage: Game data ready | F4SE message GameDataReady: the game has loaded its plugins (thread 100)");
+    line(200, "Stage: Main menu reached | F4SE message GameLoaded (thread 100)");
+    line(200, "Load time: start-up 3 min 25 s (from the game starting to the main menu); last time 2 min 50 s");
+    line(210, "Warning: free RAM is low (0.4 GB of 16.0 GB): Windows is moving memory to the page file, which slows loading");
+    line(260, lm::heartbeatLine(s, 260000, 1, 0));
+    const auto r = fo4mx::diagnostics::readLoadMonitorLog(log);
+    CHECK_EQ(r.version, std::string("0.8.0"));
+    CHECK_EQ(r.stages.size(), size_t(4));
+    CHECK(r.mainMenu && !r.unloaded);
+    CHECK_EQ(r.silences.size(), size_t(1)); // two notes about one silence
+    CHECK_EQ(r.silences[0].ms, 60000LL);
+    CHECK(r.silences[0].ended);
+    CHECK(r.silences[0].verdict.rfind("Busy inside SomeMod.dll", 0) == 0); // the newest samples
+    CHECK(r.silences[0].memory.find("grew +1.2 GB") != std::string::npos);
+    CHECK_EQ(r.heartbeats, size_t(1));
+    CHECK(fo4mx::diagnostics::loadMonitorEnding(r).find("crashed") != std::string::npos);
+    fo4mx::diagnostics::OutputSources sources;
+    sources["dummy_plugin_02.esp"] = {{"TheSewers.esm", 900}, {"Weapons.esp", 100}};
+    const auto text = fo4mx::diagnostics::formatLoadMonitorReading(r, &sources);
+    CHECK(text.find("Dummy_Plugin_02.esp (an output of this app: 1,000 records, most from TheSewers.esm 900") !=
+          std::string::npos);
+    CHECK(text.find("+20.5 s  Opening plugin files (2 min 09 s)") != std::string::npos);
+    CHECK(text.find("start-up 3 min 25 s") != std::string::npos);
+    CHECK(text.find("free RAM is low") != std::string::npos);
+
+    // A hang after the load, and an older edition's line.
+    std::string hung = log;
+    log.clear();
+    line(300, lm::notRespondingLine(s, 300000, 15000));
+    line(301, "Threads using CPU, measured over 1.0 s (80 threads; 100% = one core): none (every thread is waiting); main thread 0%");
+    line(301, "  thread 100 (main) is at: ntdll.dll+0x1 <- KERNELBASE.dll+0x2");
+    hung += log;
+    const auto h = fo4mx::diagnostics::readLoadMonitorLog(hung);
+    CHECK_EQ(h.hangs.size(), size_t(1));
+    CHECK(h.hangs[0].verdict.rfind("Waiting: no thread", 0) == 0);
+    CHECK(fo4mx::diagnostics::loadMonitorEnding(h).rfind("The game HUNG", 0) == 0);
+    CHECK_EQ(fo4mx::diagnostics::parseDuration("1 h 02 min"), 3720000LL);
+    CHECK_EQ(fo4mx::diagnostics::parseDuration("12.3 s"), 12300LL);
+    CHECK_EQ(fo4mx::diagnostics::parseDuration("soon"), -1LL);
+}
+
+TEST(load_monitor_install_status_package_and_load_times_per_build)
+{
+    namespace dg = fo4mx::diagnostics;
+    const auto dir = fo4mx::fixtures::tempDir("load_monitor_package");
+    // Installed: this edition from one mod, an old edition from another.
+    fo4mx::VirtualFileSystem vfs;
+    const auto a = vfs.addRoot({"Load Monitor", dir / "a", 1});
+    const auto b = vfs.addRoot({"Old Monitor", dir / "b", 2});
+    vfs.addFile(a, "F4SE\\Plugins\\MultiplexerLoadMonitor.dll", 10);
+    vfs.addFile(b, "F4SE\\Plugins\\MultiplexerLoadMonitorMemory.dll", 10);
+    const auto installed = dg::installedLoadMonitors(vfs);
+    CHECK_EQ(installed.size(), size_t(2));
+    CHECK(!installed[0].old && installed[0].source == "Load Monitor" && installed[0].winner);
+    CHECK(installed[1].old && installed[1].source == "Old Monitor");
+    const auto folders = dg::loadMonitorFolders(nullptr, installed);
+    CHECK(std::find(folders.begin(), folders.end(), (dir / "a" / "F4SE" / "Plugins")) != folders.end());
+
+    // The package: the DLL and ini under Data\F4SE\Plugins, a zip and the notes; removed again.
+    fo4mx::fixtures::writeFile(dir / "app" / dg::kLoadMonitorDll, "dll");
+    fo4mx::fixtures::writeFile(dir / "app" / dg::kLoadMonitorIni, "[Monitor]");
+    const auto out = dir / "out";
+    const auto lp = dg::writeLoadMonitorPackage(dir / "app" / dg::kLoadMonitorDll, dir / "app" / dg::kLoadMonitorIni, out);
+    CHECK(lp.written);
+    CHECK(std::filesystem::exists(lp.folder / "Data" / "F4SE" / "Plugins" / dg::kLoadMonitorDll));
+    CHECK(std::filesystem::exists(lp.zip));
+    dg::removeLoadMonitorPackage(out);
+    CHECK(!std::filesystem::exists(out / dg::kLoadMonitorFolderName));
+    const auto missing = dg::writeLoadMonitorPackage(dir / "none.dll", dir / "none.ini", out);
+    CHECK(!missing.written && !missing.problem.empty());
+
+    // The display mode from Fallout4Prefs.ini.
+    fo4mx::fixtures::writeFile(dir / "full.ini", "[Display]\r\nbFull Screen=1\r\nbBorderless=0\r\n");
+    fo4mx::fixtures::writeFile(dir / "borderless.ini", "[Display]\nbFull Screen=1\nbBorderless=1\n");
+    CHECK_EQ(dg::exclusiveFullScreen(dir / "full.ini"), 1);
+    CHECK_EQ(dg::exclusiveFullScreen(dir / "borderless.ini"), 0);
+    CHECK_EQ(dg::exclusiveFullScreen(dir / "none.ini"), -1);
+
+    // Load times go to the build exported last before them; the typical (median) time is shown.
+    const std::time_t first = dg::loadTimeWhen("2026-12-10 10:00:00"), second = dg::loadTimeWhen("2026-12-12 10:00:00");
+    CHECK(first > 0 && second > first);
+    std::vector<LoadTime> times;
+    auto add = [&](const char* when, const char* kind, long long ms) {
+        LoadTime t;
+        t.when = when;
+        t.kind = kind;
+        t.ms = ms;
+        times.push_back(t);
+    };
+    add("2026-12-09 09:00:00", "start-up", 1000); // before any build: not counted
+    add("2026-12-10 11:00:00", "start-up", 60000);
+    add("2026-12-10 12:00:00", "start-up", 70000);
+    add("2026-12-10 13:00:00", "start-up", 80000);
+    add("2026-12-11 11:00:00", "save", 20000);
+    add("2026-12-12 11:00:00", "start-up", 50000);
+    add("2026-12-12 11:05:00", "save failed", 5000);
+    const auto per = dg::loadTimesPerBuild({first, second}, times);
+    CHECK_EQ(per.size(), size_t(2));
+    CHECK_EQ(per[0].startups, size_t(3));
+    CHECK_EQ(per[0].startupMs, 70000LL);
+    CHECK_EQ(per[0].saves, size_t(1));
+    CHECK_EQ(per[0].saveMs, 20000LL);
+    CHECK_EQ(per[1].startups, size_t(1));
+    CHECK_EQ(per[1].saves, size_t(0));
+    CHECK_EQ(dg::loadTimeWhen("not a time"), std::time_t(0));
+    std::filesystem::remove_all(dir);
 }

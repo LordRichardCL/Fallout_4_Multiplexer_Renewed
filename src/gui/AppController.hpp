@@ -1,4 +1,6 @@
 #pragma once
+
+#include "diagnostics/LoadMonitorLog.hpp"
 #include <QElapsedTimer>
 #include <optional>
 #include <QTimer>
@@ -122,6 +124,9 @@ public:
     std::filesystem::path latestExportFolder() const;
     // Where the saves are, for the backup before Apply to Game and Switch Back (the scanned install, else read).
     std::optional<fo4mx::ResolvedInstall> currentInstall() const;
+    // The Load Monitor DLLs the scanned mods install (empty before a scan), and the folders its logs can be in.
+    std::vector<fo4mx::diagnostics::InstalledLoadMonitor> installedLoadMonitors() const;
+    std::vector<std::filesystem::path> loadMonitorFolders() const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;

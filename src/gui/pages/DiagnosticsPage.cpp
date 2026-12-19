@@ -1,6 +1,7 @@
 #include "pages/DiagnosticsPage.hpp"
 
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/CrashLog.hpp"
 #include <functional>
 #include "diagnostics/PapyrusLog.hpp"
@@ -19,6 +20,7 @@
 #include "engine/CompilationEngine.hpp"
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
+#include <QApplication>
 #include <QDialog>
 #include <QFileInfo>
 #include <QHBoxLayout>
@@ -94,6 +96,11 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                       "deleted references and navmeshes, precombined meshes and previs files that are not installed, "
                       "previs files read with another plugin's master list (objects vanish or pop in), and precombines "
                       "made stale by a later plugin (objects float or double up).");
+    auto* loadLog = makeButton("Read Load Monitor Log", nullptr, "diagnostics");
+    loadLog->setObjectName("readLoadMonitorLog");
+    loadLog->setToolTip("Reads the newest MultiplexerLoadMonitor.log: how the session ended, the stages with their "
+                        "times, the longest silences with what the threads were doing, memory warnings, and the mods "
+                        "behind the output plugins it names.");
     auto* crash = makeButton("Read Crash Log", nullptr, "warning");
     crash->setToolTip("Read the newest Buffout 4 crash log (Documents\\My Games\\Fallout4\\F4SE\\Crash-*.log) and "
                       "name the original mod behind every output plugin FormID it mentions");
@@ -151,7 +158,52 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "previs files, previs read with the wrong plugin's master list, precombines broken by a later mod. No build "
          "needed.",
          cells);
+    tool(2, 2, "diagnostics", theme::kBlue, "Loading is slow or hangs",
+         "Reads the Load Monitor's log: the stages, the longest silences and what the game was doing then, memory, "
+         "and how long start-up and save loads took.",
+         loadLog);
     l->addLayout(tools);
+
+    // The Load Monitor: installed or not, the 0.7 editions left behind, and its package.
+    QVBoxLayout* lm = nullptr;
+    auto* lmCard = makeSectionCard("diagnostics", "Load Monitor: watches loading, says where it stops", &lm);
+    lm->setSpacing(8);
+    loadMonitor_ = new QLabel;
+    loadMonitor_->setObjectName("loadMonitorStatus");
+    loadMonitor_->setWordWrap(true);
+    loadMonitor_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    lm->addWidget(loadMonitor_);
+    auto* lmButtons = new QHBoxLayout;
+    lmButtons->setSpacing(8);
+    auto* lmRead = makeButton("Read Log", nullptr, "diagnostics");
+    auto* lmPrepare = makeButton("Prepare Install Package", nullptr, "export");
+    lmPrepare->setObjectName("prepareLoadMonitor");
+    lmPrepare->setToolTip("Puts the Load Monitor, with a zip to install as a mod and install notes, in the output "
+                          "folder's \"Load Monitor\" folder, then opens it.");
+    auto* lmOld = makeButton("Remove Old Editions…", nullptr, "warning");
+    lmOld->setObjectName("removeOldLoadMonitors");
+    lmOld->setToolTip("Deletes the 0.7 editions (MultiplexerLoadMonitorMemory.dll and the others) the scanned mods "
+                      "still install: one of them would run instead of this one.");
+    auto* lmFolder = makeButton("Log Folder", nullptr, "folder");
+    lmFolder->setAccessibleName("Open Load Monitor Log Folder");
+    for (auto* b : {lmRead, lmPrepare, lmOld, lmFolder})
+        lmButtons->addWidget(b);
+    lmButtons->addStretch();
+    lm->addLayout(lmButtons);
+    l->addWidget(lmCard);
+    connect(loadLog, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
+    connect(lmRead, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
+    connect(lmPrepare, &QPushButton::clicked, this, [this] { prepareLoadMonitor(); });
+    connect(lmOld, &QPushButton::clicked, this, [this] { removeOldLoadMonitors(); });
+    connect(lmFolder, &QPushButton::clicked, this, [this] {
+        const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
+        const auto folders = app_->loadMonitorFolders();
+        const auto dir = !files.log.empty() ? files.log.parent_path()
+                         : folders.empty() ? std::filesystem::path{}
+                                           : folders.back();
+        if (!dir.empty())
+            QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(dir)));
+    });
 
     // The Diagnostic Recorder: its log, read into findings.
     QVBoxLayout* rec = nullptr;
@@ -828,6 +880,14 @@ void DiagnosticsPage::makeSupportBundle()
             in.crashReading = ss(text);
     }
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
+    {
+        const auto sources = dg::outputSourcesOf(in.packageRoot);
+        auto lm = dg::loadMonitorForBundle(app_->loadMonitorFolders(), &sources);
+        for (auto& f : lm.files)
+            in.extraFiles.push_back(std::move(f));
+        if (!lm.reading.empty())
+            in.readings.push_back({"load monitor.txt", std::move(lm.reading)});
+    }
     if (const auto* wc = app_->pipeline() ? app_->pipeline()->worldCheck() : nullptr) {
         in.readings.push_back({"cell check.txt", fo4mx::formatWorldCheck(*wc)});
         in.readings.push_back({"cell check.tsv", fo4mx::worldCheckTsv(*wc)});
@@ -970,6 +1030,136 @@ void DiagnosticsPage::open(const QString& file)
 void DiagnosticsPage::refresh()
 {
     showInstallStatus();
+    showLoadMonitorStatus();
+}
+
+void DiagnosticsPage::readLoadMonitorLog(QString file)
+{
+    const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
+    if (file.isEmpty()) {
+        file = files.log.empty()
+                   ? QFileDialog::getOpenFileName(this, "Open a Load Monitor log",
+                                                  toQString(fo4mx::platform::fallout4DocumentsDir() / "F4SE"),
+                                                  "Load Monitor logs (*.log)")
+                   : toQString(files.log);
+        if (file.isEmpty())
+            return;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto sources = dg::outputSourcesOf(packageRoot());
+    const auto text = dg::loadMonitorReadingOf(toPath(file), &sources, files.loadTimes);
+    QApplication::restoreOverrideCursor();
+    showReading("Load Monitor log", file, qs(text), "Load Monitor logs (*.log)",
+                [this](const QString& f) { readLoadMonitorLog(f); });
+}
+
+void DiagnosticsPage::showLoadMonitorStatus()
+{
+    if (!loadMonitor_)
+        return;
+    const auto installed = app_->installedLoadMonitors();
+    QStringList lines;
+    bool current = false;
+    QStringList old;
+    for (const auto& m : installed) {
+        if (!m.winner)
+            continue;
+        if (m.old)
+            old << qs(m.dll) + " (" + qs(m.source) + ")";
+        else {
+            current = true;
+            lines << QString("<b>Installed:</b> %1, from %2.").arg(qs(m.dll).toHtmlEscaped(), qs(m.source).toHtmlEscaped());
+        }
+    }
+    if (!app_->pipeline() || !app_->pipeline()->scanned())
+        lines << "<b>Installed:</b> run Scan to see whether your mods install it.";
+    else if (!current)
+        lines << "<b>Not installed.</b> Prepare Install Package puts it, ready to install as a mod, in the output "
+                 "folder (or turn it on in Settings to ship it with each export).";
+    if (!old.isEmpty())
+        lines << QString("<span style=\"color:#e0a040\"><b>Old editions installed:</b> %1. One of them runs "
+                         "instead of this one: Remove Old Editions…, or remove them in your mod manager.</span>")
+                     .arg(old.join(", ").toHtmlEscaped());
+    const int full = dg::exclusiveFullScreen(fo4mx::platform::fallout4DocumentsDir() / "Fallout4Prefs.ini");
+    if (full >= 0)
+        lines << (full == 1 ? QString("<b>Display:</b> exclusive full screen, so its overlay is drawn in the game's "
+                                      "picture.")
+                            : QString("<b>Display:</b> windowed or borderless, so its overlay is a small window on "
+                                      "top of the game."));
+    const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
+    if (!files.loadTimes.empty()) {
+        const auto times = dg::readLoadTimes(files.loadTimes);
+        const fo4mx::loadmon::LoadTime *startup = nullptr, *save = nullptr;
+        for (auto it = times.rbegin(); it != times.rend() && (!startup || !save); ++it) {
+            if (!startup && it->kind == "start-up")
+                startup = &*it;
+            if (!save && it->kind == "save")
+                save = &*it;
+        }
+        QStringList t;
+        if (startup)
+            t << "start-up " + qs(fo4mx::loadmon::duration(startup->ms)) + " (" + qs(startup->when) + ")";
+        if (save)
+            t << "save " + qs(fo4mx::loadmon::duration(save->ms)) + " (" + qs(save->when) + ")";
+        if (!t.isEmpty())
+            lines << "<b>Last load times:</b> " + t.join("; ").toHtmlEscaped() + ".";
+    }
+    if (!files.log.empty())
+        lines << "<b>Newest log:</b> " + toQString(files.log).toHtmlEscaped();
+    loadMonitor_->setText(lines.join("<br>"));
+}
+
+void DiagnosticsPage::prepareLoadMonitor()
+{
+    const auto& cfg = app_->config();
+    const auto root = app_->outputLocation().root;
+    if (root.empty()) {
+        QMessageBox::information(this, "Load Monitor", "Choose the output folder in Settings first.");
+        return;
+    }
+    const auto lp = dg::writeLoadMonitorPackage(cfg.loadMonitorDll, cfg.loadMonitorIni, root);
+    if (!lp.written) {
+        QMessageBox::warning(this, "Load Monitor", "The Load Monitor was not prepared: " + qs(lp.problem));
+        return;
+    }
+    QMessageBox::information(this, "Load Monitor",
+                             "Ready to install: " + toQString(lp.zip) + "\n\n" + qs(dg::loadMonitorInstructions()));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(lp.folder)));
+}
+
+void DiagnosticsPage::removeOldLoadMonitors()
+{
+    std::vector<dg::InstalledLoadMonitor> old;
+    for (const auto& m : app_->installedLoadMonitors())
+        if (m.old)
+            old.push_back(m);
+    if (old.empty()) {
+        QMessageBox::information(this, "Load Monitor",
+                                 app_->pipeline() && app_->pipeline()->scanned()
+                                     ? "No old editions are installed."
+                                     : "Run Scan first: it finds the old editions your mods install.");
+        return;
+    }
+    QStringList list;
+    for (const auto& m : old)
+        list << toQString(m.file);
+    if (QMessageBox::question(this, "Remove old Load Monitor editions",
+                              "Delete these files (and their .ini beside them)?\n\n" + list.join("\n") +
+                                  "\n\nRun Scan again afterwards.") != QMessageBox::Yes)
+        return;
+    QStringList failed;
+    for (const auto& m : old) {
+        std::error_code ec;
+        std::filesystem::remove(m.file, ec);
+        if (ec)
+            failed << toQString(m.file) + ": " + qs(ec.message());
+        auto ini = m.file;
+        ini.replace_extension(".ini");
+        std::filesystem::remove(ini, ec);
+    }
+    if (!failed.isEmpty())
+        QMessageBox::warning(this, "Load Monitor", "Not removed:\n" + failed.join("\n"));
+    showLoadMonitorStatus();
 }
 
 void DiagnosticsPage::showInstallStatus()

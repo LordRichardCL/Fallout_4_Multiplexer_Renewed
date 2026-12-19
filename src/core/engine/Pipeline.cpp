@@ -22,6 +22,7 @@
 #include "util/FileTransaction.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
+#include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/MemoryCheck.hpp"
 
@@ -2556,6 +2557,18 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
         } else {
             diagnostics::removeRecorderPackage(base);
         }
+        if (config_.loadMonitorPackage) {
+            const auto lp = diagnostics::writeLoadMonitorPackage(config_.loadMonitorDll, config_.loadMonitorIni, base);
+            if (lp.written) {
+                result.loadMonitorFolder = lp.folder;
+                spdlog::info("Load Monitor ready to install: {}", pathToUtf8(lp.zip));
+            } else {
+                result.loadMonitorProblem = lp.problem;
+                spdlog::warn("Load Monitor not prepared: {}", lp.problem);
+            }
+        } else {
+            diagnostics::removeLoadMonitorPackage(base);
+        }
     }
     // The guide to switching over to this build, beside the package.
     try {
@@ -2863,7 +2876,7 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
     const auto& install = session_->install;
     std::error_code ec;
     const bool f4se = std::filesystem::exists(install.gamePath / "f4se_loader.exe", ec);
-    if (config_.f4seArchiveLoader || config_.diagnosticRecorder)
+    if (config_.f4seArchiveLoader || config_.diagnosticRecorder || config_.loadMonitorPackage)
         add(f4se ? S::Pass : S::Fail, "F4SE",
             f4se ? std::string("Installed: start the game through f4se_loader.exe or your mod manager's F4SE entry.")
                  : std::string("Not found in the game folder, but the F4SE archive loader or the Diagnostic Recorder "
@@ -2873,6 +2886,11 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
             exported_->recorderFolder.empty()
                 ? "Not prepared: " + exported_->recorderProblem
                 : "Ready to install: " + pathToUtf8(exported_->recorderFolder) + ".");
+    if (config_.loadMonitorPackage && exported_)
+        add(exported_->loadMonitorFolder.empty() ? S::Warn : S::Pass, "Load Monitor",
+            exported_->loadMonitorFolder.empty()
+                ? "Not prepared: " + exported_->loadMonitorProblem
+                : "Ready to install: " + pathToUtf8(exported_->loadMonitorFolder) + ".");
     bool buffout = false;
     for (const char* dll : {"f4se\\plugins\\buffout4.dll", "f4se\\plugins\\crashlogger.dll"})
         buffout |= session_->vfs.find(dll) != nullptr || session_->assets.find(dll) != nullptr;

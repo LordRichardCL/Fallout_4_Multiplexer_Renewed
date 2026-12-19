@@ -279,6 +279,18 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         "\"Multiplexer Output\\Diagnostic Recorder\" (beside the package, never inside it); install that zip as a mod "
         "to use it. Its logs: Documents\\My Games\\Fallout4\\F4SE\\MultiplexerDiagnosticRecorder.",
         {recorder_}));
+    loadMonitor_ = new ToggleSwitch("Prepare the Load Monitor (optional F4SE plugin) with each export");
+    dl->addWidget(makeOptionRow(
+        "Prepare the Load Monitor with each export",
+        "An optional F4SE plugin that shows what the game is loading, and says where it is when loading stops.",
+        "MultiplexerLoadMonitor.dll watches the files the game opens while it starts and loads a save, shows them in "
+        "a small window (or in the game's picture in exclusive full screen), and writes a log when loading goes "
+        "quiet: the last files, what the threads are doing and the memory in use. It also writes how long each "
+        "start-up and save load took, so the Build History can show load times per build. It changes no plugin, "
+        "save or game data. Export puts it, with a zip and install notes, in \"Multiplexer Output\\Load Monitor\" "
+        "(beside the package, never inside it). Diagnostics reads its log; its card there also prepares it on "
+        "demand.",
+        {loadMonitor_}));
 
     QVBoxLayout* ll = nullptr;
     l->addWidget(makeSectionCard("assets", "Archives", &ll));
@@ -377,7 +389,7 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     connect(language_, &QComboBox::currentTextChanged, this, [this] { store(); });
     connect(runtime_, &QComboBox::currentIndexChanged, this, [this] { store(); });
     connect(excluded_, &QPlainTextEdit::textChanged, this, [this] { store(); });
-    for (auto* c : {creationClub_, allTypes_, recorder_, archiveLoader_, previewInactive_})
+    for (auto* c : {creationClub_, allTypes_, recorder_, loadMonitor_, archiveLoader_, previewInactive_})
         connect(c, &QCheckBox::toggled, this, [this] { store(); });
     connect(threads_, &QSpinBox::valueChanged, this, [this] { store(); });
     connect(setupBtn, &QPushButton::clicked, this, [this] {
@@ -538,6 +550,7 @@ void SettingsPage::load()
         excluded_->setPlainText(app_->excludedPlugins().join("\n"));
     creationClub_->setChecked(c.analysis.compileCreationClub);
     recorder_->setChecked(c.diagnosticRecorder);
+    loadMonitor_->setChecked(c.loadMonitorPackage);
     archiveLoader_->setChecked(c.f4seArchiveLoader);
     allTypes_->setChecked(c.conflicts.analyseAllRecordTypes);
     previewInactive_->setChecked(c.scan.previewInactive);
@@ -580,6 +593,7 @@ void SettingsPage::store()
     c.analysis.excludedPlugins = excludedFrom(excluded_->toPlainText());
     c.analysis.compileCreationClub = creationClub_->isChecked();
     c.diagnosticRecorder = recorder_->isChecked();
+    c.loadMonitorPackage = loadMonitor_->isChecked();
     c.f4seArchiveLoader = archiveLoader_->isChecked();
     c.conflicts.analyseAllRecordTypes = allTypes_->isChecked();
     c.scan.previewInactive = previewInactive_->isChecked();

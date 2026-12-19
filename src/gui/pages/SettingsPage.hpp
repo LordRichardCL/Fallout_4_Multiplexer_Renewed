@@ -46,6 +46,7 @@ private:
     QCheckBox* autoPreCheck_ = nullptr;
     QCheckBox* notifyDone_ = nullptr;
     QCheckBox* recorder_;
+    QCheckBox* loadMonitor_ = nullptr;
     QCheckBox* archiveLoader_;
     QSpinBox* threads_;
     QLineEdit* database_;
