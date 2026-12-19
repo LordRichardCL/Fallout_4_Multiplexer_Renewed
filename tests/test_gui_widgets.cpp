@@ -6,6 +6,7 @@
 #include "Format.hpp"
 #include "MainWindow.hpp"
 #include "SetupDialog.hpp"
+#include "pages/SettingsPage.hpp"
 #include "pages/DiagnosticsPage.hpp"
 #include "pages/ConflictsPage.hpp"
 #include "pages/DashboardPage.hpp"
@@ -1227,6 +1228,28 @@ private slots:
         QVERIFY(app_->newerRelease().tag.isEmpty());
         for (const char* k : {"updates/newerTag", "updates/newerUrl", "updates/newerName", "updates/skipped"})
             s.remove(k);
+    }
+
+    // Text size: the sizes in a style sheet scale, and Settings stores the choice (shown after a restart).
+    void text_size_scales_the_style_sheet()
+    {
+        QCOMPARE(gui::theme::scaled("QWidget { font-size: 10pt; } #T { font-size:12.5pt; }", 1.3),
+                 QString("QWidget { font-size: 13pt; } #T { font-size:16.3pt; }"));
+        QCOMPARE(gui::theme::scaled("padding: 4px; font-size: 9pt;", 1.0), QString("padding: 4px; font-size: 9pt;"));
+        QSettings().remove("appearance/textScale");
+        QCOMPARE(gui::theme::textScale(), 1.0);
+        auto* settings = window_->findChild<gui::SettingsPage*>();
+        QVERIFY(settings);
+        auto* size = settings->findChild<QComboBox*>("textSize");
+        QVERIFY(size);
+        size->setCurrentIndex(2);
+        QCOMPARE(gui::theme::textScale(), 1.3);
+        auto* note = settings->findChild<QLabel*>("textSizeNote");
+        QVERIFY(note && note->text().contains("restart"));
+        size->setCurrentIndex(0);
+        QCOMPARE(gui::theme::textScale(), 1.0);
+        QVERIFY(note->text().isEmpty());
+        QSettings().remove("appearance/textScale");
     }
 
     // The Conflicts page's plugin filter is a search: typing part of a name (anywhere in it, any case) suggests

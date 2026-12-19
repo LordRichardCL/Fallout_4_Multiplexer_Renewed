@@ -2,6 +2,7 @@
 
 #include "Format.hpp"
 #include "SetupDialog.hpp"
+#include "Theme.hpp"
 #include "widgets/BuildsDialog.hpp"
 #include "widgets/Widgets.hpp"
 
@@ -10,6 +11,7 @@
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
 
+#include <cmath>
 #include <QButtonGroup>
 #include <QCheckBox>
 #include <QComboBox>
@@ -302,6 +304,37 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         connect(xEdit_, &QLineEdit::textChanged, this, [this](const QString& t) {
             if (!loading_)
                 app_->setXEditPath(t);
+        });
+    }
+
+    QVBoxLayout* apl = nullptr;
+    l->addWidget(makeSectionCard("settings", "Appearance", &apl));
+    {
+        auto* size = new QComboBox;
+        size->setObjectName("textSize");
+        size->addItem("Normal", 1.0);
+        size->addItem("Larger", 1.15);
+        size->addItem("Largest", 1.3);
+        const double now = theme::textScale();
+        int best = 0;
+        for (int i = 1; i < size->count(); ++i)
+            if (std::abs(size->itemData(i).toDouble() - now) < std::abs(size->itemData(best).toDouble() - now))
+                best = i;
+        size->setCurrentIndex(best);
+        auto* note = new QLabel;
+        note->setObjectName("textSizeNote");
+        note->setWordWrap(true);
+        apl->addWidget(makeOptionRow("Text size", "How large the app's text is. Shows the next time the app starts.",
+                                     "Every page's text, tables and the log are drawn this much larger. Use it on a "
+                                     "high-resolution screen, or if the text is hard to read.",
+                                     {size}));
+        apl->addWidget(note);
+        connect(size, &QComboBox::currentIndexChanged, this, [size, note, now](int) {
+            const double v = size->currentData().toDouble();
+            theme::setTextScale(v);
+            note->setText(std::abs(v - now) < 0.001 ? QString()
+                                                    : QString("Text size %1: restart the app to see it.")
+                                                          .arg(size->currentText().toLower()));
         });
     }
 

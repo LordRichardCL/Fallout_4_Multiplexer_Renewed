@@ -266,7 +266,7 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
     log_ = new QPlainTextEdit;
     log_->setReadOnly(true);
     log_->setMaximumBlockCount(5000);
-    log_->setStyleSheet("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt;");
+    log_->setStyleSheet(theme::scaled("font-family: Consolas, 'Cascadia Mono', monospace; font-size: 9pt;"));
     logDock_->setWidget(log_);
     addDockWidget(Qt::BottomDockWidgetArea, logDock_);
     logDock_->hide();

@@ -511,7 +511,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     };
     auto arrow = [&] {
         auto* a = new QLabel("→");
-        a->setStyleSheet("color:#3ddc84; font-size:15pt;");
+        a->setStyleSheet(theme::scaled("color:#3ddc84; font-size:15pt;"));
         flow->addWidget(a);
     };
     number(compiledN_, "plugins compiled");
@@ -679,13 +679,13 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             return;
         const auto r = p->readiness(fo4mx::diagnostics::newestSave());
         using S = fo4mx::Pipeline::ReadinessItem::State;
-        QString html = QString("<p style='font-size:12pt'><b>%1</b></p><table cellspacing='0' cellpadding='5'>")
+        QString html = theme::scaled("<p style='font-size:12pt'><b>%1</b></p><table cellspacing='0' cellpadding='5'>")
                            .arg(r.ready() ? "Ready to test." : "Not ready yet: fix what is marked ✗ first.");
         for (const auto& i : r.items) {
             const QString mark = i.state == S::Pass   ? "<span style='color:#3ddc84'>✓</span>"
                                  : i.state == S::Warn ? "<span style='color:#f2c94c'>!</span>"
                                                       : "<span style='color:#ff6b6b'>✗</span>";
-            html += QString("<tr><td valign='top' style='font-size:12pt'>%1</td><td valign='top'><b>%2</b></td>"
+            html += theme::scaled("<tr><td valign='top' style='font-size:12pt'>%1</td><td valign='top'><b>%2</b></td>"
                             "<td valign='top'>%3</td></tr>")
                         .arg(mark, QString::fromStdString(i.title).toHtmlEscaped(),
                              QString::fromStdString(i.detail).toHtmlEscaped());

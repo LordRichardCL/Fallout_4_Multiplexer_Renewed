@@ -23,6 +23,13 @@ inline const QColor kYellow{0xf5, 0xc5, 0x42};
 inline const QColor kBlue{0x5c, 0xb8, 0xff};
 
 void apply(QApplication& app);
+// Text size (Settings -> Appearance): 1.0, 1.15 or 1.3 times the usual; read at start-up, so a change shows after
+// a restart.
+double textScale();
+void setTextScale(double scale);
+// A style sheet (or HTML) with each "<N>pt" size multiplied by textScale().
+QString scaled(const QString& styleSheet);
+QString scaled(const QString& styleSheet, double scale);
 QIcon appIcon();
 // Background tint for a status keyword (Winning, Replaced, Error, ...); invalid colour when none.
 QColor statusTint(const QString& status);

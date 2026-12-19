@@ -4,6 +4,8 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPalette>
+#include <QRegularExpression>
+#include <QSettings>
 #include <QPixmap>
 #include <QStyleFactory>
 
@@ -140,8 +142,40 @@ void apply(QApplication& app)
     p.setColor(QPalette::Disabled, QPalette::Text, QColor(0x5a, 0x6a, 0x62));
     p.setColor(QPalette::Disabled, QPalette::ButtonText, QColor(0x5a, 0x6a, 0x62));
     app.setPalette(p);
-    app.setStyleSheet(kStyleSheet);
+    app.setStyleSheet(scaled(QString::fromUtf8(kStyleSheet)));
     app.setWindowIcon(appIcon());
+}
+
+double textScale()
+{
+    const double v = QSettings().value("appearance/textScale", 1.0).toDouble();
+    return v >= 0.99 && v <= 1.61 ? v : 1.0;
+}
+
+void setTextScale(double scale)
+{
+    QSettings().setValue("appearance/textScale", scale);
+}
+
+QString scaled(const QString& styleSheet, double scale)
+{
+    if (scale > 0.999 && scale < 1.001)
+        return styleSheet;
+    static const QRegularExpression size(QStringLiteral("(\\d+(?:\\.\\d+)?)pt\\b"));
+    QString out;
+    qsizetype last = 0;
+    for (auto it = size.globalMatch(styleSheet); it.hasNext();) {
+        const auto m = it.next();
+        out += styleSheet.mid(last, m.capturedStart() - last);
+        out += QString::number(qRound(m.captured(1).toDouble() * scale * 10) / 10.0) + "pt";
+        last = m.capturedEnd();
+    }
+    return out + styleSheet.mid(last);
+}
+
+QString scaled(const QString& styleSheet)
+{
+    return scaled(styleSheet, textScale());
 }
 
 QIcon appIcon()

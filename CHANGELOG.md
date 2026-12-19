@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Text size.** Settings → Appearance → *Text size*: Normal, Larger (1.15 times) or Largest (1.3 times), for every page's text, the tables and the log; it shows the next time the app starts. The User Guide also lists the keyboard shortcuts (Ctrl+K, Ctrl+1 to Ctrl+9, F1).
+  *Tested:* a new GUI test: the sizes in a style sheet scale (whole and decimal sizes; other values untouched; Normal leaves the sheet as it is), and Settings stores the choice and says a restart shows it; full core and GUI suites. Not yet looked at in the app at Largest.
+
 - **Load Monitor: the cell being loaded is named.** The game's opens of loose precombined meshes (`Meshes\Precombined\<plugin>\<cell>_…_OC.nif`) and previs files (`Vis\<plugin>\<cell>.uvd`), which the monitor already logged, are now read as cells: a silence right after one says *Cell: 0001A2B3 of SomeMod.esp (its precombined meshes, loose files)* with how to find it in xEdit, and the reading lists the cells with loose precombine or previs files by plugin and the last one opened. Files inside archives are not seen by the monitor, so only loose ones are named.
   *Tested:* a new test: paths read as a plugin and cell (mixed slashes, an .esm with a space; a file outside a plugin folder, a wrong extension and another folder are not), a log with three meshes of one cell and a previs file of another, the silence named after the last mesh, and the summary; the reading of a sample log checked through `fo4mx load-log`; full core and GUI suites.
 

@@ -295,9 +295,9 @@ void BuildStatusBanner::setStatus(const QString& status, const QString& detail, 
         symbol = "✖", color = theme::kRed, text = "Update Build Needed";
     icon_->setText(symbol);
     // Sizes go through the style sheet: the application sheet would override setFont().
-    icon_->setStyleSheet(QString("color:%1; font-size:26pt; font-weight:700;").arg(color.name()));
+    icon_->setStyleSheet(theme::scaled(QString("color:%1; font-size:26pt; font-weight:700;").arg(color.name())));
     title_->setText(text);
-    title_->setStyleSheet(QString("color:%1; font-size:15pt; font-weight:600;").arg(color.name()));
+    title_->setStyleSheet(theme::scaled(QString("color:%1; font-size:15pt; font-weight:600;").arg(color.name())));
     detail_->setText(detail);
     counts_->setText(counts.join("   ·   "));
     counts_->setVisible(!counts.isEmpty());
