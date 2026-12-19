@@ -41,6 +41,9 @@
 #include <QDesktopServices>
 #include <QFile>
 #include <QFileDialog>
+#include <QProcess>
+
+#include <spdlog/spdlog.h>
 #include <QHeaderView>
 #include <QLabel>
 #include <QMessageBox>
@@ -218,6 +221,41 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         if (!dir.empty())
             QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(dir)));
     });
+
+    // xEdit: a second opinion on the build's plugins.
+    QVBoxLayout* xe = nullptr;
+    auto* xeCard = makeSectionCard("validation", "xEdit: a second check of the build", &xe);
+    xe->setSpacing(8);
+    xEdit_ = new QLabel;
+    xEdit_->setObjectName("xEditStatus");
+    xEdit_->setWordWrap(true);
+    xEdit_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    xe->addWidget(xEdit_);
+    auto* xeButtons = new QHBoxLayout;
+    xeButtons->setSpacing(8);
+    auto* xeStart = makeButton("Start xEdit", nullptr, "play");
+    xeStart->setObjectName("startXEdit");
+    xeStart->setToolTip("Starts xEdit (FO4Edit) the way your mod manager needs: through Mod Organizer 2 when you "
+                        "use it, so xEdit sees the output mod.");
+    auto* xeRead = makeButton("Read xEdit Log", nullptr, "diagnostics");
+    xeRead->setObjectName("readXEditLog");
+    xeRead->setToolTip("Reads FO4Edit_log.txt (written when xEdit closes), or a text file with xEdit's messages: the "
+                       "Check for Errors results counted by kind and plugin, with the mod behind every output record.");
+    for (auto* b : {xeStart, xeRead})
+        xeButtons->addWidget(b);
+    auto* xeHow = makeSectionTitle(
+        "How to check",
+        "Export, install the output mod and switch it on, then Start xEdit. In its plugin list keep everything "
+        "ticked and press OK. When the Messages tab says \"Background Loader: finished\", select the output plugins "
+        "(Dummy_Plugin_*.esp and Multiplexer_Patch.esp), right-click, Check for Errors, and wait for \"All Done\". "
+        "Close xEdit without saving anything, then Read xEdit Log. An error the original mod has too (check its "
+        "plugin the same way) is the mod's own, not the build's.");
+    xeButtons->addSpacing(8);
+    xeButtons->addWidget(xeHow, 1);
+    xe->addLayout(xeButtons);
+    l->addWidget(xeCard);
+    connect(xeStart, &QPushButton::clicked, this, [this] { startXEdit(); });
+    connect(xeRead, &QPushButton::clicked, this, [this] { readXEditLog({}); });
 
     // The Diagnostic Recorder: its log, read into findings.
     QVBoxLayout* rec = nullptr;
@@ -902,6 +940,8 @@ void DiagnosticsPage::makeSupportBundle()
         if (!lm.reading.empty())
             in.readings.push_back({"load monitor.txt", std::move(lm.reading)});
     }
+    if (const auto xlog = dg::newestXEditLog(app_->xEditPrograms()); !xlog.empty())
+        in.readings.push_back({"xedit check.txt", ss(xEditReading(toQString(xlog)))});
     if (!app_->busy() && app_->pipeline() && app_->pipeline()->scanned())
         in.readings.push_back({"recommendations.txt", fo4mx::formatRecommendations(app_->recommendations())});
     if (const auto* wc = app_->pipeline() ? app_->pipeline()->worldCheck() : nullptr) {
@@ -1047,6 +1087,83 @@ void DiagnosticsPage::refresh()
 {
     showInstallStatus();
     showLoadMonitorStatus();
+    showXEditStatus();
+}
+
+void DiagnosticsPage::showXEditStatus()
+{
+    const auto programs = app_->xEditPrograms();
+    if (programs.empty()) {
+        xEdit_->setText("xEdit (FO4Edit) was not found. Install it from its Nexus Mods page (\"FO4Edit\"); with Mod "
+                        "Organizer 2 add it to MO2's executables, or set its path in Settings → Diagnostics.");
+        return;
+    }
+    const auto install = app_->currentInstall();
+    const auto launch = dg::xEditLaunch(programs.front(), install ? &*install : nullptr);
+    QString text = QString("Found: %1 (%2).").arg(toQString(programs.front().exe), qs(programs.front().from));
+    if (!launch.note.empty())
+        text += " " + qs(launch.note);
+    if (const auto log = dg::newestXEditLog(programs); !log.empty())
+        text += QString(" Its log: %1.").arg(toQString(log));
+    xEdit_->setText(text);
+}
+
+void DiagnosticsPage::startXEdit()
+{
+    const auto programs = app_->xEditPrograms();
+    if (programs.empty()) {
+        QMessageBox::information(this, "xEdit", xEdit_->text());
+        return;
+    }
+    const auto install = app_->currentInstall();
+    const auto launch = dg::xEditLaunch(programs.front(), install ? &*install : nullptr);
+    if (launch.program.empty()) {
+        QMessageBox::information(this, "xEdit", qs(launch.note));
+        return;
+    }
+    QStringList args;
+    for (const auto& a : launch.args)
+        args << qs(a);
+    if (!QProcess::startDetached(toQString(launch.program), args, toQString(launch.workingDir)))
+        QMessageBox::warning(this, "xEdit", QString("%1 could not be started.").arg(toQString(launch.program)));
+    else
+        spdlog::info("Started xEdit: {}", fo4mx::pathToUtf8(launch.program));
+}
+
+QString DiagnosticsPage::xEditReading(const QString& file) const
+{
+    QFile in(file);
+    if (!in.open(QIODevice::ReadOnly))
+        return QString("%1 could not be read.").arg(file);
+    const QByteArray bytes = in.readAll();
+    std::vector<fo4mx::FormMapping> map;
+    std::string note = "No Multiplexer build found: errors are shown without the mods behind them.";
+    if (const auto root = packageRoot(); !root.empty())
+        for (const auto& dir : {root / "Data", root})
+            if (const auto formMap = dir / "Multiplexer_FormMap.tsv"; std::filesystem::exists(formMap)) {
+                map = fo4mx::CompilationEngine::readFormMap(formMap);
+                note = "Read against the build in " + fo4mx::pathToUtf8(root) + ".";
+                break;
+            }
+    const auto check = dg::readXEditCheck(std::string_view(bytes.constData(), size_t(bytes.size())), map);
+    return qs(note + "\n\n" + dg::formatXEditCheck(check));
+}
+
+void DiagnosticsPage::readXEditLog(QString file)
+{
+    if (file.isEmpty()) {
+        const auto programs = app_->xEditPrograms();
+        const auto log = dg::newestXEditLog(programs);
+        file = !log.empty() ? toQString(log)
+                            : QFileDialog::getOpenFileName(this, "Open xEdit's log or saved messages",
+                                                           programs.empty() ? QString()
+                                                                            : toQString(programs.front().exe.parent_path()),
+                                                           "Text files (*.txt *.log)");
+        if (file.isEmpty())
+            return;
+    }
+    showReading("xEdit check", file, xEditReading(file), "Text files (*.txt *.log)",
+                [this](const QString& f) { readXEditLog(f); });
 }
 
 void DiagnosticsPage::readLoadMonitorLog(QString file)

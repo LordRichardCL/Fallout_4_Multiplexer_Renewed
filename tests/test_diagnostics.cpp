@@ -11,6 +11,10 @@
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
 #include "diagnostics/StartupRefs.hpp"
+#include "diagnostics/XEditCheck.hpp"
+#include "engine/CompilationEngine.hpp"
+#include "util/UpdateCheck.hpp"
+#include "vfs/GameInstall.hpp"
 #include "assets/AssetIndex.hpp"
 #include "util/Binary.hpp"
 
@@ -920,4 +924,129 @@ TEST(startup_quest_check_reads_the_console_output)
     CHECK_EQ(questConsoleId(q), std::string("02000801"));
     q.editorId = "Good_Name";
     CHECK_EQ(questConsoleId(q), std::string("Good_Name"));
+}
+
+
+// The update check: release tags read as versions (hotfixes count), the newest published release found in
+// GitHub's list (drafts and other tags ignored), and a newer one named only when it is newer.
+TEST(update_check_compares_release_tags)
+{
+    using namespace fo4mx::update;
+    CHECK(parseTag("v0.5.3-alpha") == (Version{0, 5, 3, 0}));
+    CHECK(parseTag("v0.5.3-alpha-hotfix2") == (Version{0, 5, 3, 2}));
+    CHECK(parseTag("0.10.0") == (Version{0, 10, 0, 0}));
+    CHECK(!parseTag("nightly"));
+    CHECK(!parseTag("v1.2"));
+    CHECK((Version{0, 5, 3, 1}) > (Version{0, 5, 3, 0}));
+    CHECK((Version{0, 10, 0, 0}) > (Version{0, 9, 9, 9}));
+    CHECK_EQ((Version{0, 5, 3, 2}).text(), std::string("0.5.3 hotfix 2"));
+    const std::string list = R"([
+        {"tag_name":"v0.7.0-alpha","name":"Draft","draft":true,"prerelease":true,"html_url":"d"},
+        {"tag_name":"v0.6.0-alpha","name":"0.6.0","draft":false,"prerelease":true,
+         "html_url":"https://github.com/x/y/releases/tag/v0.6.0-alpha","published_at":"2026-12-20T10:00:00Z"},
+        {"tag_name":"v0.5.3-alpha-hotfix1","draft":false,"prerelease":true,"html_url":"h"},
+        {"tag_name":"latest-build","draft":false,"html_url":"n"}])";
+    const auto newest = newestRelease(list);
+    CHECK(newest && newest->tag == "v0.6.0-alpha");
+    CHECK(newest && newest->prerelease && newest->published == "2026-12-20T10:00:00Z");
+    auto r = compare(list, Version{0, 5, 3, 0});
+    CHECK(r.checked && r.newer && r.newer->version == (Version{0, 6, 0, 0}));
+    r = compare(list, Version{0, 6, 0, 0});
+    CHECK(r.checked && !r.newer && r.latest);
+    r = compare("{\"message\":\"Not Found\"}", Version{0, 5, 3, 0});
+    CHECK(!r.checked && !r.error.empty());
+    CHECK(parseTag(FO4MX_VERSION).has_value()); // the program's own version reads as one
+    CHECK(releasesPage().find("/releases") != std::string::npos);
+}
+
+// xEdit: found in Mod Organizer 2's executables list and beside the game, started through MO2's portable
+// instance by its title, and its Check for Errors messages read with the mod behind each output record.
+TEST(xedit_found_started_and_its_check_read)
+{
+    const auto ini = std::string("[General]\ngamePath=@ByteArray(C:\\\\Games\\\\Fallout 4)\n\n[customExecutables]\n"
+                                 "1\\arguments=\n1\\binary=C:/Tools/FO4Edit/FO4Edit.exe\n1\\title=FO4Edit\n"
+                                 "2\\binary=C:/Games/Fallout 4/f4se_loader.exe\n2\\title=F4SE\nsize=2\n\n[Settings]\n"
+                                 "3\\binary=C:/Not/This.exe\n");
+    const auto exes = mo2Executables(ini);
+    CHECK_EQ(exes.size(), size_t(2));
+    CHECK(exes[0].first == "FO4Edit" && fo4mx::pathToUtf8(exes[0].second) == "C:/Tools/FO4Edit/FO4Edit.exe");
+    CHECK(isXEditName("C:/x/FO4Edit64.exe") && isXEditName("XEDIT.EXE") && !isXEditName("f4se_loader.exe"));
+
+    // An MO2 portable instance with xEdit in a folder of its own, listed by title.
+    auto root = tempDir("xedit_find");
+    const auto instance = root / "MO2";
+    const auto game = root / "Fallout 4";
+    std::filesystem::create_directories(instance / "tools" / "FO4Edit");
+    std::filesystem::create_directories(game / "Data");
+    writeFile(instance / "ModOrganizer.exe", "");
+    writeFile(instance / "tools" / "FO4Edit" / "FO4Edit.exe", "");
+    writeFile(game / "xEdit.exe", "");
+    writeFile(instance / "ModOrganizer.ini",
+              "[customExecutables]\n1\\binary=" + fo4mx::pathToUtf8(instance / "tools" / "FO4Edit" / "FO4Edit.exe") +
+                  "\n1\\title=FO4Edit 4.1\nsize=1\n");
+    fo4mx::ResolvedInstall install;
+    install.config.kind = fo4mx::InstallKind::ModOrganizer2;
+    install.config.mo2Path = instance;
+    install.gamePath = game;
+    const auto found = findXEdit(&install, {});
+    CHECK_EQ(found.size(), size_t(2));
+    CHECK(found[0].mo2Title == "FO4Edit 4.1" && found[0].from == "Mod Organizer 2");
+    CHECK(found[1].exe.filename() == "xEdit.exe");
+    auto launch = xEditLaunch(found[0], &install);
+    CHECK(launch.program.filename() == "ModOrganizer.exe");
+    CHECK(launch.args.size() == 1 && launch.args[0] == "moshortcut://:FO4Edit 4.1");
+    launch = xEditLaunch(found[1], &install); // not in MO2's list: cannot see the mods
+    CHECK(launch.program.empty() && launch.note.find("executables") != std::string::npos);
+    install.config.kind = fo4mx::InstallKind::Vortex;
+    launch = xEditLaunch(found[1], &install);
+    CHECK(launch.program == found[1].exe && launch.args == std::vector<std::string>{"-fo4"});
+    writeFile(instance / "tools" / "FO4Edit" / "FO4Edit_log.txt", "log");
+    CHECK(newestXEditLog(found).filename() == "FO4Edit_log.txt");
+
+    // The check: an output with an unresolved reference in its own record and a NULL one in an override, and
+    // a light output; a source mod's plugin with one error.
+    std::vector<fo4mx::FormMapping> map(2);
+    map[0].outputPlugin = "Dummy_Plugin_01.esp";
+    map[0].objectId = 0x000801;
+    map[0].sourcePlugin = "Guns.esp";
+    map[0].sourceObjectId = 0x000ABC;
+    map[0].editorId = "GunsRifle";
+    map[1].outputPlugin = "Dummy_Plugin_02.esp";
+    map[1].objectId = 0x805;
+    map[1].sourcePlugin = "Armor.esp";
+    map[1].sourceObjectId = 0x000123;
+    const std::string log = "[00:00] Background Loader: finished\n"
+                            "Checking for Errors in [0A] Dummy_Plugin_01.esp\n"
+                            "GunsRifle \"Rifle\" [WEAP:0A000801]\n"
+                            "    WEAP \\ KWDA - Keywords \\ #0 -> [0A00ABCD] < Error: Could not be resolved >\n"
+                            "ErrorSound [SNDR:0001F669]\n"
+                            "    SNDR \\ CNAM - Descriptor -> Found a NULL reference, expected: SNDD\n"
+                            "Done: Checking for Errors, Processed Records: 120, Errors found: 2, Elapsed Time: 00:01\n"
+                            "Checking for Errors in [FE:003] Dummy_Plugin_02.esp\n"
+                            "Vest [ARMO:FE003805]\n"
+                            "    ARMO \\ RNAM - Race -> [00013747] < Error: Could not be resolved >\n"
+                            "Done: Checking for Errors, Processed Records: 4, Errors found: 1, Elapsed Time: 00:00\n"
+                            "Checking for Errors in [0B] Guns.esp\n"
+                            "GunsRifle [WEAP:0B000ABC]\n"
+                            "    WEAP \\ KWDA - Keywords \\ #0 -> [0B00DDDD] < Error: Could not be resolved >\n"
+                            "Done: Checking for Errors, Processed Records: 9, Errors found: 1, Elapsed Time: 00:00\n";
+    const auto c = readXEditCheck(log, map);
+    CHECK(c.recognised);
+    CHECK_EQ(c.plugins.size(), size_t(3));
+    CHECK_EQ(c.reportedErrors, size_t(4));
+    CHECK_EQ(c.errors.size(), size_t(4));
+    CHECK_EQ(c.inOutputs, size_t(3));
+    CHECK_EQ(c.translated, size_t(2));
+    CHECK(c.errors[0].source == "Guns.esp" && c.errors[0].editorId == "GunsRifle" && c.errors[0].ownRecord);
+    CHECK(c.errors[0].field == "KWDA - Keywords \\ #0");
+    CHECK(!c.errors[1].ownRecord && c.errors[1].source.empty()); // an override of Fallout4.esm's record
+    CHECK(c.errors[2].source == "Armor.esp");                     // the light output, FE:003
+    CHECK(!c.errors[3].inOutput);
+    CHECK_EQ(c.byKind.at("[…] < Error: Could not be resolved >"), size_t(3));
+    CHECK_EQ(c.bySource.at("Guns.esp"), size_t(1));
+    const auto text = formatXEditCheck(c);
+    CHECK(text.find("4 errors, 3 in the build's output plugins (2 traced") != std::string::npos);
+    CHECK(text.find("From Guns.esp [WEAP:000ABC] GunsRifle") != std::string::npos);
+    CHECK(text.find("An override the output makes of another plugin's record.") != std::string::npos);
+    CHECK(formatXEditCheck(readXEditCheck("nothing here", map)).find("No \"Check for Errors\"") != std::string::npos);
 }

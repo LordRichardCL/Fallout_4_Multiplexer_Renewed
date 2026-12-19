@@ -67,6 +67,13 @@ private:
     void prepareLoadMonitor();
     void removeOldLoadMonitors();
     QLabel* loadMonitor_ = nullptr;
+    // xEdit as a second check: which copy is found and how it starts, starting it, and its Check for Errors
+    // messages read with the mod behind every output record.
+    void showXEditStatus();
+    void startXEdit();
+    void readXEditLog(QString file);
+    QString xEditReading(const QString& file) const;
+    QLabel* xEdit_ = nullptr;
     std::vector<std::filesystem::path> monitorFolders_; // cached for the check after the game closes
     int monitorPolls_ = 0;
     std::filesystem::path seenLog_;

@@ -897,6 +897,90 @@ AppController::ScanSummary AppController::scanSummary() const
     return out;
 }
 
+bool AppController::checkUpdatesAtStart() const
+{
+    return QSettings().value("updates/atStart", true).toBool();
+}
+
+void AppController::setCheckUpdatesAtStart(bool on)
+{
+    QSettings().setValue("updates/atStart", on);
+}
+
+void AppController::checkForUpdates(bool manual)
+{
+    if (updateRunning_)
+        return;
+    if (!manual) {
+        if (!checkUpdatesAtStart())
+            return;
+        const auto last = QSettings().value("updates/lastCheck").toDateTime();
+        if (last.isValid() && last.secsTo(QDateTime::currentDateTime()) < 20 * 3600)
+            return; // once a day is enough
+    }
+    updateRunning_ = true;
+    auto result = std::make_shared<fo4mx::update::Result>();
+    auto* thread = QThread::create([result] { *result = fo4mx::update::check(); });
+    connect(thread, &QThread::finished, this, [this, thread, result, manual] {
+        thread->deleteLater();
+        updateRunning_ = false;
+        update_ = *result;
+        QSettings s;
+        if (update_.checked) {
+            s.setValue("updates/lastCheck", QDateTime::currentDateTime());
+            if (update_.newer) {
+                s.setValue("updates/newerTag", qs(update_.newer->tag));
+                s.setValue("updates/newerUrl", qs(update_.newer->url));
+                s.setValue("updates/newerName", qs(update_.newer->name));
+                spdlog::info("Update check: {} is available (this is {})", update_.newer->tag, update_.current.text());
+            } else {
+                s.remove("updates/newerTag");
+                spdlog::info("Update check: {} is the newest release", update_.current.text());
+            }
+        } else {
+            spdlog::info("Update check: {}", update_.error);
+        }
+        emit updateChecked(manual);
+    });
+    thread->start();
+}
+
+AppController::NewerRelease AppController::newerRelease() const
+{
+    QSettings s;
+    NewerRelease r{s.value("updates/newerTag").toString(), s.value("updates/newerUrl").toString(),
+                   s.value("updates/newerName").toString()};
+    // Not when it is skipped, or this program is it already (updated since the check).
+    const auto v = fo4mx::update::parseTag(ss(r.tag));
+    if (r.tag.isEmpty() || r.tag == s.value("updates/skipped").toString() || !v ||
+        !(fo4mx::update::currentVersion() < *v))
+        return {};
+    if (r.url.isEmpty())
+        r.url = qs(fo4mx::update::releasesPage());
+    return r;
+}
+
+void AppController::skipRelease(const QString& tag)
+{
+    QSettings().setValue("updates/skipped", tag);
+}
+
+QString AppController::xEditPath() const
+{
+    return QSettings().value("tools/xEdit").toString();
+}
+
+void AppController::setXEditPath(const QString& path)
+{
+    QSettings().setValue("tools/xEdit", path.trimmed());
+}
+
+std::vector<fo4mx::diagnostics::XEditProgram> AppController::xEditPrograms() const
+{
+    const auto install = currentInstall();
+    return fo4mx::diagnostics::findXEdit(install ? &*install : nullptr, toPath(xEditPath()));
+}
+
 bool AppController::askBeforeScan() const
 {
     return QSettings().value("scan/askScope", true).toBool();

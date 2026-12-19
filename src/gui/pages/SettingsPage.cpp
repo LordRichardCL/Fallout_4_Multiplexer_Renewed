@@ -27,6 +27,7 @@
 #include <QPushButton>
 #include <QRadioButton>
 #include <QScrollArea>
+#include <QSettings>
 #include <QSpinBox>
 #include <QUrl>
 #include <QVBoxLayout>
@@ -292,6 +293,67 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         "demand.",
         {loadMonitor_}));
 
+    // xEdit, for the second check of a build (Diagnostics -> xEdit).
+    {
+        auto* xf = new QFormLayout;
+        xf->setContentsMargins(0, 0, 0, 0);
+        xf->addRow("xEdit (FO4Edit.exe)", pathRow(xEdit_, false, "Empty: found in Mod Organizer 2's executables or near the game"));
+        dl->addLayout(xf);
+        connect(xEdit_, &QLineEdit::textChanged, this, [this](const QString& t) {
+            if (!loading_)
+                app_->setXEditPath(t);
+        });
+    }
+
+    QVBoxLayout* ul = nullptr;
+    l->addWidget(makeSectionCard("refresh", "Updates", &ul));
+    checkUpdates_ = new ToggleSwitch("Check for a newer version when the app starts");
+    checkUpdates_->setObjectName("checkUpdatesAtStart");
+    auto* checkNow = makeButton("Check Now", "Secondary", "refresh");
+    checkNow->setObjectName("checkUpdatesNow");
+    auto* skip = skipRelease_ = makeButton("Skip This Version", "Secondary");
+    skip->setObjectName("skipRelease");
+    ul->addWidget(makeOptionRow(
+        "Check for a newer version when the app starts",
+        "At most once a day. The Dashboard says when one is out, with a link to its release page.",
+        "Asks GitHub for the list of releases of Fallout 4 Multiplexer Renewed (api.github.com) and compares the "
+        "newest with this version. Nothing about you, your PC or your mods is sent: only the app's name and version. "
+        "Nothing is downloaded or installed; the release page has the download. Windows only.",
+        {checkUpdates_}));
+    updateStatus_ = new QLabel;
+    updateStatus_->setObjectName("updateStatus");
+    updateStatus_->setWordWrap(true);
+    updateStatus_->setTextInteractionFlags(Qt::TextBrowserInteraction);
+    updateStatus_->setOpenExternalLinks(true);
+    auto* ub = new QHBoxLayout;
+    ub->addWidget(checkNow);
+    ub->addWidget(skip);
+    ub->addWidget(updateStatus_, 1);
+    ul->addLayout(ub);
+    connect(checkUpdates_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!loading_)
+            app_->setCheckUpdatesAtStart(on);
+    });
+    connect(checkNow, &QPushButton::clicked, this, [this, checkNow] {
+        checkNow->setEnabled(false);
+        updateStatus_->setText("Checking…");
+        app_->checkForUpdates(true);
+    });
+    connect(skip, &QPushButton::clicked, this, [this] {
+        const auto rel = app_->newerRelease();
+        if (rel.tag.isEmpty())
+            return;
+        app_->skipRelease(rel.tag);
+        showUpdateStatus();
+        updateStatus_->setText(QString("%1 skipped: the Dashboard no longer mentions it. A later release will be "
+                                       "shown again.")
+                                   .arg(rel.tag));
+    });
+    connect(app_, &AppController::updateChecked, this, [this, checkNow] {
+        checkNow->setEnabled(true);
+        showUpdateStatus();
+    });
+
     QVBoxLayout* ll = nullptr;
     l->addWidget(makeSectionCard("assets", "Archives", &ll));
     archiveLoader_ = new ToggleSwitch("Load compiled plugins' archives with the F4SE archive loader (requires F4SE)");
@@ -519,6 +581,35 @@ std::vector<std::string> excludedFrom(const QString& text)
 
 } // namespace
 
+void SettingsPage::showUpdateStatus()
+{
+    skipRelease_->setEnabled(!app_->newerRelease().tag.isEmpty());
+    const auto& r = app_->lastUpdateCheck();
+    const QString current = qs(fo4mx::update::currentVersion().text());
+    if (app_->updateCheckRunning()) {
+        updateStatus_->setText("Checking…");
+        return;
+    }
+    if (!r.checked && r.error.empty()) {
+        const auto last = QSettings().value("updates/lastCheck").toDateTime();
+        updateStatus_->setText(QString("This is %1.").arg(current) +
+                               (last.isValid() ? QString(" Last checked %1.").arg(last.toString("d MMM yyyy, HH:mm")) : ""));
+        return;
+    }
+    if (!r.checked) {
+        updateStatus_->setText(QString("This is %1. The check did not work: %2").arg(current, qs(r.error)));
+        return;
+    }
+    if (const auto rel = app_->newerRelease(); !rel.tag.isEmpty())
+        updateStatus_->setText(QString("This is %1. <a href=\"%2\">%3</a> is available.")
+                                   .arg(current, rel.url.toHtmlEscaped(), (rel.name.isEmpty() ? rel.tag : rel.name).toHtmlEscaped()));
+    else if (r.newer)
+        updateStatus_->setText(QString("This is %1. %2 is available (skipped).").arg(current, qs(r.newer->tag)));
+    else
+        updateStatus_->setText(QString("This is %1, the newest release%2.")
+                                   .arg(current, r.latest ? QString(" (%1)").arg(qs(r.latest->tag)) : QString()));
+}
+
 void SettingsPage::load()
 {
     loading_ = true;
@@ -567,6 +658,9 @@ void SettingsPage::load()
         notifyDone_->setChecked(app_->notifyWhenDone());
     }
     threads_->setValue(static_cast<int>(c.scan.threads));
+    checkUpdates_->setChecked(app_->checkUpdatesAtStart());
+    xEdit_->setText(app_->xEditPath());
+    showUpdateStatus();
     showPath(database_, c.databasePath);
     showPath(reports_, c.reportDirectory);
     updateVisibility();

@@ -56,6 +56,11 @@ private:
     QPushButton* compact_ = nullptr;
     QPushButton* openBackups_ = nullptr;
     void refreshStorage();
+    void showUpdateStatus();
+    QCheckBox* checkUpdates_ = nullptr;
+    QLabel* updateStatus_ = nullptr;
+    QPushButton* skipRelease_ = nullptr;
+    QLineEdit* xEdit_ = nullptr;
     QWidget* mo2Rows_;
     QWidget* vortexRows_;
     QLineEdit* vortexDownloads_;

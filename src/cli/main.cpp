@@ -10,6 +10,8 @@
 #include "engine/Pipeline.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include "engine/Recommendations.hpp"
+#include "diagnostics/XEditCheck.hpp"
+#include "util/UpdateCheck.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "engine/SwitchBack.hpp"
 #include "util/Version.hpp"
@@ -118,6 +120,10 @@ Usage:
   fo4mx papyrus-log <install> [Papyrus.0.log] [--limit N] [--f4se-log f4se.log]
                                             the Papyrus log read with the current load order: the
                                             original mod behind every compiled record it names
+  fo4mx xedit-log [FO4Edit_log.txt] [--formmap Multiplexer_FormMap.tsv]
+                                            xEdit's Check for Errors messages counted by kind and plugin,
+                                            with the mod behind every output record (exit code 2 on errors)
+  fo4mx update-check                        is there a newer release? (asks GitHub; exit code 2 when there is)
   fo4mx recommend <install>                 what to look at before building: masters that load late
                                             or are missing, plugins that change nothing or whose
                                             changes never win, overlapping patches, large overwrites
@@ -845,6 +851,47 @@ int cmdOverwritten(const Args& a)
     return !r.found ? 1 : r.lost ? 2 : 0;
 }
 
+// xEdit's Check for Errors messages, read with the build's FormID map.
+int cmdXEditLog(const Args& a)
+{
+    std::filesystem::path file;
+    if (!a.positional.empty())
+        file = utf8ToPath(a.positional[0]);
+    else {
+        const auto log = diagnostics::newestXEditLog(diagnostics::findXEdit(nullptr, {}));
+        if (log.empty())
+            throw std::runtime_error("xedit-log: give the file (FO4Edit_log.txt beside FO4Edit.exe, or saved messages)");
+        file = log;
+    }
+    std::ifstream in(file, std::ios::binary);
+    if (!in)
+        throw std::runtime_error("xedit-log: cannot read " + pathToUtf8(file));
+    const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    std::vector<FormMapping> map;
+    if (a.has("--formmap"))
+        map = CompilationEngine::readFormMap(utf8ToPath(a.get("--formmap")));
+    const auto check = diagnostics::readXEditCheck(text, map);
+    std::printf("%s\n%s", pathToUtf8(file).c_str(), diagnostics::formatXEditCheck(check, 200).c_str());
+    return check.errors.empty() ? 0 : 2;
+}
+
+int cmdUpdateCheck(const Args&)
+{
+    const auto r = update::check();
+    if (!r.checked) {
+        std::printf("This is %s. The check did not work: %s\n", r.current.text().c_str(), r.error.c_str());
+        return 1;
+    }
+    if (r.newer) {
+        std::printf("This is %s. %s is available: %s\n", r.current.text().c_str(), r.newer->tag.c_str(),
+                    r.newer->url.c_str());
+        return 2;
+    }
+    std::printf("This is %s, the newest release%s.\n", r.current.text().c_str(),
+                r.latest ? (" (" + r.latest->tag + ")").c_str() : "");
+    return 0;
+}
+
 // What to look at in the load order before building, from the scan and the conflict analysis.
 int cmdRecommend(const Args& a)
 {
@@ -1554,6 +1601,10 @@ int main(int argc, char** argv)
             return cmdOverwritten(a);
         if (a.command == "recommend")
             return cmdRecommend(a);
+        if (a.command == "xedit-log")
+            return cmdXEditLog(a);
+        if (a.command == "update-check")
+            return cmdUpdateCheck(a);
         if (a.command == "startup-check")
             return cmdStartupCheck(a);
         if (a.command == "crash-log")
