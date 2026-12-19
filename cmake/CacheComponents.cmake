@@ -63,6 +63,7 @@ set(FO4MX_CACHE_CONFLICTS
     engine/Normalizer.cpp engine/Normalizer.hpp
     engine/FieldModel.cpp engine/FieldModel.hpp
     engine/MergeEngine.cpp engine/MergeEngine.hpp
+    engine/WholeTypeMerge.cpp engine/WholeTypeMerge.hpp
     engine/Compatibility.cpp engine/Compatibility.hpp
     engine/Provenance.cpp engine/Provenance.hpp)
 set(FO4MX_CACHE_CONFLICTS_BOUNDARIES)
@@ -73,7 +74,8 @@ set(FO4MX_CACHE_MERGES
     engine/CompilationEngine.cpp engine/CompilationEngine.hpp
     engine/Normalizer.cpp engine/Normalizer.hpp
     engine/FieldModel.cpp engine/FieldModel.hpp
-    engine/MergeEngine.cpp engine/MergeEngine.hpp)
+    engine/MergeEngine.cpp engine/MergeEngine.hpp
+    engine/WholeTypeMerge.cpp engine/WholeTypeMerge.hpp)
 set(FO4MX_CACHE_MERGES_BOUNDARIES
     engine/ConflictEngine.hpp # BuildCache.hpp, for serialising conflicts; and the conflict types the compiler reads
     # CompilationEngine.cpp: allocation, redirection, previs and asset checks, after the cached merge.

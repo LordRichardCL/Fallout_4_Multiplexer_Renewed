@@ -9,6 +9,7 @@
 #include "vfs/VirtualFileSystem.hpp"
 #include "engine/Pipeline.hpp"
 #include "engine/OverwrittenChanges.hpp"
+#include "engine/Recommendations.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "engine/SwitchBack.hpp"
 #include "util/Version.hpp"
@@ -117,6 +118,10 @@ Usage:
   fo4mx papyrus-log <install> [Papyrus.0.log] [--limit N] [--f4se-log f4se.log]
                                             the Papyrus log read with the current load order: the
                                             original mod behind every compiled record it names
+  fo4mx recommend <install>                 what to look at before building: masters that load late
+                                            or are missing, plugins that change nothing or whose
+                                            changes never win, overlapping patches, large overwrites
+                                            (exit code 2 when something must be fixed)
   fo4mx overwritten <install> <plugin> [--examples N]
                                             a mod that does not seem to work: the later plugins
                                             whose versions of its records leave out its changes
@@ -203,6 +208,9 @@ Compile options:
   --merge-cell-config  cells and worldspaces several plugins change take the last real change of each
                        configuration field (lighting, location, water, regions...) and keep the
                        winner's previs data; those whose winner stays go to the patch
+  --merge-whole-types  experimental: merge compatible changes in whole-record types too (NPCs,
+                       leveled spells, locations, encounter zones, classes, combat styles); an
+                       NPC's appearance comes whole from one plugin
   --broken-references-as-null  write references that cannot be written faithfully (missing master,
                        or a record a compiled plugin does not contain) as null and compile their
                        plugin (lossy); default: that plugin stays in the load order
@@ -271,7 +279,7 @@ struct Args {
 
 Args parseArgs(int argc, char** argv)
 {
-    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
+    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--merge-whole-types", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
                                                    "--diagnostic-recorder", "--load-monitor", "--times", "--compare", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
                                                    "--yes", "--verbose", "-v"};
@@ -391,6 +399,7 @@ PipelineConfig makeConfig(const Args& a)
         c.lightHeadroom = static_cast<uint32_t>(std::stoul(a.get("--light-headroom")));
     c.translatePrevis = !a.has("--no-previs-translation");
     c.mergeCellConfig = a.has("--merge-cell-config");
+    c.mergeWholeRecordTypes = a.has("--merge-whole-types");
     c.applyPatchPlan = a.has("--apply-patch-plan");
     c.brokenReferencesAsNull = a.has("--broken-references-as-null");
     c.unusedMasterPlaceholders = a.has("--master-placeholders");
@@ -834,6 +843,18 @@ int cmdOverwritten(const Args& a)
                    .c_str(),
                stdout);
     return !r.found ? 1 : r.lost ? 2 : 0;
+}
+
+// What to look at in the load order before building, from the scan and the conflict analysis.
+int cmdRecommend(const Args& a)
+{
+    auto cfg = makeConfig(a);
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    const auto list = recommend(p.session(), p.conflicts());
+    std::fputs(formatRecommendations(list).c_str(), stdout);
+    return std::any_of(list.begin(), list.end(), [](const Recommendation& r) { return r.severity >= 3; }) ? 2 : 0;
 }
 
 // Startup popups and MCM menus of a build, against the Papyrus log and MCM.log of a session.
@@ -1531,6 +1552,8 @@ int main(int argc, char** argv)
             return cmdPapyrusLog(a);
         if (a.command == "overwritten")
             return cmdOverwritten(a);
+        if (a.command == "recommend")
+            return cmdRecommend(a);
         if (a.command == "startup-check")
             return cmdStartupCheck(a);
         if (a.command == "crash-log")

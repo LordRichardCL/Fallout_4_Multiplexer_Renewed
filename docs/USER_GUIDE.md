@@ -77,6 +77,15 @@ The navigation groups the pages: **Your mods** (Changes, Plugins, Conflicts, Ass
 
 **Analyse** walks every override chain and classifies conflicts, builds the record reference graph and evaluates compilation eligibility.
 
+### Recommendations
+
+After an analysis, the Dashboard says how many **recommendations** it has for your load order, with the most serious first; **Show** lists them all, each with what was found and what to do. They are rules applied to what the plugins change, not guesses about what a mod is for, so check a mod's page before switching it off:
+- **Fix:** a master that loads after a plugin that needs it (sort the load order), or a master that is missing or switched off (the game closes at the start-up screen).
+- **Check:** a plugin none of whose changed records reach the game (later plugins overwrite all of them); a plugin whose records are all copies of the original that loads after plugins that change them, so it undoes them; two patches made for the same mods that change the same records (usually only one is needed).
+- **Note:** a plugin that changes nothing (every record identical to the one it overrides), and the plugins that lose the most changes to a later plugin not made for them.
+
+The support bundle includes them as `recommendations.txt`. Command line: `fo4mx recommend <install>` (exit code 2 when something must be fixed).
+
 ### Plugins
 
 The list shows the plugins your game loads. Switch on **Show inactive plugins** (top right) to list the others too; the **Disabled** chip, and opening a plugin by name, show them whatever the switch says. With the preview on (above), an inactive plugin's **Why** says *If enabled: likely compiles* or *likely stays*, with the records it would conflict on, and its details have an **If you enabled it (preview)** section.
@@ -265,6 +274,7 @@ The options come in cards, top to bottom, each answering one question:
 - **Plugins to compile:** which plugins (all eligible, or only the ones you choose).
 - **Output:** how many output plugins, their name, the folder, and **Light outputs**. Its **Room to grow** appears while Light outputs is on.
 - **When mods change the same thing:** combining changes, your patch choices, cell settings, previs files.
+  **Merge NPCs and other whole records** (experimental, off in both presets) extends *Combine compatible changes* to record types the game otherwise takes whole from the last plugin: NPCs, leveled spell lists, locations, encounter zones, classes and combat styles. When two plugins change different parts of the same NPC (one adds a faction, another renames it), both changes are kept; an NPC's appearance (race, head parts, face morphs, tints and the rest of what its FaceGen is made from) is always taken as one piece from the last plugin that changes it, so the face matches its FaceGen files. Records of compiled plugins are merged in the outputs; when every plugin that changes a record stays in the load order, the merged record goes in Multiplexer_Patch.esp (with the patch on). Quests, races, packages and cells are not merged this way. To go back, turn it off and run **Update Build**. Command line: `--merge-whole-types`.
 - **Compile more plugins:** new quests, dialogue and NPCs; placeholders for unused masters; Master Redirection. Under each switch, a line from the last Analyse says what it changes on your load order, for example "3 plugins could be redirected, freeing 7 plugins they hold back". It also says plainly when a switch cannot work with your setup. The two marked **Mod Organizer 2** need the output folder inside MO2's mods folder.
 
 ![Compilation options](images/07b-compilation-options.png)

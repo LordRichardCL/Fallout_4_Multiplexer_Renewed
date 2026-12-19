@@ -81,7 +81,7 @@ std::string supportLevel(const Session& session, const PluginInfo& p)
             unknown += n;
         else if (!session.defs.isCompilable(s))
             preserved += n;
-        else if (!session.defs.mergesFields(s))
+        else if (!session.fieldsMerge(s))
             winner += n;
     }
     if (unknown)

@@ -19,6 +19,7 @@
 #include "engine/DatabaseRecovery.hpp"
 #include "engine/SaveBackup.hpp"
 #include "engine/OverwrittenChanges.hpp"
+#include "engine/Recommendations.hpp"
 #include "engine/SwitchBack.hpp"
 #include "db/DatabaseWriter.hpp"
 #include <chrono>

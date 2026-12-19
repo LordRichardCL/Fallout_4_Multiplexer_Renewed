@@ -82,6 +82,7 @@ add_library(fo4mx_core STATIC
     engine/Diagnosis.cpp
     engine/Exporter.cpp
     engine/PluginIni.cpp
+    engine/Recommendations.cpp
     engine/Redirection.cpp
     engine/SwitchBack.cpp
     engine/SupportBundle.cpp
@@ -100,6 +101,7 @@ add_library(fo4mx_core STATIC
     assets/BcDecode.cpp
     engine/FieldModel.cpp
     engine/MergeEngine.cpp
+    engine/WholeTypeMerge.cpp
     engine/Mo2Support.cpp
     engine/Normalizer.cpp
     engine/OutputRuns.cpp

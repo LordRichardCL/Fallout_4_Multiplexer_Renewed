@@ -23,6 +23,7 @@
 
 #include "diagnostics/RecorderPackage.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
+#include "engine/WholeTypeMerge.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/MemoryCheck.hpp"
 
@@ -1033,6 +1034,15 @@ const ValidationReport* Pipeline::reportValidation() const
     return &*reportValidation_;
 }
 
+void Pipeline::applyWholeTypeMerges()
+{
+    session_->mergedWholeTypes.clear();
+    if (config_.compile.mergeWholeRecordTypes && config_.compile.mergeCompatible)
+        for (const auto& t : wholeTypeMerges())
+            if (session_->defs.isCompilable(t.type))
+                session_->mergedWholeTypes.insert(t.type);
+}
+
 void Pipeline::analyse(ProgressSink& progress)
 {
     lastCompileInputs_.reset();
@@ -1040,6 +1050,7 @@ void Pipeline::analyse(ProgressSink& progress)
         scan(progress);
     progress.stage("Analyse");
     log::StepTimer whole("Analyse (all of it)");
+    applyWholeTypeMerges();
     {
         log::StepTimer t("analyse: conflicts (with the conflict cache)");
         conflicts_ = ConflictEngine::analyse(*session_, config_.conflicts, progress);
@@ -1610,6 +1621,7 @@ bool Pipeline::compile(ProgressSink& progress)
     compileStarted_ = std::chrono::steady_clock::now();
     if (!conflicts_)
         analyse(progress);
+    applyWholeTypeMerges();
     prepareCompileConfig();
     // Accepting FormID changes for the compilation that just stopped on them: that compilation's records,
     // outputs and every other check do not depend on the acceptance (it only grades one finding), so when

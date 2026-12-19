@@ -75,6 +75,7 @@ private:
     QWidget* lightRoomRow_ = nullptr; // "Room to grow", shown while light outputs are on
     QCheckBox* translatePrevis_;
     QCheckBox* mergeCellConfig_;
+    QCheckBox* mergeWholeTypes_ = nullptr;
     QCheckBox* applyPlan_;
     QCheckBox* brokenAsNull_;
     QCheckBox* masterPlaceholders_;

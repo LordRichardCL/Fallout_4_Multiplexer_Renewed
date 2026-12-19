@@ -1685,3 +1685,61 @@ TEST(earlier_results_are_checked_against_the_install_when_reopened)
         CHECK(named);
     }
 }
+
+// The Recommendations step: each rule on a small load order. Base.esm defines six factions; Early.esp and
+// Late.esp (both made for Base.esm alone) rename all six differently, so Late overwrites Early, none of
+// Early's changes reach the game, and the two look like patches for the same mod. Same.esp copies two
+// factions nobody changes; Undo.esp, last, copies one Late renamed, undoing it. Needs.esp loads before its master Later.esp; Orphan.esp needs a plugin that is not there.
+TEST(recommendations_name_load_order_problems_and_overwrites)
+{
+    auto root = buildInstall("recommend");
+    auto data = root / "Game" / "Data";
+    std::vector<Record> base, early, late;
+    for (uint32_t i = 0; i < 8; ++i) {
+        const uint32_t id = 0x01000900 + i;
+        const auto ed = "Faction" + std::to_string(i);
+        base.push_back(record("FACT", id, {zs("EDID", ed), zs("FULL", "Faction " + std::to_string(i))}));
+        if (i >= 6)
+            continue;
+        early.push_back(record("FACT", id, {zs("EDID", ed), zs("FULL", "Early " + std::to_string(i))}));
+        late.push_back(record("FACT", id, {zs("EDID", ed), zs("FULL", "Late " + std::to_string(i))}));
+    }
+    writePlugin(data / "Base.esm", {"Fallout4.esm"}, base, ESM);
+    writePlugin(data / "Early.esp", {"Fallout4.esm", "Base.esm"}, early);
+    writePlugin(data / "Late.esp", {"Fallout4.esm", "Base.esm"}, late);
+    writePlugin(data / "Same.esp", {"Fallout4.esm", "Base.esm"}, {base[6], base[7]});
+    writePlugin(data / "Undo.esp", {"Fallout4.esm", "Base.esm"}, {base[5]});
+    writePlugin(data / "Later.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "LaterKeyword")})});
+    writePlugin(data / "Needs.esp", {"Fallout4.esm", "Later.esp"}, {record("KYWD", 0x01000800, {zs("EDID", "NeedsKw")})});
+    writePlugin(data / "Orphan.esp", {"Fallout4.esm", "Gone.esp"}, {record("KYWD", 0x01000800, {zs("EDID", "OrphanKw")})});
+    writeFile(root / "plugins.txt",
+              "*ModA.esp\n*ModB.esp\n*ModC.esp\n*Base.esm\n*Early.esp\n*Late.esp\n*Same.esp\n*Needs.esp\n*Later.esp\n"
+              "*Orphan.esp\n*Undo.esp\n");
+    auto cfg = configFor(root);
+    cfg.databasePath.clear();
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    const auto list = recommend(p.session(), p.conflicts());
+    auto has = [&](RecommendationKind k, std::string_view inTitle) {
+        for (const auto& r : list)
+            if (r.kind == k && r.title.find(inTitle) != std::string::npos)
+                return true;
+        return false;
+    };
+    CHECK(has(RecommendationKind::MasterLoadsLater, "Later.esp loads after Needs.esp"));
+    CHECK(has(RecommendationKind::MissingMaster, "Orphan.esp needs Gone.esp, which is not installed"));
+    CHECK(has(RecommendationKind::OnlyIdentical, "Same.esp changes nothing"));
+    CHECK(has(RecommendationKind::NothingWins, "None of Early.esp's changes"));
+    CHECK(has(RecommendationKind::OverlappingPatches, "Early.esp and Late.esp"));
+    CHECK(has(RecommendationKind::OnlyIdentical, "Undo.esp undoes other mods' changes in 1 record"));
+    CHECK(has(RecommendationKind::Overwrites, "Late.esp overwrites Early.esp in 5 records"));
+    CHECK(!has(RecommendationKind::NothingWins, "Late.esp")); // the winner
+    CHECK(!has(RecommendationKind::NothingWins, "Same.esp")); // named once, as changing nothing
+    // Most serious first: the load order problems lead.
+    CHECK(!list.empty() && list.front().severity == 3);
+    const auto text = formatRecommendations(list);
+    CHECK(text.find("[FIX] Later.esp loads after Needs.esp") != std::string::npos);
+    CHECK(text.find("What to do: Move Later.esp above Needs.esp") != std::string::npos);
+    CHECK(formatRecommendations({}).find("No recommendations") != std::string::npos);
+}

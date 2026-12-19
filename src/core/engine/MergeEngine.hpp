@@ -42,6 +42,9 @@ struct MergeOptions {
     // Per chain entry, the earlier entry it was made against (Session::overrideParents). A plugin's
     // changes are what differs from that version, as in xEdit. Empty: every entry against chain[0].
     std::vector<size_t> parents;
+    // Groups of subrecords that come whole from one version: the last plugin that changed any of them
+    // (WholeTypeMerge units, such as an NPC's appearance). Null: none.
+    const std::vector<std::vector<Signature>>* units = nullptr;
 };
 
 struct MergeResult {

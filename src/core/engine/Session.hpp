@@ -271,6 +271,10 @@ public:
     Session& operator=(const Session&) = delete;
 
     const RecordDefinitions& defs;
+    // "Merge compatible changes in whole-record types" (experimental): the types of WholeTypeMerge whose
+    // fields merge in this session as well as the types the definitions merge. Empty: off.
+    std::unordered_set<Signature> mergedWholeTypes;
+    bool fieldsMerge(Signature s) const { return defs.mergesFields(s) || mergedWholeTypes.count(s) != 0; }
     ResolvedInstall install;
     VirtualFileSystem vfs;
     AssetIndex assets;

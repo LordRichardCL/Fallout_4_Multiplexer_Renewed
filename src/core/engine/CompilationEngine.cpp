@@ -1,4 +1,5 @@
 #include "engine/CompilationEngine.hpp"
+#include "engine/WholeTypeMerge.hpp"
 #include "engine/Redirection.hpp"
 #include "esp/FieldDecoder.hpp"
 #include "engine/PrevisCheck.hpp"
@@ -497,13 +498,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             const auto* entry = session.defs.catalogueEntry(inst[0].signature);
             if (options.buildPatch && inst.size() > 1 && session.defs.isCompilable(inst[0].signature) &&
                 entry && entry->placement == RecordPlacement::Top && // the patch holds no cells
-                (session.defs.mergesFields(inst[0].signature) || forced >= 0) &&
+                (session.fieldsMerge(inst[0].signature) || forced >= 0) &&
                 (options.mergeCompatible || forced >= 0) && !options.skipPatchRecords.count(key.packed()))
                 candidates.push_back({gi, false, true, forced, true});
             continue;
         }
         out.sourceRecords += inCompiled;
-        const bool winnerOnly = !session.defs.mergesFields(inst[0].signature);
+        const bool winnerOnly = !session.fieldsMerge(inst[0].signature);
 
         bool originCompiled = key.valid() && out.compiledFlag_[key.origin];
         bool lastCompiled = out.compiledFlag_[inst.back().plugin];
@@ -552,6 +553,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             if (c.combine)
                 continue; // built from the compiled plugins' versions every time (key 0: not looked up)
             uint64_t opts = (options.mergeCompatible ? 1ull : 0ull) | (static_cast<uint64_t>(c.forced + 1) << 8);
+            // A whole-record type merged on request (its units are part of how it merges).
+            if (session.mergedWholeTypes.count(session.instances(session.groups[c.group])[0].signature))
+                opts |= 0x5754ull << 32; // "WT", version 1
             keys[ci] = chainSignature(session, session.groups[c.group]) ^ ((opts + 1) * 0xC2B2AE3D27D4EB4FULL);
         }
         std::vector<std::optional<std::vector<uint8_t>>> blobs(candidates.size());
@@ -628,6 +632,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     mo.mergeCompatible = options.mergeCompatible;
                     mo.forcedWinner = c.forced;
                     mo.parents = session.overrideParents(inst);
+                    if (session.mergedWholeTypes.count(inst[0].signature))
+                        if (const auto* w = wholeTypeMerge(inst[0].signature); w && !w->units.empty())
+                            mo.units = &w->units;
                     MergeResult mr = MergeEngine::merge(chain, mo);
                     for (const auto& link : chain)
                         m.equalsInstance.push_back(sameRecord(mr.fields, link) ? 1 : 0);

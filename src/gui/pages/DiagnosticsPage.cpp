@@ -902,6 +902,8 @@ void DiagnosticsPage::makeSupportBundle()
         if (!lm.reading.empty())
             in.readings.push_back({"load monitor.txt", std::move(lm.reading)});
     }
+    if (!app_->busy() && app_->pipeline() && app_->pipeline()->scanned())
+        in.readings.push_back({"recommendations.txt", fo4mx::formatRecommendations(app_->recommendations())});
     if (const auto* wc = app_->pipeline() ? app_->pipeline()->worldCheck() : nullptr) {
         in.readings.push_back({"cell check.txt", fo4mx::formatWorldCheck(*wc)});
         in.readings.push_back({"cell check.tsv", fo4mx::worldCheckTsv(*wc)});

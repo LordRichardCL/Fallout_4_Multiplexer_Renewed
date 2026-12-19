@@ -8,6 +8,7 @@
 
 #include "engine/OutputRuns.hpp"
 #include "engine/Pipeline.hpp"
+#include "engine/Recommendations.hpp"
 
 #include <QObject>
 #include <QSqlDatabase>
@@ -130,6 +131,9 @@ public:
     // The Load Monitor's load times, and the note when the latest build made loading clearly slower.
     std::vector<fo4mx::loadmon::LoadTime> loadMonitorLoadTimes() const;
     std::string slowerBuildNote() const;
+    // What to look at in the scanned load order (engine/Recommendations), worked out once per analysis.
+    // Empty while busy or before a scan.
+    const std::vector<fo4mx::Recommendation>& recommendations() const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;
@@ -315,6 +319,10 @@ private:
 
     fo4mx::PipelineConfig config_;
     mutable std::map<std::string, quint64> buildBytes_; // finished builds never change: sized once
+    mutable std::vector<fo4mx::Recommendation> recommendations_;
+    mutable const void* recommendationsFor_ = nullptr; // the conflict report they were worked out from
+    mutable size_t recommendationsGroups_ = 0;
+    mutable bool computedRecommendations_ = false;
     std::filesystem::path activeDatabase_; // the saved results database (what readDb() opens)
     bool unsaved_ = false;
     std::unique_ptr<fo4mx::Pipeline> pipeline_;

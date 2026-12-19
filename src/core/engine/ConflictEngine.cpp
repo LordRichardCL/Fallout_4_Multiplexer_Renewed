@@ -1,4 +1,5 @@
 #include "engine/ConflictEngine.hpp"
+#include "engine/WholeTypeMerge.hpp"
 
 #include "engine/BuildCache.hpp"
 #include "engine/ParallelFor.hpp"
@@ -35,9 +36,10 @@ const char* mergeHandlingName(MergeHandling h)
     return "";
 }
 
-MergeHandling handlingFor(const RecordDefinitions& defs, Signature sig)
+MergeHandling handlingFor(const Session& session, Signature sig)
 {
-    if (defs.mergesFields(sig))
+    const auto& defs = session.defs;
+    if (session.fieldsMerge(sig))
         return MergeHandling::Merged;
     return defs.isCompilable(sig) ? MergeHandling::WinnerOnly : MergeHandling::NotCompiled;
 }
@@ -179,7 +181,7 @@ ConflictEntry ConflictEngine::analyseGroup(Session& session, uint32_t groupIndex
     e.group = groupIndex;
     e.key = inst[0].key;
     e.sig = inst[0].signature;
-    e.handling = handlingFor(session.defs, e.sig);
+    e.handling = handlingFor(session, e.sig);
     for (const auto& i : inst)
         e.chain.push_back(i.plugin);
     e.winner = inst.back().plugin;
@@ -218,6 +220,9 @@ ConflictEntry ConflictEngine::analyseGroup(Session& session, uint32_t groupIndex
     mo.parents = parents;
     // Types that are not merged: the field comparison only shows what differs; the result is the winner's.
     mo.mergeCompatible = e.fieldsMerged();
+    if (session.mergedWholeTypes.count(e.sig))
+        if (const auto* w = wholeTypeMerge(e.sig); w && !w->units.empty())
+            mo.units = &w->units;
     MergeResult merged = MergeEngine::merge(chain, mo);
     const ChainAnalysis& a = merged.analysis;
     e.fieldsAnalysed = true;
@@ -361,7 +366,11 @@ ConflictReport ConflictEngine::analyse(Session& session, const ConflictOptions& 
     if (cache) {
         const uint64_t optionBits = (options.analyseAllRecordTypes ? 1 : 0) | (options.keepFieldDetails ? 2 : 0);
         for (size_t i = 0; i < overridden.size(); ++i)
-            keys[i] = chainSignature(session, session.groups[overridden[i]]) ^ (optionBits * 0x9E3779B97F4A7C15ULL);
+        {
+            const auto sig = session.instances(session.groups[overridden[i]])[0].signature;
+            const uint64_t bits = optionBits | (session.mergedWholeTypes.count(sig) ? 0x5754ull << 8 : 0); // merged on request
+            keys[i] = chainSignature(session, session.groups[overridden[i]]) ^ (bits * 0x9E3779B97F4A7C15ULL);
+        }
         // Read in the cache's own order, then decoded in parallel.
         auto blobs = cache->getMany("conflicts", keys);
         parallelFor(
@@ -382,7 +391,7 @@ ConflictReport ConflictEngine::analyse(Session& session, const ConflictOptions& 
                 entry->group = overridden[i];
                 entry->key = inst[0].key;
                 entry->sig = inst[0].signature;
-                entry->handling = handlingFor(session.defs, entry->sig);
+                entry->handling = handlingFor(session, entry->sig);
                 entry->winner = inst.back().plugin;
                 for (const auto& r : inst)
                     entry->chain.push_back(r.plugin);

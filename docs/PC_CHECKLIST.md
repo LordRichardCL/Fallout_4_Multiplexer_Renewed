@@ -1,6 +1,6 @@
 # Checklist: new features to try on a PC
 
-Features added since 0.5.2 that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. About 20 minutes, plus two rebuilds.
+Features added since 0.5.2 that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. Sections 1 to 8 take about 30 minutes, plus a few rebuilds; section 9 is a long playthrough over several hours.
 
 Work on your usual setup with your saves backed up (Apply to Game backs up your newest saves, and **Switch Back…** on the Compilation page undoes Apply). Nothing below needs a new game. Pre-Check and the Ready to Test? check only read your files.
 
@@ -67,6 +67,39 @@ Only if you want to try it. The zip package stays the default.
 | ☐ | **Export.** | A mod `Multiplexer Output DDMMYY HHMMSS` appears in Vortex's staging folder or Mod Organizer 2's mods folder, with no zip. It is much quicker than the zip export. | the log |
 | ☐ | Vortex: press Refresh on its Mods page (or restart it), enable the new mod, Deploy, then **Apply to Game…**. Mod Organizer 2: Refresh, close it, then **Apply to Game…**. | The game starts and your save loads, as with the zip. | the log, and a screenshot of the mod manager |
 | ☐ | Switch **Exports** back to the package and Export. | The FormIDs stay the same: Validation shows no *FormID Stability* error. | the Validation report |
+
+## 7. Recommendations
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Scan and analyse, then open the **Dashboard**. | A row *N recommendations for your load order* naming the most serious one (or no row when there are none). | a screenshot |
+| ☐ | **Show.** Pick two entries and check them in xEdit or your mod manager. | What each says is true: the master really loads later, the plugin really changes nothing, the two patches really are for the same mods. | the entry's text and what you saw instead |
+
+## 8. Merge NPCs and other whole records (experimental)
+
+Off by default. Try it on a copy of a save, or a new game.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Compilation page, *When mods change the same thing*: turn on **Merge NPCs and other whole records**, then **Update Build** and Export. | 0 validation errors. Only the merges of NPCs, leveled spells, locations, encounter zones, classes and combat styles are worked out again (the log's merge cache line). | the Validation report and the log |
+| ☐ | Conflicts page, filter on NPC_: pick an NPC two mods change. | It shows as merged, with both mods' factions or inventory in the result. | a screenshot |
+| ☐ | In game, find that NPC (console: `prid <id>`, then look at them). | Their face matches their body colour (no dark face), and they have the items, factions or perks from both mods. | a screenshot, with the NPC's FormID |
+| ☐ | Turn it off again, **Update Build**, Export. | The build is as before; the save made with it loads. | the log |
+
+## 9. A long playthrough
+
+The real test: a build that holds up over hours of play and several rebuilds. Make a note of each step's date and time, so the logs can be matched.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | **Baseline first.** Without any build applied (Switch Back, or before the first Apply), play 15 minutes of an existing save with the Load Monitor and your crash logger installed. Quit normally. | The game's own behaviour, to compare with: its start-up time, save load time, and Papyrus errors. | Support Bundle (it includes the Load Monitor log and Papyrus log) |
+| ☐ | **Apply to Game…** a build made with the Recommended preset. Mod Organizer 2: start the game from MO2 as usual. | Start-up reaches the main menu; Build History has a Start-up time close to the baseline. | the Load Monitor log |
+| ☐ | Play for 2 hours or more in one go across the map: Diamond City, an exterior cell with lots of mods' objects, a settlement with a workbench (build something), a dungeon, fast travel several times, and a quest from a mod. Save every 30 minutes (new save each time). | No crash, no missing objects or floating items, the quest progresses, the workbench lists your mods' items. | the crash log (Diagnostics → Read Crash Log), screenshots with the console's cell name |
+| ☐ | Quit, then **Diagnostics → Read Load Monitor Log** and **Compare Sessions…** (baseline against this). | No stage much slower than the baseline; no new long silences. | the comparison text |
+| ☐ | **Mid-game change.** Add or update one or two mods in the mod manager, then **Update Build** and **Apply to Game…**. Use **Pre-Check** on your newest save first. | Pre-Check names what the save would lose (if anything); the newest save loads and the character, inventory and settlements are as they were. | the Pre-Check text and the save check (Diagnostics → Check a Save) |
+| ☐ | Play another hour on the same save. | As before. | as before |
+| ☐ | **Switch Back…** (Vortex or MO2). | Your original load order is back; a save made before the first Apply loads. | the log |
+| ☐ | Apply the build again and load the newest save. | It loads with nothing lost. | the save check |
 
 ## What to send back
 

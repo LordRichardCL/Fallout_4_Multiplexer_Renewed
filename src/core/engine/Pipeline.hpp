@@ -308,6 +308,8 @@ public:
     std::vector<output::Location> exportLocations() const;
 
 private:
+    // The session merges the WholeTypeMerge types too when the option is on (before analysis and compile).
+    void applyWholeTypeMerges();
     // This app's own files that stay open while it runs (results database, build cache): never moved
     // to an output backup and never packaged, even when they sit in the output folder.
     std::vector<std::filesystem::path> workingFiles() const;

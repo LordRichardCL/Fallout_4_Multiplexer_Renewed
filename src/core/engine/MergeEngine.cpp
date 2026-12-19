@@ -233,7 +233,27 @@ MergeResult MergeEngine::merge(const std::vector<FieldSet>& chain, const MergeOp
     out.plugin = chain[winner].plugin;
     out.formVersion = chain[winner].formVersion;
 
-    for (const auto& key : unionKeys(chain)) {
+    const auto keys = unionKeys(chain);
+    // Units: the version each comes from, the last that changed any of its fields.
+    auto unitOf = [&](const std::string& key) -> int {
+        if (!options.units)
+            return -1;
+        const Field* f = templateField(chain, key);
+        for (size_t u = 0; f && u < options.units->size(); ++u)
+            for (const auto& s : (*options.units)[u])
+                if (f->sig == s)
+                    return static_cast<int>(u);
+        return -1;
+    };
+    std::vector<int> unitSource(options.units ? options.units->size() : 0, -1);
+    if (options.units && options.mergeCompatible && options.forcedWinner < 0)
+        for (const auto& key : keys)
+            if (const int u = unitOf(key); u >= 0)
+                for (size_t c = 1; c < n; ++c)
+                    if (!fieldEquivalent(chain[lineage.parent(c)].find(key), chain[c].find(key)))
+                        unitSource[static_cast<size_t>(u)] = std::max(unitSource[static_cast<size_t>(u)], static_cast<int>(c));
+
+    for (const auto& key : keys) {
         std::vector<const Field*> values(n);
         for (size_t c = 0; c < n; ++c)
             values[c] = chain[c].find(key);
@@ -260,7 +280,20 @@ MergeResult MergeEngine::merge(const std::vector<FieldSet>& chain, const MergeOp
 
         Field merged;
         bool present = true;
-        if (options.forcedWinner >= 0) {
+        const int unit = unitOf(key);
+        const int unitFrom = unit >= 0 ? unitSource[static_cast<size_t>(unit)] : -1;
+        if (unitFrom >= 0) {
+            // Whole from the version the unit comes from (absent there: absent in the result).
+            const Field* v = values[static_cast<size_t>(unitFrom)];
+            present = v != nullptr;
+            if (v)
+                merged = *v;
+            fa.source = static_cast<size_t>(unitFrom);
+            if (fa.changers.size() > 1)
+                fa.hard = fa.hard || std::any_of(fa.changers.begin(), fa.changers.end(), [&](size_t c) {
+                              return !fieldEquivalent(values[c], v) && !lineage.isAncestor(c, static_cast<size_t>(unitFrom));
+                          });
+        } else if (options.forcedWinner >= 0) {
             const Field* v = values[static_cast<size_t>(options.forcedWinner)];
             present = v != nullptr;
             if (v)

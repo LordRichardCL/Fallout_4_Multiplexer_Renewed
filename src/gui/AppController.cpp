@@ -355,6 +355,7 @@ void AppController::loadSettings()
     // First run: the Safest preset (the least change); Recommended and Advanced are one click away.
     c.translatePrevis = s.value("compile/translatePrevis", false).toBool();
     c.mergeCellConfig = s.value("compile/mergeCellConfig", false).toBool();
+    c.mergeWholeRecordTypes = s.value("compile/mergeWholeTypes", false).toBool();
     c.applyPatchPlan = s.value("compile/applyPatchPlan", false).toBool();
     c.brokenReferencesAsNull = s.value("compile/brokenReferencesAsNull", false).toBool();
     c.unusedMasterPlaceholders = s.value("compile/unusedMasterPlaceholders", false).toBool();
@@ -457,6 +458,7 @@ void AppController::saveSettings()
     s.setValue("compile/lightHeadroom", c.lightHeadroom);
     s.setValue("compile/translatePrevis", c.translatePrevis);
     s.setValue("compile/mergeCellConfig", c.mergeCellConfig);
+    s.setValue("compile/mergeWholeTypes", c.mergeWholeRecordTypes);
     s.setValue("compile/applyPatchPlan", c.applyPatchPlan);
     s.setValue("compile/brokenReferencesAsNull", c.brokenReferencesAsNull);
     s.setValue("compile/unusedMasterPlaceholders", c.unusedMasterPlaceholders);
@@ -828,6 +830,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
         worker_->deleteLater();
         worker_ = nullptr;
         busy_ = false;
+        computedRecommendations_ = false; // a task may have scanned or analysed again: work them out afresh
+        recommendations_.clear();
         if (!*ok && fo4mx::isDatabaseDamage(message->toStdString())) {
             // Damage a query only now reached: set the file aside and make it anew with the choices, so the
             // next task works instead of failing the same way.
@@ -1528,6 +1532,22 @@ std::string AppController::slowerBuildNote() const
         return {};
     const auto& cfg = pipeline_ ? pipeline_->config() : config_;
     return fo4mx::diagnostics::slowerBuildNote(fo4mx::build_history::read(fo4mx::Pipeline::buildHistoryFile(cfg)), times);
+}
+
+const std::vector<fo4mx::Recommendation>& AppController::recommendations() const
+{
+    static const std::vector<fo4mx::Recommendation> none;
+    if (busy() || !pipeline_ || !pipeline_->scanned())
+        return none;
+    const auto* conflicts = pipeline_->conflicts();
+    const size_t groups = conflicts ? conflicts->analysedGroups : 0;
+    if (!computedRecommendations_ || recommendationsFor_ != conflicts || recommendationsGroups_ != groups) {
+        computedRecommendations_ = true;
+        recommendations_ = fo4mx::recommend(pipeline_->session(), conflicts);
+        recommendationsFor_ = conflicts;
+        recommendationsGroups_ = groups;
+    }
+    return recommendations_;
 }
 
 void AppController::changesSettled()

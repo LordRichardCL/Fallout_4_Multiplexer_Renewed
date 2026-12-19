@@ -7,6 +7,9 @@
 #include "widgets/Widgets.hpp"
 
 #include <QDateTime>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QTextBrowser>
 #include <QGridLayout>
 #include <QLabel>
 #include <QScrollArea>
@@ -15,6 +18,8 @@
 #include <QVBoxLayout>
 
 namespace gui {
+
+static void showRecommendations(const std::vector<fo4mx::Recommendation>& list, QWidget* parent);
 
 namespace {
 
@@ -438,6 +443,24 @@ void DashboardPage::fillAttention(bool have)
             ++count;
         }
     }
+    // Rules applied to the scanned load order: masters in the wrong place, plugins that do nothing, patches
+    // that overlap, large overwrites.
+    if (const auto& recs = app_->recommendations(); !recs.empty()) {
+        size_t serious = 0, fix = 0;
+        for (const auto& r : recs) {
+            serious += r.severity >= 2;
+            fix += r.severity >= 3;
+        }
+        auto* show = makeButton("Show");
+        show->setObjectName("showRecommendations");
+        connect(show, &QPushButton::clicked, this, [this] { showRecommendations(app_->recommendations(), this); });
+        const QString first = QString::fromStdString(recs.front().title);
+        attention_->addWidget(makeAttentionRow(
+            fix ? "warning" : serious ? "conflicts" : "info", fix ? theme::kRed : serious ? theme::kYellow : theme::kBlue,
+            QString("%1 recommendation%2 for your load order").arg(recs.size()).arg(recs.size() == 1 ? "" : "s"),
+            recs.size() == 1 ? first : QString("%1, and %2 more.").arg(first).arg(recs.size() - 1), show));
+        count += serious ? 1 : 0;
+    }
     if (!count)
         attention_->addWidget(makeAttentionRow("check", theme::kGreen, "Nothing needs you right now",
                                                "Everything the last run found is handled.", nullptr));
@@ -470,6 +493,38 @@ void DashboardPage::fillAttention(bool have)
                                            "A crash, script errors or a save to check before loading: Diagnostics finds the mod behind it.", d));
     attentionCount_->setText(QString::number(count));
     attentionCount_->setVisible(count > 0);
+}
+
+// Every recommendation, most serious first, in one window.
+static void showRecommendations(const std::vector<fo4mx::Recommendation>& list, QWidget* parent)
+{
+    QDialog dlg(parent);
+    dlg.setObjectName("recommendationsDialog");
+    dlg.setWindowTitle("Recommendations");
+    dlg.resize(760, 560);
+    auto* layout = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel("What to look at in your load order before you build, from the last scan. These are "
+                             "rules applied to what the mods change, not guesses about what they are for: check a "
+                             "mod's page before you switch it off.");
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* text = new QTextBrowser;
+    text->setObjectName("recommendationsText");
+    QString html;
+    for (const auto& r : list) {
+        const QString level = r.severity >= 3 ? "Fix" : r.severity == 2 ? "Check" : "Note";
+        const QString colour = (r.severity >= 3 ? theme::kRed : r.severity == 2 ? theme::kYellow : theme::kBlue).name();
+        html += QString("<p><b style='color:%1'>%2</b> &nbsp;<b>%3</b><br>%4<br><i>What to do:</i> %5</p>")
+                    .arg(colour, level, QString::fromStdString(r.title).toHtmlEscaped(),
+                         QString::fromStdString(r.detail).toHtmlEscaped(),
+                         QString::fromStdString(r.action).toHtmlEscaped());
+    }
+    text->setHtml(html);
+    layout->addWidget(text, 1);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+    QObject::connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    layout->addWidget(buttons);
+    dlg.exec();
 }
 
 void DashboardPage::requestScan()

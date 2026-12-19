@@ -59,6 +59,11 @@ struct CompileOptions {
     // configuration field (lighting, location, encounter zone, music, water, regions...) from the
     // versions loading today, instead of the winner's version of all of them.
     bool mergeCellConfig = false;
+    // Merge compatible changes in whole-record types (experimental, off by default): NPCs, leveled spells,
+    // locations, encounter zones, classes and combat styles (WholeTypeMerge) merge field by field like the
+    // described types, instead of the winning version being taken whole. With the patch on, chains only
+    // plugins that stay hold go to Multiplexer_Patch.esp; chains a compiled plugin is in, to the outputs.
+    bool mergeWholeRecordTypes = false;
     // Compatibility patch plan (off by default): records the plan marks Ready are written as their winning
     // version plus the changes the plan carries (to the patch when only plugins that stay hold them).
     bool applyPatchPlan = false;

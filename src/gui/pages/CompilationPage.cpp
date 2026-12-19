@@ -269,6 +269,17 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         "the large references the game uses today. A cell or worldspace whose winning mod stays in the load order "
         "is written, merged, to Multiplexer_Patch.esp. Every field taken is listed in the report (Cell "
         "Configuration).");
+    mergeWholeTypes_ = new ToggleSwitch("Merge compatible changes in whole-record types (experimental)");
+    mergeWholeTypes_->setObjectName("mergeWholeTypes");
+    mergeWholeTypes_->setToolTip(
+        "Some record types are compiled by taking the winning mod's version whole, so a change another mod "
+        "made to a different part of the record is lost: NPCs, leveled spells, locations, encounter zones, "
+        "classes and combat styles. On: their compatible changes merge field by field, as for weapons or "
+        "leveled lists (an NPC keeps one mod's added perk and another's added faction). An NPC's appearance "
+        "(race, head parts, hair, face morphs, tints, skin, weight) always comes whole from the last mod that "
+        "changed it, so it matches the face files made from that version. Records only plugins that stay "
+        "change go to Multiplexer_Patch.esp (with the patch on); records a compiled plugin changes go to the "
+        "outputs. Turn it off and Update Build to go back to the winning versions. Not yet confirmed in game.");
     applyPlan_ = new ToggleSwitch("Apply the compatibility patch plan");
     applyPlan_->setToolTip(
         "Records the compatibility patch plan marks Ready (Conflict Report, \"Compatibility patch plan\") are "
@@ -330,6 +341,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         ol->addWidget(makeSectionCard("conflicts", "When mods change the same thing", &body));
         body->addWidget(makeOptionRow("Combine compatible changes", "Keywords, leveled lists and different fields from every mod",
                                       merge_->toolTip(), {merge_}));
+        body->addWidget(makeOptionRow("Merge NPCs and other whole records", "Experimental · NPCs, leveled spells, locations and more",
+                                      mergeWholeTypes_->toolTip(), {mergeWholeTypes_}));
         body->addWidget(makeOptionRow("Apply my patch choices", "Keep changes the winning mod would lose",
                                       applyPlan_->toolTip(), {planPending_, applyPlan_}));
         body->addWidget(makeOptionRow("Merge cell settings", "Lighting, water, location and regions · never precombines",
@@ -1001,7 +1014,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     connect(strategy_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
     connect(exportMode_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
     connect(rules_, &QPlainTextEdit::textChanged, this, [this] { storeOptions(); });
-    for (auto* c : {autoOutputs_, merge_, light_, translatePrevis_, mergeCellConfig_, applyPlan_, brokenAsNull_, patch_,
+    for (auto* c : {autoOutputs_, merge_, mergeWholeTypes_, light_, translatePrevis_, mergeCellConfig_, applyPlan_, brokenAsNull_, patch_,
                     patchOnly_, masterPlaceholders_, newQuestsNpcs_, redirectMasters_})
         connect(c, &QCheckBox::toggled, this, [this] {
             storeOptions();
@@ -1050,6 +1063,7 @@ void CompilationPage::applyPreset(const QString& name)
     newQuestsNpcs_->setChecked(p.newQuests);
     masterPlaceholders_->setChecked(p.placeholders);
     redirectMasters_->setChecked(p.redirect);
+    mergeWholeTypes_->setChecked(false); // experimental: in neither preset
     updatePresetState();
 }
 
@@ -1062,7 +1076,7 @@ void CompilationPage::updatePresetState()
                      light_->isChecked(), brokenAsNull_->isChecked(), newQuestsNpcs_->isChecked(),
                      masterPlaceholders_->isChecked(), redirectMasters_->isChecked()};
     auto same = [&](const Preset& p) {
-        return p.merge == now.merge && p.plan == now.plan && p.cells == now.cells && p.previs == now.previs &&
+        return !mergeWholeTypes_->isChecked() && p.merge == now.merge && p.plan == now.plan && p.cells == now.cells && p.previs == now.previs &&
                p.patch == now.patch && p.patchOnly == now.patchOnly && p.light == now.light &&
                p.brokenNull == now.brokenNull && p.newQuests == now.newQuests &&
                p.placeholders == now.placeholders && p.redirect == now.redirect;
@@ -1194,6 +1208,7 @@ void CompilationPage::loadOptions()
         lightRoomRow_->setVisible(c.lightOutputsWhenPossible);
     translatePrevis_->setChecked(c.translatePrevis);
     mergeCellConfig_->setChecked(c.mergeCellConfig);
+    mergeWholeTypes_->setChecked(c.mergeWholeRecordTypes);
     applyPlan_->setChecked(c.applyPatchPlan);
     brokenAsNull_->setChecked(c.brokenReferencesAsNull);
     masterPlaceholders_->setChecked(c.unusedMasterPlaceholders);
@@ -1228,6 +1243,7 @@ void CompilationPage::storeOptions()
         lightRoomRow_->setVisible(c.lightOutputsWhenPossible);
     c.translatePrevis = translatePrevis_->isChecked();
     c.mergeCellConfig = mergeCellConfig_->isChecked();
+    c.mergeWholeRecordTypes = mergeWholeTypes_->isChecked();
     c.applyPatchPlan = applyPlan_->isChecked();
     c.brokenReferencesAsNull = brokenAsNull_->isChecked();
     c.unusedMasterPlaceholders = masterPlaceholders_->isChecked();

@@ -2144,3 +2144,88 @@ TEST(pre_check_warns_about_saves_when_compiled_mods_of_the_build_in_use_go)
     CHECK(preview.newestSave.filename() == "Save1.fos");
     CHECK(preview.saveUsesBuild);
 }
+
+// "Merge compatible changes in whole-record types": an NPC two plugins change in different ways keeps both
+// changes in the patch, its appearance coming whole from the last plugin that changed any of it. Off: an
+// NPC is a winner-only type, so a chain only plugins that stay hold is left to the game.
+TEST(whole_record_types_merge_when_asked)
+{
+    auto root = buildInstall("wholetypes");
+    auto data = root / "Game" / "Data";
+    auto le = [](uint32_t v) {
+        return std::vector<uint8_t>{uint8_t(v), uint8_t(v >> 8), uint8_t(v >> 16), uint8_t(v >> 24)};
+    };
+    auto faction = [&](uint32_t id) {
+        auto b = le(id);
+        b.push_back(0); // rank
+        return raw("SNAM", b);
+    };
+    auto morph = [](uint8_t v) { return raw("FMRS", std::vector<uint8_t>(36, v)); };
+    writePlugin(data / "BaseNpc.esm", {"Fallout4.esm"},
+                {record("FACT", 0x01000900, {zs("EDID", "SettlerFaction")}),
+                 record("FACT", 0x01000901, {zs("EDID", "TraderFaction")}),
+                 record("HDPT", 0x01000A00, {zs("EDID", "HairShort")}),
+                 record("HDPT", 0x01000A01, {zs("EDID", "HairLong")}),
+                 record("NPC_", 0x01000800,
+                        {zs("EDID", "Settler"), zs("FULL", "Settler"), faction(0x01000900), u32("PNAM", 0x01000A00),
+                         u32("FMRI", 1), morph(1)})},
+                ESM);
+    // X adds a faction and changes the hair; Y renames the NPC and changes a face morph (after X).
+    writePlugin(data / "NpcX.esp", {"Fallout4.esm", "BaseNpc.esm"},
+                {record("NPC_", 0x01000800,
+                        {zs("EDID", "Settler"), zs("FULL", "Settler"), faction(0x01000900), faction(0x01000901),
+                         u32("PNAM", 0x01000A01), u32("FMRI", 1), morph(1)})});
+    writePlugin(data / "NpcY.esp", {"Fallout4.esm", "BaseNpc.esm"},
+                {record("NPC_", 0x01000800,
+                        {zs("EDID", "Settler"), zs("FULL", "Settler of Y"), faction(0x01000900),
+                         u32("PNAM", 0x01000A00), u32("FMRI", 1), morph(9)})});
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*BaseNpc.esm\n*NpcX.esp\n*NpcY.esp\n");
+
+    auto build = [&](bool whole) {
+        auto cfg = configFor(root);
+        cfg.databasePath.clear();
+        cfg.compile.patchOnly = true;
+        cfg.compile.mergeWholeRecordTypes = whole;
+        auto p = std::make_unique<Pipeline>(cfg);
+        p->scan();
+        p->analyse();
+        CHECK(p->compile());
+        CHECK_EQ(p->validation()->errors, uint64_t(0));
+        return p;
+    };
+    {
+        auto p = build(false);
+        const FormKey npc{p->session().findPlugin("BaseNpc.esm")->index, 0x800};
+        CHECK(p->compiledOutput()->indexByKey.count(npc) == 0); // winner only: nothing to patch
+    }
+    auto p = build(true);
+    const auto* c = p->compiledOutput();
+    const FormKey npc{p->session().findPlugin("BaseNpc.esm")->index, 0x800};
+    CHECK(c->indexByKey.count(npc) == 1);
+    const auto& e = c->records[c->indexByKey.at(npc)];
+    CHECK(e.patch);
+    size_t factions = 0;
+    uint32_t hair = 0;
+    std::string name;
+    std::vector<uint8_t> morphs;
+    for (const auto& s : joinFields(e.fields)) {
+        if (s.sig == Signature("SNAM"))
+            ++factions;
+        if (s.sig == Signature("PNAM") && !s.refs.empty())
+            hair = s.refs[0].second.objectId;
+        if (s.sig == Signature("FULL"))
+            name.assign(s.bytes.begin(), std::find(s.bytes.begin(), s.bytes.end(), uint8_t(0)));
+        if (s.sig == Signature("FMRS"))
+            morphs = s.bytes;
+    }
+    CHECK_EQ(factions, size_t(2));                  // X's faction kept
+    CHECK_EQ(name, std::string("Settler of Y"));    // Y's name
+    CHECK(!morphs.empty() && morphs[0] == 9);       // Y's face
+    CHECK_EQ(hair, uint32_t(0xA00));                // the appearance is Y's whole: X's hair is not mixed in
+    // The conflict analysis shows the type as merged.
+    bool merged = false;
+    for (const auto& ce : p->conflicts()->entries)
+        if (ce.key == npc)
+            merged = ce.fieldsMerged();
+    CHECK(merged);
+}
