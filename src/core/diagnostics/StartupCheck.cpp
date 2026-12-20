@@ -686,6 +686,48 @@ std::string loadQuestCheckResult(const std::filesystem::path& file, const std::f
     return text;
 }
 
+std::vector<std::filesystem::path> questCheckResultPlaces(const std::filesystem::path& gameDir,
+                                                          const std::filesystem::path& mo2Path,
+                                                          const std::filesystem::path& picked)
+{
+    std::vector<std::filesystem::path> places;
+    if (!picked.empty())
+        places.push_back(picked);
+    if (!gameDir.empty()) {
+        places.push_back(gameDir / kQuestCheckResult);
+        places.push_back(gameDir / "Data" / kQuestCheckResult);
+    }
+    const auto docs = platform::fallout4DocumentsDir();
+    if (!docs.empty()) {
+        places.push_back(docs / kQuestCheckResult);
+        places.push_back(docs / "F4SE" / kQuestCheckResult);
+    }
+    if (!mo2Path.empty())
+        places.push_back(mo2Path / "overwrite" / kQuestCheckResult);
+    return places;
+}
+
+std::filesystem::path findQuestCheckResult(const std::vector<std::filesystem::path>& places, std::string& searched)
+{
+    std::filesystem::path best;
+    std::filesystem::file_time_type bestTime{};
+    searched.clear();
+    std::error_code ec;
+    for (const auto& f : places) {
+        if (!searched.empty())
+            searched += "; ";
+        searched += pathToUtf8(f.parent_path());
+        if (!std::filesystem::is_regular_file(f, ec))
+            continue;
+        const auto t = std::filesystem::last_write_time(f, ec);
+        if (!ec && (best.empty() || t > bestTime)) {
+            best = f;
+            bestTime = t;
+        }
+    }
+    return best;
+}
+
 bool writeQuestCheckBatch(const std::filesystem::path& file, const StartupCheck& check, std::string& note)
 {
     if (check.allQuests.empty()) {
@@ -740,8 +782,10 @@ std::string formatStartupCheck(const StartupCheck& c)
              "and type:\n"
           << "    scof \"" << kQuestCheckResult << "\"\n"
           << "    bat " << std::string(kQuestCheckBatch).substr(0, std::string(kQuestCheckBatch).size() - 4) << "\n"
-          << "then close the console and check again. " << kQuestCheckBatch << " is in the game folder (beside "
-          << "Fallout4.exe); the result file is written there.\n";
+          << "then quit the game (it may hold the result file open until then) and check again. "
+          << kQuestCheckBatch << " is in the game folder (beside Fallout4.exe); the result file is written there. "
+          << "A console replacement mod can stop scof from writing it: turn that mod off for one session, or save "
+             "the console's text another way and use Open Result File.\n";
     } else {
         o << "Running:             " << c.consoleRunning << "\n"
           << "Ran and stopped:     " << c.consoleRan << "  (not running, a stage was set: it started)\n"

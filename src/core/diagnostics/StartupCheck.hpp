@@ -186,6 +186,14 @@ std::vector<ConsoleQuestAnswer> readQuestCheckOutput(const std::vector<std::stri
 // for another build's quests, and is left out). `note` says what was read or why not.
 std::string loadQuestCheckResult(const std::filesystem::path& file, const std::filesystem::path& exportRoot,
                                  std::string& note);
+// Where the console's scof may have written the result: the game folder (the console's folder when the game
+// is started from it), its Data folder, Documents\My Games\Fallout4 (and its F4SE folder) and, for Mod
+// Organizer 2, its overwrite folder (mo2Path empty: none). A file picked by hand (picked, may be empty) first.
+std::vector<std::filesystem::path> questCheckResultPlaces(const std::filesystem::path& gameDir,
+                                                          const std::filesystem::path& mo2Path,
+                                                          const std::filesystem::path& picked = {});
+// The newest result among those places; empty when there is none. `searched` lists the folders looked in.
+std::filesystem::path findQuestCheckResult(const std::vector<std::filesystem::path>& places, std::string& searched);
 // Writes the batch for the check's quests (unchanged files are left alone). `note` says where, or why not.
 bool writeQuestCheckBatch(const std::filesystem::path& file, const StartupCheck& check, std::string& note);
 std::string formatStartupCheck(const StartupCheck& check);

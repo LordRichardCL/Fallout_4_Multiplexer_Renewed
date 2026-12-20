@@ -943,10 +943,16 @@ int cmdStartupCheck(const Args& a)
     }
     std::printf("%s\nRead against the build in %s\n", pathToUtf8(papyrus).c_str(), pathToUtf8(in.exportRoot).c_str());
     // The console quest check: --console names its result file, --write-batch where its batch goes; by default
-    // both are in the game folder (when the install is scanned).
-    const auto resultFile = a.has("--console") ? utf8ToPath(a.get("--console"))
-                            : gameDir.empty()  ? std::filesystem::path()
-                                               : gameDir / diagnostics::kQuestCheckResult;
+    // the batch goes to the game folder (when the install is scanned) and the result is the newest one found
+    // there or in the other folders the console may write to.
+    std::string searched;
+    const auto resultFile =
+        a.has("--console") ? utf8ToPath(a.get("--console"))
+        : gameDir.empty()  ? std::filesystem::path()
+                           : diagnostics::findQuestCheckResult(diagnostics::questCheckResultPlaces(gameDir, {}),
+                                                               searched);
+    if (!a.has("--console") && !gameDir.empty() && resultFile.empty())
+        std::printf("No console quest check result found (looked in: %s)\n", searched.c_str());
     std::string note;
     if (!resultFile.empty()) {
         in.consoleResult = diagnostics::loadQuestCheckResult(resultFile, in.exportRoot, note);

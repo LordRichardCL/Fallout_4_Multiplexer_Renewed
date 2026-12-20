@@ -606,6 +606,10 @@ bool DiagnosticsPage::papyrusReading(const QString& file, QString* text) const
     return true;
 }
 
+namespace {
+const char* const kQuestResultKey = "diagnostics/questCheckResult"; // a result file picked by hand
+}
+
 QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
 {
     auto slurp = [](const std::filesystem::path& f) {
@@ -637,16 +641,27 @@ QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
                    ", with " + source + ".\n";
     if (const auto warn = dg::logBuildWarning(toPath(papyrusFile), in.exportRoot); !warn.empty())
         head += qs(warn) + "\n";
-    // The console quest check: its result is read from the game folder, and its batch written there.
+    // The console quest check: its batch is written to the game folder; its result is the newest one found
+    // there, in the other folders the console may write to, or the file picked with Open Result File.
     std::filesystem::path gameDir;
     if (const auto inst = app_->currentInstall())
         gameDir = inst->gamePath;
-    std::string note;
-    if (!gameDir.empty())
-        in.consoleResult = dg::loadQuestCheckResult(gameDir / dg::kQuestCheckResult, in.exportRoot, note);
+    const auto& install = app_->config().install;
+    const auto places = dg::questCheckResultPlaces(
+        gameDir, install.kind == fo4mx::InstallKind::ModOrganizer2 ? install.mo2Path : std::filesystem::path(),
+        toPath(QSettings().value(kQuestResultKey).toString()));
+    std::string searched, note;
+    const auto result = dg::findQuestCheckResult(places, searched);
+    if (!result.empty())
+        in.consoleResult = dg::loadQuestCheckResult(result, in.exportRoot, note);
+    else
+        note = std::string("No console quest check result found (") + dg::kQuestCheckResult + "). Looked in: " +
+               searched + ". A console replacement mod can stop the console's scof from writing it: save the "
+               "console's text another way, or turn that mod off for one session, then use Open Result File.";
     const auto check = dg::checkStartup(in);
-    if (!gameDir.empty()) {
+    if (!gameDir.empty() || !result.empty())
         head += qs(note) + "\n";
+    if (!gameDir.empty()) {
         dg::writeQuestCheckBatch(gameDir / dg::kQuestCheckBatch, check, note);
         head += qs(note) + "\n";
     } else {
@@ -732,8 +747,31 @@ void DiagnosticsPage::checkStartup(QString file)
         if (file.isEmpty())
             return;
     }
+    bool again = false;
     showReading("Startup check", file, startupReading(file), "Papyrus logs (*.log)",
-                [this](const QString& f) { checkStartup(f); });
+                [this](const QString& f) { checkStartup(f); }, {},
+                [this, &again](QDialog* dlg, QVBoxLayout*, QHBoxLayout* buttons) {
+                    // The console quest check's result, saved anywhere (a console replacement mod may stop scof).
+                    auto* pick = makeButton("Open Result File…", nullptr, "folder");
+                    pick->setObjectName("openQuestCheckResult");
+                    pick->setToolTip(QString("Pick the console quest check's output (%1, or the console's text "
+                                             "saved another way); it is remembered.")
+                                         .arg(dg::kQuestCheckResult));
+                    buttons->insertWidget(1, pick);
+                    connect(pick, &QPushButton::clicked, dlg, [this, dlg, &again] {
+                        QSettings settings;
+                        const QString f = QFileDialog::getOpenFileName(
+                            dlg, "Open the console quest check result", settings.value(kQuestResultKey).toString(),
+                            "Text (*.txt);;All files (*)");
+                        if (f.isEmpty())
+                            return;
+                        settings.setValue(kQuestResultKey, f);
+                        again = true;
+                        dlg->accept();
+                    });
+                });
+    if (again)
+        checkStartup(file);
 }
 
 QString DiagnosticsPage::saveCheckReading(const QString& file) const

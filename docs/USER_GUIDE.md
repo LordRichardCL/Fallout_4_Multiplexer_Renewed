@@ -828,7 +828,9 @@ A quest that starts without problems leaves no trace in a Papyrus log, so "no tr
 1. Open the console (`~`).
 2. Type `scof "Multiplexer_QuestCheck_Result.txt"` (saves the console's output to that file in the game folder).
 3. Type `bat Multiplexer_QuestCheck` (runs the checks; it takes a moment).
-4. Close the console, and run **Check Startup** again.
+4. Close the console, quit the game (it may hold the result file open until then), and run **Check Startup** again.
+
+Check Startup takes the newest result it finds in the game folder, its `Data` folder, `Documents\My Games\Fallout4` (and its `F4SE` folder) and, with Mod Organizer 2, its `overwrite` folder; when there is none it lists where it looked. A console replacement mod can stop `scof` from writing the file: turn that mod off for one session, or save the console's text another way (the lines such as `GetQuestRunning >> 1.00`, from the start of the batch) and pick it with **Open Result File…** in the Startup check window. A file picked there is remembered, and a newer one found in those folders is used instead.
 
 The "Console quest check" section then lists each quest as running, ran (not running, but past stage 0: it did its job and stopped), not running (with no stage set: it never started, or stopped without setting one), or unknown to the game (its plugin is not loaded), and lists the not-running ones by mod. A result file older than the build is ignored. Nothing is installed in the game for this: it is the game's own console. Quests are named by EditorID where the console takes one, else by FormID.
 

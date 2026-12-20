@@ -4,6 +4,7 @@
 #include "Fixtures.hpp"
 #include "Test.hpp"
 
+#include <algorithm>
 #include <chrono>
 
 #include "diagnostics/HandleLimit.hpp"
@@ -646,6 +647,26 @@ TEST(startup_check_reads_quests_popups_and_mcm_menus)
                                              std::chrono::hours(1));
         CHECK_EQ(loadQuestCheckResult(game / kQuestCheckResult, root, note), std::string("GetQuestRunning >> 1.00\n"));
         CHECK(loadQuestCheckResult(game / "none.txt", root, note).empty());
+
+        // The result is looked for beyond the game folder (the newest wins), and a file picked by hand counts.
+        const auto mo2 = tempDir("startup_check_mo2");
+        const auto places = questCheckResultPlaces(game, mo2, game / "picked.txt");
+        CHECK_EQ(places.front(), game / "picked.txt");
+        CHECK(std::find(places.begin(), places.end(), game / "Data" / kQuestCheckResult) != places.end());
+        CHECK(std::find(places.begin(), places.end(), mo2 / "overwrite" / kQuestCheckResult) != places.end());
+        std::string searched;
+        CHECK_EQ(findQuestCheckResult(places, searched), game / kQuestCheckResult);
+        CHECK(searched.find(fo4mx::pathToUtf8(mo2 / "overwrite")) != std::string::npos);
+        writeFile(mo2 / "overwrite" / kQuestCheckResult, "GetStage >> 10.00\n");
+        std::filesystem::last_write_time(mo2 / "overwrite" / kQuestCheckResult,
+                                         std::filesystem::last_write_time(game / kQuestCheckResult) +
+                                             std::chrono::hours(1));
+        CHECK_EQ(findQuestCheckResult(places, searched), mo2 / "overwrite" / kQuestCheckResult);
+        writeFile(game / "picked.txt", "GetStage >> 20.00\n");
+        std::filesystem::last_write_time(game / "picked.txt",
+                                         std::filesystem::last_write_time(game / kQuestCheckResult) +
+                                             std::chrono::hours(2));
+        CHECK_EQ(findQuestCheckResult(places, searched), game / "picked.txt");
     }
 
     // Without the outputs in the load order the log cannot name their records, and the check says so.
