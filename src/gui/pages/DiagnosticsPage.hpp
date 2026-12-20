@@ -10,6 +10,8 @@
 
 class QLabel;
 class QTreeWidget;
+class QGridLayout;
+class QResizeEvent;
 
 class QDialog;
 class QVBoxLayout;
@@ -24,6 +26,12 @@ class DiagnosticsPage : public Page {
 public:
     explicit DiagnosticsPage(AppController* app, QWidget* parent = nullptr);
     void refresh() override;
+    // The tool cards' columns for a page this wide: 3, 2 or 1 (so their text and buttons stay whole).
+    static int toolColumnsFor(int width);
+    int toolColumns() const { return toolColumns_; }
+
+protected:
+    void resizeEvent(QResizeEvent* e) override;
     // The Load Monitor's log read in plain words (empty: the newest one); with a crash ending, the crash log
     // written at the same time is read too.
     void readLoadMonitorLog(QString file);
@@ -33,6 +41,10 @@ public:
     void checkForEndedSession();
 
 private:
+    void layoutTools(int width);
+    QGridLayout* tools_ = nullptr;
+    std::vector<QWidget*> toolCards_;
+    int toolColumns_ = 0;
     void open(const QString& file);
     // Buffout 4 crash log read against the latest build (empty: the newest one, else ask).
     void readCrashLog(QString file);

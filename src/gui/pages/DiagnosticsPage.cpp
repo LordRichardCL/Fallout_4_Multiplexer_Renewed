@@ -1,4 +1,5 @@
 #include "pages/DiagnosticsPage.hpp"
+#include "widgets/FlowLayout.hpp"
 
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
@@ -32,6 +33,8 @@
 #include "Format.hpp"
 #include "Theme.hpp"
 #include <QGridLayout>
+#include <QResizeEvent>
+#include <QScrollArea>
 #include "widgets/LoadTimeline.hpp"
 #include "widgets/Widgets.hpp"
 
@@ -63,9 +66,62 @@ namespace gui {
 
 namespace dg = fo4mx::diagnostics;
 
+namespace {
+
+// "How to check" with its help badge, at the size of the text around it (a section title is larger).
+QWidget* makeHelpLink(const QString& text, const QString& help)
+{
+    auto* w = makeSectionTitle(text, help);
+    if (auto* title = w->findChild<QLabel*>("SectionTitle")) {
+        title->setObjectName("HelpLink");
+        title->setText("<b>" + text.toHtmlEscaped() + "</b>");
+    }
+    // As tall as the buttons beside it, so its text lines up with theirs.
+    w->setMinimumHeight(QPushButton("X").sizeHint().height());
+    return w;
+}
+
+} // namespace
+
+int DiagnosticsPage::toolColumnsFor(int width)
+{
+    return width >= 1080 ? 3 : width >= 720 ? 2 : 1;
+}
+
+void DiagnosticsPage::layoutTools(int width)
+{
+    const int columns = toolColumnsFor(width);
+    if (columns == toolColumns_ || !tools_)
+        return;
+    toolColumns_ = columns;
+    for (auto* card : toolCards_)
+        tools_->removeWidget(card);
+    for (int c = 0; c < 3; ++c)
+        tools_->setColumnStretch(c, c < columns ? 1 : 0);
+    for (size_t i = 0; i < toolCards_.size(); ++i)
+        tools_->addWidget(toolCards_[i], static_cast<int>(i) / columns, static_cast<int>(i) % columns);
+}
+
+void DiagnosticsPage::resizeEvent(QResizeEvent* e)
+{
+    Page::resizeEvent(e);
+    layoutTools(width());
+}
+
 DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app, parent)
 {
-    auto* l = new QVBoxLayout(this);
+    // In a scroll area: in a small window every card keeps the height its text and buttons need.
+    auto* outer = new QVBoxLayout(this);
+    outer->setContentsMargins(0, 0, 0, 0);
+    auto* scroll = new QScrollArea(this);
+    scroll->setObjectName("diagnosticsScroll");
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    outer->addWidget(scroll);
+    auto* body = new QWidget;
+    scroll->setWidget(body);
+    auto* l = new QVBoxLayout(body);
     l->setContentsMargins(28, 24, 28, 18);
     l->setSpacing(10);
     auto* newest = makeButton("Open Newest Log", "Primary", "diagnostics");
@@ -115,12 +171,14 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                                 {}, "diagnostics"));
 
     // The tools, each with the situation it is for.
-    auto* tools = new QGridLayout;
-    tools->setSpacing(12);
-    auto tool = [&](int row, int col, const QString& icon, const QColor& accent, const QString& title, const QString& when,
+    // Laid out in 3, 2 or 1 columns by the page's width (layoutTools).
+    tools_ = new QGridLayout;
+    tools_->setSpacing(12);
+    auto tool = [&](int, int, const QString& icon, const QColor& accent, const QString& title, const QString& when,
                     QPushButton* button) {
         auto* f = new QFrame;
         f->setObjectName("Card");
+        f->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
         auto* v = new QVBoxLayout(f);
         v->setContentsMargins(14, 12, 14, 12);
         v->setSpacing(6);
@@ -136,9 +194,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         d->setObjectName("OptionDescription");
         d->setAlignment(Qt::AlignLeft | Qt::AlignTop);
         v->addWidget(d, 1);
+        button->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         v->addWidget(button, 0, Qt::AlignLeft);
-        tools->addWidget(f, row, col);
-        tools->setColumnStretch(col, 1);
+        toolCards_.push_back(f);
     };
     tool(0, 0, "warning", theme::kRed, "The game crashed",
          "Reads the newest Buffout 4 crash log and names the original mod behind every compiled record in it.", crash);
@@ -168,7 +226,8 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "Reads the Load Monitor's log: the stages, the longest silences and what the game was doing then, memory, "
          "and how long start-up and save loads took.",
          loadLog);
-    l->addLayout(tools);
+    layoutTools(1200);
+    l->addLayout(tools_);
 
     // The Load Monitor: installed or not, the 0.7 editions left behind, and its package.
     QVBoxLayout* lm = nullptr;
@@ -179,8 +238,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     loadMonitor_->setWordWrap(true);
     loadMonitor_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     lm->addWidget(loadMonitor_);
-    auto* lmButtons = new QHBoxLayout;
-    lmButtons->setSpacing(8);
+    auto* lmButtons = new FlowLayout; // wraps in a small window
     auto* lmRead = makeButton("Read Log", nullptr, "diagnostics");
     auto* lmPrepare = makeButton("Prepare Install Package", nullptr, "export");
     lmPrepare->setObjectName("prepareLoadMonitor");
@@ -199,7 +257,6 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     lmFolder->setAccessibleName("Open Load Monitor Log Folder");
     for (auto* b : {lmRead, lmCompare, lmPrepare, lmOld, lmFolder})
         lmButtons->addWidget(b);
-    lmButtons->addStretch();
     lm->addLayout(lmButtons);
     l->addWidget(lmCard);
     connect(loadLog, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
@@ -232,8 +289,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     xEdit_->setWordWrap(true);
     xEdit_->setTextInteractionFlags(Qt::TextSelectableByMouse);
     xe->addWidget(xEdit_);
-    auto* xeButtons = new QHBoxLayout;
-    xeButtons->setSpacing(8);
+    auto* xeButtons = new FlowLayout;
     auto* xeStart = makeButton("Start xEdit", nullptr, "play");
     xeStart->setObjectName("startXEdit");
     xeStart->setToolTip("Starts xEdit (FO4Edit) the way your mod manager needs: through Mod Organizer 2 when you "
@@ -244,15 +300,14 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                        "Check for Errors results counted by kind and plugin, with the mod behind every output record.");
     for (auto* b : {xeStart, xeRead})
         xeButtons->addWidget(b);
-    auto* xeHow = makeSectionTitle(
+    auto* xeHow = makeHelpLink(
         "How to check",
         "Export, install the output mod and switch it on, then Start xEdit. In its plugin list keep everything "
         "ticked and press OK. When the Messages tab says \"Background Loader: finished\", select the output plugins "
         "(Dummy_Plugin_*.esp and Multiplexer_Patch.esp), right-click, Check for Errors, and wait for \"All Done\". "
         "Close xEdit without saving anything, then Read xEdit Log. An error the original mod has too (check its "
         "plugin the same way) is the mod's own, not the build's.");
-    xeButtons->addSpacing(8);
-    xeButtons->addWidget(xeHow, 1);
+    xeButtons->addWidget(xeHow);
     xe->addLayout(xeButtons);
     l->addWidget(xeCard);
     connect(xeStart, &QPushButton::clicked, this, [this] { startXEdit(); });
@@ -262,20 +317,17 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     QVBoxLayout* rec = nullptr;
     auto* recCard = makeSectionCard("diagnostics", "Diagnostic Recorder: how your last session went", &rec);
     rec->setSpacing(8);
-    auto* recButtons = new QHBoxLayout;
-    recButtons->setSpacing(8);
+    auto* recButtons = new FlowLayout;
     for (auto* b : {newest, openBtn, folder, check, save})
         recButtons->addWidget(b);
-    auto* how = makeSectionTitle("How to record",
+    auto* how = makeHelpLink("How to record",
                                  "Turn on \"Prepare the Diagnostic Recorder\" in Settings, export, and install "
                                  "Multiplexer Output\\Diagnostic Recorder\\Multiplexer Diagnostic Recorder.zip as a "
                                  "mod. Start the game through F4SE; each session writes a log. Findings are likely "
                                  "causes with their evidence, not certainties; for crashes, keep a crash logger such "
                                  "as Buffout 4 as well. When a Multiplexer build is found, the game's load order is "
                                  "compared with the one it was built for.");
-    recButtons->addSpacing(8);
     recButtons->addWidget(how);
-    recButtons->addStretch();
     rec->addLayout(recButtons);
 
     install_ = new QLabel;
@@ -299,6 +351,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     findings_->header()->setSectionResizeMode(2, QHeaderView::Stretch);
     findings_->header()->setSectionResizeMode(3, QHeaderView::ResizeToContents);
     findings_->setColumnWidth(1, 360);
+    findings_->setMinimumHeight(260); // the page scrolls: the table keeps room for its rows
     rec->addWidget(findings_, 1);
     // Until a log is opened: what the section is for and how to get a log, instead of an empty table.
     noLog_ = new QLabel("<p><b>No session opened yet.</b></p><p>The Diagnostic Recorder is an optional F4SE plugin that "

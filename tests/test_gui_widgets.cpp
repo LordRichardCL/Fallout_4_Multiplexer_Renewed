@@ -1231,6 +1231,45 @@ private slots:
             s.remove(k);
     }
 
+    // Diagnostics in a small window: the tool cards go to 2 and then 1 column, the page scrolls, and every
+    // card shows its whole description and button.
+    void diagnostics_cards_stay_whole_in_a_small_window()
+    {
+        QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(1300), 3);
+        QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(900), 2);
+        QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(600), 1);
+        gui::DiagnosticsPage page(app_.get());
+        const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        for (const QSize size : {QSize(1300, 900), QSize(900, 600), QSize(620, 480)}) {
+            page.resize(size);
+            page.show();
+            QCoreApplication::processEvents();
+            QCOMPARE(page.toolColumns(), gui::DiagnosticsPage::toolColumnsFor(size.width()));
+            auto* scroll = page.findChild<QScrollArea*>("diagnosticsScroll");
+            QVERIFY(scroll);
+            // Nothing is wider than the window: the rows of buttons wrap.
+            QVERIFY2(scroll->widget()->width() <= scroll->viewport()->width(),
+                     qPrintable(QString("%1 > %2").arg(scroll->widget()->width()).arg(scroll->viewport()->width())));
+            int cards = 0;
+            for (auto* card : page.findChildren<QFrame*>("Card")) {
+                auto* button = card->findChild<QPushButton*>();
+                auto* text = card->findChild<QLabel*>("OptionDescription");
+                if (!button || !text)
+                    continue;
+                ++cards;
+                QVERIFY2(button->height() >= button->sizeHint().height(), qPrintable(button->text()));
+                QVERIFY2(text->height() >= text->heightForWidth(text->width()), qPrintable(button->text()));
+                QVERIFY(button->geometry().bottom() <= card->contentsRect().bottom());
+            }
+            QVERIFY(cards >= 9); // the nine tool cards (and any section card with a button and a description)
+            if (!shots.isEmpty())
+                scroll->widget()->grab().save(shots + QString("/diagnostics-%1.png").arg(size.width()));
+        }
+        // "How to check" and "How to record" are the size of the text, not section titles.
+        QVERIFY(page.findChildren<QLabel*>("HelpLink").size() >= 2);
+        page.hide();
+    }
+
     // The Load Monitor time line: drawn from a session, with what is under the pointer as its tooltip.
     void load_monitor_timeline_draws_a_session()
     {

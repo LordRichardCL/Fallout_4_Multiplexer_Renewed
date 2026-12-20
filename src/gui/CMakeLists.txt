@@ -18,6 +18,7 @@ add_library(fo4mx_gui STATIC
     widgets/QuickSearch.cpp
     widgets/ScanDialog.cpp
     widgets/LoadTimeline.cpp
+    widgets/FlowLayout.cpp
     models/SqlModel.cpp
     models/GroupedSqlModel.cpp
     pages/Page.hpp
