@@ -303,8 +303,9 @@ bool readsLine(std::string_view t, long long& windowMs, std::string& plugin)
         return false;
     }
     std::string_view list = t.substr(s + 4);
-    if (const size_t more = list.find(" (+"); more != std::string_view::npos)
-        list = list.substr(0, more);
+    for (const char* tail : {" (streamed sound only", " (+"}) // 0.9.2 marks music-only windows
+        if (const size_t more = list.find(tail); more != std::string_view::npos)
+            list = list.substr(0, more);
     plugin.clear();
     size_t start = 0;
     while (start < list.size()) {

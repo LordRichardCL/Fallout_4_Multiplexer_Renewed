@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Load Monitor 0.9.2: the main menu's music no longer hides a silence.** The music is read a little at a time for as long as it plays, and each read counted as the game being busy. So after the plugins were read, minutes of the engine building its data in memory showed only *Reads in the last 5 s: MUS_MainTheme.xwm 0.9 MB* and no silence note (seen in a real log: about 2.5 minutes with no note). Reads of streamed sound (`.xwm`, `.wav`, `.fuz`) are now counted but are not activity, and are not shown as the file being read. Opening one still counts, so a burst of voice files opened at start-up is not taken for a silence. A 5 s summary of only streamed sound says so.
+  *Tested:* new checks: which files are streamed sound, a summary of only music marked and one with an archive not marked; MinGW syntax check of the DLL; full core and GUI suites, ASan. The DLL is built by CI. **Not yet run in the game.**
+
 - **Load Monitor 0.9.1: its log goes to Documents\My Games\Fallout4\F4SE.** That's beside the Archive Loader's, the Diagnostic Recorder's and F4SE's own logs, instead of beside the DLL in `Data\F4SE\Plugins`, where Vortex's deployment and Mod Organizer 2's overwrite folder picked up files they did not deploy. The kept logs and the load times file go there too; the load times file beside the DLL is moved over once, so the overlay's "last time" readings carry on. The DLL's folder is used only when Documents cannot be written. The app already read both folders (the newest log wins), so nothing changes there.
   *Tested:* MinGW syntax check of the DLL; full core and GUI suites. The DLL is built by CI. **Not yet run in the game.**
 

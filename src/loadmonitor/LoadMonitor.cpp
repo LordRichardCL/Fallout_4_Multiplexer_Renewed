@@ -72,8 +72,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 1);
-constexpr const char* kVersionText = "0.9.1";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 2);
+constexpr const char* kVersionText = "0.9.2";
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
 // know this one, which has the old standard edition's name) and this one stays off: two would observe and
@@ -615,6 +615,12 @@ BOOL WINAPI onRead(HANDLE h, LPVOID buffer, DWORD wanted, LPDWORD got, LPOVERLAP
             }
             f->bytes.fetch_add(n, std::memory_order_relaxed);
             f->reads.fetch_add(1, std::memory_order_relaxed);
+            // Streamed sound (the main menu's music) plays on while the engine is silent: counted, but
+            // not activity, and not what the overlay names as being read.
+            if (f->streamed) {
+                SetLastError(err);
+                return r;
+            }
             const long long t = now();
             g_lastReadAt.store(t, std::memory_order_relaxed);
 #if FO4MX_LOADMON_MEMORY

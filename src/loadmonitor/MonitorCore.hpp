@@ -94,6 +94,16 @@ inline bool isPrecombineOrPrevis(std::string_view path, std::string_view lowerDa
     return k.rfind("data\\meshes\\precombined\\", 0) == 0 || k.rfind("data\\vis\\", 0) == 0;
 }
 
+// Sound the game streams while it plays (the main menu's music, the radio, voices): read a little at a
+// time for as long as it plays, on the sound thread. Its reads are not loading, so they do not end a
+// silence (the main menu's music would hide minutes of the engine building its data). Opening one still
+// counts.
+inline bool isStreamedSound(std::string_view name)
+{
+    const std::string n = lowerAscii(name);
+    return endsWith(n, ".xwm") || endsWith(n, ".wav") || endsWith(n, ".fuz");
+}
+
 inline FileKind classify(std::string_view path, std::string_view lowerDataDir)
 {
     const std::string p = lowerAscii(path);
@@ -261,6 +271,7 @@ struct TrackedFile {
     // inside the archive.
     std::atomic<std::uint64_t> lastOffset{~0ull};
     int drive = -1; // 0 for A: ... 25 for Z:, -1 another kind of path
+    bool streamed = false; // streamed sound (isStreamedSound): its reads are not loading activity
 };
 
 // Which open handle belongs to which tracked file, for observing reads. Look-ups take a shared lock and
@@ -286,6 +297,7 @@ public:
             f->name = fileName(path);
             f->kind = kind;
             f->drive = driveIndex(path, dataDir_);
+            f->streamed = isStreamedSound(f->name);
             byPath_.emplace(key, f);
         } else {
             f = it->second;
@@ -378,6 +390,11 @@ inline std::string intervalLine(const std::vector<std::pair<const TrackedFile*, 
         s += (i ? ", " : "") + reads[i].first->name + " " + megabytes(reads[i].second);
     if (reads.size() > shown)
         s += " (+" + std::to_string(reads.size() - shown) + " more files)";
+    bool onlySound = true;
+    for (const auto& r : reads)
+        onlySound = onlySound && r.first->streamed;
+    if (onlySound)
+        s += " (streamed sound only: not counted as loading)";
     return s;
 }
 

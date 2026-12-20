@@ -64,6 +64,19 @@ TEST(load_monitor_counts_reads_per_file_and_by_handle)
     CHECK_EQ(intervalLine(first, 5), std::string("Reads in the last 5 s: A.esp 3.0 MB, Main.ba2 1.0 MB"));
     CHECK(t.takeInterval().empty()); // nothing new since
     CHECK(intervalLine({}, 5).empty());
+    // Streamed sound: its reads are not loading, and a window of only that says so.
+    CHECK(isStreamedSound("MUS_MainTheme.xwm") && isStreamedSound("00174778_1.FUZ") && isStreamedSound("a.wav"));
+    CHECK(!isStreamedSound("A.esp") && !isStreamedSound("Main.ba2") && !isStreamedSound("x.xwm.txt"));
+    CHECK(!a->streamed && !b->streamed);
+    TrackedFile* music = t.opened(20, "Data\\Music\\MUS_MainTheme.xwm", FileKind::Loose, 0);
+    CHECK(music->streamed);
+    music->bytes += 900 * 1024;
+    CHECK_EQ(intervalLine(t.takeInterval(), 5),
+             std::string("Reads in the last 5 s: MUS_MainTheme.xwm 0.9 MB (streamed sound only: not counted as loading)"));
+    music->bytes += 900 * 1024;
+    b->bytes += 1024 * 1024;
+    CHECK_EQ(intervalLine(t.takeInterval(), 5), std::string("Reads in the last 5 s: Main.ba2 1.0 MB, MUS_MainTheme.xwm 0.9 MB"));
+    t.closed(20);
     CHECK_EQ(readingText(*a), std::string("Reading A.esp (3.0 MB of 4.0 MB read so far)"));
 
     // A closed handle no longer counts; opening the same path again shares the file's counters.
