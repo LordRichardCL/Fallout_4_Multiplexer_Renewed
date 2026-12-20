@@ -36,6 +36,7 @@
 #include <QGridLayout>
 #include <QResizeEvent>
 #include <QScrollArea>
+#include <QStyle>
 #include "widgets/LoadTimeline.hpp"
 #include "widgets/Widgets.hpp"
 
@@ -91,16 +92,27 @@ int DiagnosticsPage::toolColumnsFor(int width)
 
 void DiagnosticsPage::layoutTools(int width)
 {
-    const int columns = toolColumnsFor(width);
-    if (columns == toolColumns_ || !tools_)
+    if (!tools_)
         return;
-    toolColumns_ = columns;
+    const int columns = toolColumnsFor(width);
+    if (columns != toolColumns_) {
+        toolColumns_ = columns;
+        for (auto* card : toolCards_)
+            tools_->removeWidget(card);
+        for (int c = 0; c < 3; ++c)
+            tools_->setColumnStretch(c, c < columns ? 1 : 0);
+        for (size_t i = 0; i < toolCards_.size(); ++i)
+            tools_->addWidget(toolCards_[i], static_cast<int>(i) / columns, static_cast<int>(i) % columns);
+    }
+    // Each card at least as tall as its wrapped text and button need at the width it gets: the grid's own
+    // minimum is a guess at the text's width, too short when the font is wider (the button was squeezed).
+    // The width is worked out from the page's (less the body's margins and a scroll bar), so it is never more
+    // than the card gets, and the height never less than it needs.
+    const int scrollBar = style()->pixelMetric(QStyle::PM_ScrollBarExtent);
+    const int column = (width - 56 - scrollBar - tools_->horizontalSpacing() * (columns - 1)) / columns;
     for (auto* card : toolCards_)
-        tools_->removeWidget(card);
-    for (int c = 0; c < 3; ++c)
-        tools_->setColumnStretch(c, c < columns ? 1 : 0);
-    for (size_t i = 0; i < toolCards_.size(); ++i)
-        tools_->addWidget(toolCards_[i], static_cast<int>(i) / columns, static_cast<int>(i) % columns);
+        if (card->layout())
+            card->setMinimumHeight(column > 0 ? std::max(card->layout()->totalHeightForWidth(column), 0) : 0);
 }
 
 void DiagnosticsPage::resizeEvent(QResizeEvent* e)
