@@ -14,7 +14,8 @@
 //     same arguments and returns its result and error code. No game address, structure or hook in game
 //     code is used, so it does not depend on the game version.
 //
-// The log is MultiplexerLoadMonitor.log beside the DLL (Data\F4SE\Plugins). The overlay is a small
+// The log is MultiplexerLoadMonitor.log in Documents\My Games\Fallout4\F4SE (beside the DLL when that
+// cannot be written). The overlay is a small
 // click-through window in the corner of the game window, drawn by its own thread so it keeps counting
 // when the game stops responding. It needs windowed or borderless mode: in exclusive full screen Windows
 // shows only the game's own picture, so no other window can appear over it (the log has everything).
@@ -71,8 +72,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 0);
-constexpr const char* kVersionText = "0.9.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 1);
+constexpr const char* kVersionText = "0.9.1";
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
 // know this one, which has the old standard edition's name) and this one stays off: two would observe and
@@ -1637,9 +1638,11 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         if (const std::wstring docs = knownFolder(FOLDERID_Documents); !docs.empty())
             g_myGames = docs + L"My Games\\" + saveFolder + L"\\";
 
-        // The log of the session before is kept (KeepLogs), then the new one is created: beside the DLL, or
-        // where the game keeps its F4SE logs when that folder cannot be written to.
-        for (const std::wstring& dir : {moduleDir(), g_myGames.empty() ? std::wstring() : g_myGames + L"F4SE\\"}) {
+        // The log of the session before is kept (KeepLogs), then the new one is created: where the game
+        // keeps its F4SE logs (Documents\My Games\Fallout4\F4SE, beside the other Multiplexer logs), or
+        // beside the DLL when that folder cannot be written to. Never in Data first: Vortex and Mod
+        // Organizer 2 would see files they did not deploy there.
+        for (const std::wstring& dir : {g_myGames.empty() ? std::wstring() : g_myGames + L"F4SE\\", moduleDir()}) {
             if (dir.empty())
                 continue;
             CreateDirectoryW(dir.c_str(), nullptr);
@@ -1651,6 +1654,15 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
                 g_logDir = dir;
                 break;
             }
+        }
+        // Up to 0.9.0 the log went beside the DLL: its load times come along, so the "last time" readings
+        // carry on (the older logs there stay where they are; the app reads both folders).
+        if (!g_logDir.empty() && g_logDir != moduleDir()) {
+            const std::wstring now = g_logDir + wide(kLoadTimesFile);
+            const std::wstring before = moduleDir() + wide(kLoadTimesFile);
+            if (GetFileAttributesW(now.c_str()) == INVALID_FILE_ATTRIBUTES &&
+                GetFileAttributesW(before.c_str()) != INVALID_FILE_ATTRIBUTES)
+                MoveFileExW(before.c_str(), now.c_str(), MOVEFILE_COPY_ALLOWED);
         }
         if (!oldEditions.empty()) {
             log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText +

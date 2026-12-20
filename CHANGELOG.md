@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Load Monitor 0.9.1: its log goes to Documents\My Games\Fallout4\F4SE.** That's beside the Archive Loader's, the Diagnostic Recorder's and F4SE's own logs, instead of beside the DLL in `Data\F4SE\Plugins`, where Vortex's deployment and Mod Organizer 2's overwrite folder picked up files they did not deploy. The kept logs and the load times file go there too; the load times file beside the DLL is moved over once, so the overlay's "last time" readings carry on. The DLL's folder is used only when Documents cannot be written. The app already read both folders (the newest log wins), so nothing changes there.
+  *Tested:* MinGW syntax check of the DLL; full core and GUI suites. The DLL is built by CI. **Not yet run in the game.**
+
 - **Fix: Apply to Game after exporting straight into Vortex's staging folder.** Its dialog said *This export did not write Multiplexer Output.zip. Export again.*, as if Apply needed a zip. It now says the export is the mod "Multiplexer Output …" in Vortex's staging folder, whether it is deployed (the game's Data folder has this build's output plugins), and what to do next: refresh Vortex's Mods page, enable it, Deploy and close Vortex, or, once deployed, only close Vortex. The message after Apply says the same. Apply has never needed the zip for this kind of export. Any other blocker (for example *Vortex is running*) is listed below in the dialog as before.
   *Tested:* a new test: exported into staging, the app closed, the mod deployed and its outputs ticked in plugins.txt, the build reopened: Apply switches the load order over with no zip and no blocker; the existing test (not deployed: the blocker names the mod, not a zip); full core and GUI suites, ASan. Not yet tried in Vortex itself.
 

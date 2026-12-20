@@ -1778,8 +1778,9 @@ std::string loadMonitorInstructions()
            "Remove any older edition first (MultiplexerLoadMonitorExclusiveFS.dll, MultiplexerLoadMonitorMemory.dll,\n"
            "MultiplexerLoadMonitorMemoryExclusiveFS.dll): one of them would run instead.\n"
            "\n"
-           "Its log is Data\\F4SE\\Plugins\\MultiplexerLoadMonitor.log (Mod Organizer 2: in overwrite), the five\n"
-           "logs before it are in the \"MultiplexerLoadMonitor Logs\" folder beside it, and the load times in\n"
+           "Its log is Documents\\My Games\\Fallout4\\F4SE\\MultiplexerLoadMonitor.log, beside the other F4SE\n"
+           "logs (Data\\F4SE\\Plugins when that folder cannot be written), the five logs before it are in the\n"
+           "\"MultiplexerLoadMonitor Logs\" folder beside it, and the load times in\n"
            "\"MultiplexerLoadMonitor Load Times.tsv\".\n"
            "\n"
            "Uninstall: disable or remove the mod, or delete the DLL.\n";

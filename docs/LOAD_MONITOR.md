@@ -11,7 +11,7 @@ The easiest way is from the app: **Diagnostics → Load Monitor → Prepare Inst
 
 By hand: copy `MultiplexerLoadMonitor.dll` (and optionally `MultiplexerLoadMonitor.ini`, see Settings) from the release package into `Data\F4SE\Plugins\`.
 
-The log is written to `Data\F4SE\Plugins\MultiplexerLoadMonitor.log` at each start. If that folder can't be written to, the log goes to `Documents\My Games\Fallout4\F4SE\` instead. Under MO2, files the game writes into `Data` land in the `overwrite` folder.
+The log is written to `Documents\My Games\Fallout4\F4SE\MultiplexerLoadMonitor.log` at each start, beside the Archive Loader's, the Diagnostic Recorder's and F4SE's own logs; the earlier logs and the load times file are in the same folder. Only if that folder can't be written to does the log go beside the DLL (`Data\F4SE\Plugins`). Up to 0.9.0 the log was beside the DLL; 0.9.1 moves the load times file over the first time it runs, and the app still reads the older logs in either folder.
 
 To remove it, delete the DLL (or the mod). It leaves nothing behind except its logs and its load times file.
 
