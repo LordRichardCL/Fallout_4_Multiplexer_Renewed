@@ -1239,11 +1239,15 @@ private slots:
         QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(900), 2);
         QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(600), 1);
         gui::DiagnosticsPage page(app_.get());
+        // Not on the screen: a real window (Windows CI) is fitted to the screen, smaller than 1,300 px.
+        page.setAttribute(Qt::WA_DontShowOnScreen);
         const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
         for (const QSize size : {QSize(1300, 900), QSize(900, 600), QSize(620, 480)}) {
             page.resize(size);
             page.show();
-            QCoreApplication::processEvents();
+            for (int i = 0; i < 3; ++i)
+                QCoreApplication::processEvents(); // the resize, then the layouts it asks for
+            QCOMPARE(page.width(), size.width());
             QCOMPARE(page.toolColumns(), gui::DiagnosticsPage::toolColumnsFor(size.width()));
             auto* scroll = page.findChild<QScrollArea*>("diagnosticsScroll");
             QVERIFY(scroll);
