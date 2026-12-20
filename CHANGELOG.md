@@ -11,6 +11,17 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Load Monitor 0.9: what it was loading, and why it was slow.** Still only watching Windows calls the game makes:
+  - *The file inside an archive*: a silence's last archive read is named as a file (*In the archive: textures\\somemod\\rock_d.dds (in SomeMod - Textures.ba2, from SomeMod)*), from where in the archive the read was and the scanned archives' contents.
+  - *Missing files*: files the game asked for under Data that were not there are logged; the reading lists, by folder, the assets no archive or mod provides (Strings files and other probes are left out).
+  - *Loose files that replace an archive's copy*, by mod and archive (each loose file is now named once even with `LooseFiles=0`).
+  - *File access*: average and slowest file open (slow opens point at antivirus), and reading speed per drive (a hard-disk speed is named).
+  - *Video memory*: the largest use against Windows' budget, when, and a note within 10% of it (read since 0.7, now in the reading).
+  - *Loading during play*: bursts of reading after a save has loaded (doors, fast travel), timed from file reads; written to the load times file, and Build History has an **In play** column.
+  - *The overlay's progress*: *Starting for 1 min 12 s (last time 3 min 10 s to the main menu: about 37%)*.
+  - *A time line*: the reading shows the session on a time line (stages, silences, hangs, loading during play, reads per 5 s, committed memory, with tooltips), and **Save Report (HTML)…** / `fo4mx load-log --html FILE` writes it with the reading as one web page to share.
+  *Tested:* new tests: paths under Data, drive letters, names kept once up to a limit, open times and read speed lines, loading bursts (start, end, the files read most), the progress line, the archive position line; a log with each new line read back (silence archive position, files not found, loose files in both forms, file access, video memory peak, loading during play, the series for the time line) and put against an asset index with a real BA2 written by the test (the file at a byte inside the second entry; a header byte is none), missing files by folder with the provided one and the Strings probe left out, a loose file replacing the archive's copy by mod; the reading with and without the scan; in-play times per build; the time line (spans, end, ticks and their labels, escaping in SVG and HTML, no picture without times) and the widget drawn with what is under the pointer; the HTML report checked in a browser in light and dark; full core and GUI suites, ASan. The DLL itself passed a MinGW syntax check here; it is built by CI. **Not yet run in the game.**
+
 - **Text size.** Settings → Appearance → *Text size*: Normal, Larger (1.15 times) or Largest (1.3 times), for every page's text, the tables and the log; it shows the next time the app starts. The User Guide also lists the keyboard shortcuts (Ctrl+K, Ctrl+1 to Ctrl+9, F1).
   *Tested:* a new GUI test: the sizes in a style sheet scale (whole and decimal sizes; other values untouched; Normal leaves the sheet as it is), and Settings stores the choice and says a restart shows it; full core and GUI suites. Not yet looked at in the app at Largest.
 

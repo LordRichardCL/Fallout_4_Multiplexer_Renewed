@@ -1,5 +1,7 @@
 #include "diagnostics/LoadMonitorLog.hpp"
 
+#include "assets/AssetIndex.hpp"
+#include "ba2/Ba2Archive.hpp"
 #include "engine/BuildHistory.hpp"
 #include "engine/CompilationEngine.hpp"
 #include "util/Platform.hpp"
@@ -11,7 +13,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <map>
+#include <set>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -323,6 +327,63 @@ bool readsLine(std::string_view t, long long& windowMs, std::string& plugin)
 
 } // namespace
 
+namespace {
+
+// "3.2 GB" / "820.0 MB" at `at` in the text: the size in MB (-1 when not a size).
+double sizeMb(std::string_view t, size_t at = 0)
+{
+    size_t i = at;
+    while (i < t.size() && t[i] == ' ')
+        ++i;
+    size_t j = i;
+    while (j < t.size() && ((t[j] >= '0' && t[j] <= '9') || t[j] == '.'))
+        ++j;
+    if (j == i)
+        return -1;
+    double v = 0;
+    try {
+        v = std::stod(std::string(t.substr(i, j - i)));
+    } catch (...) {
+        return -1;
+    }
+    const auto unit = t.substr(j, 3);
+    if (unit == " GB")
+        return v * 1024;
+    if (unit == " MB")
+        return v;
+    return -1;
+}
+
+double numberAt(std::string_view t, size_t at)
+{
+    size_t j = at;
+    while (j < t.size() && ((t[j] >= '0' && t[j] <= '9') || t[j] == '.'))
+        ++j;
+    if (j == at)
+        return -1;
+    try {
+        return std::stod(std::string(t.substr(at, j - at)));
+    } catch (...) {
+        return -1;
+    }
+}
+
+// "Reads in the last 5 s: A.esp 12.0 MB, B.ba2 3.0 MB (+2 more files)": the MB of the files listed.
+double readsMb(std::string_view t)
+{
+    double total = 0;
+    for (size_t at = t.find(" MB"); at != std::string_view::npos; at = t.find(" MB", at + 3)) {
+        size_t i = at;
+        while (i > 0 && ((t[i - 1] >= '0' && t[i - 1] <= '9') || t[i - 1] == '.'))
+            --i;
+        if (i < at && i > 0 && t[i - 1] == ' ')
+            total += numberAt(t, i);
+    }
+    return total;
+}
+
+} // namespace
+
 bool worldFileCell(std::string_view path, WorldFileCell& out)
 {
     std::string p(path);
@@ -372,6 +433,139 @@ bool worldFileCell(std::string_view path, WorldFileCell& out)
         return true;
     }
     return false;
+}
+
+long long ba2EntryAt(const Ba2Archive& archive, std::uint64_t offset)
+{
+    const auto& entries = archive.entries();
+    for (size_t i = 0; i < entries.size(); ++i) {
+        const auto& e = entries[i];
+        if (e.chunks.empty()) {
+            const std::uint64_t stored = e.packedSize ? e.packedSize : e.unpackedSize;
+            if (offset >= e.offset && offset < e.offset + std::max<std::uint64_t>(stored, 1))
+                return static_cast<long long>(i);
+        } else {
+            for (const auto& c : e.chunks) {
+                const std::uint64_t stored = c.packedSize ? c.packedSize : c.unpackedSize;
+                if (offset >= c.offset && offset < c.offset + std::max<std::uint64_t>(stored, 1))
+                    return static_cast<long long>(i);
+            }
+        }
+    }
+    return -1;
+}
+
+namespace {
+
+// Whether a file the game did not find matters: asset kinds the game needs to draw, animate, play or run.
+// Strings files (looked for beside every plugin, localised or not), INI files and the like are probes.
+bool assetThatMatters(const std::string& normalized)
+{
+    static const char* kinds[] = {".nif", ".dds", ".bgsm", ".bgem", ".hkx", ".wav", ".xwm", ".fuz", ".lip",
+                                  ".pex", ".swf", ".uvd", ".tri", ".ssf", ".bto", ".btr", ".gfx"};
+    if (normalized.rfind("strings\\", 0) == 0)
+        return false;
+    for (const char* k : kinds)
+        if (iendsWith(normalized, k))
+            return true;
+    return false;
+}
+
+// "Meshes\SomeMod" (the first two folders), or the first folder for a file directly in it.
+std::string folderOf(const std::string& path)
+{
+    const size_t a = path.find('\\');
+    if (a == std::string::npos)
+        return "(Data)";
+    const size_t b = path.find('\\', a + 1);
+    if (b == std::string::npos)
+        return path.substr(0, a);
+    return path.substr(0, b);
+}
+
+} // namespace
+
+LoadMonitorAssets resolveLoadMonitorAssets(const LoadMonitorReading& r, const AssetIndex& assets)
+{
+    LoadMonitorAssets out;
+    // The file inside the archive at each silence's archive position.
+    out.silenceFiles.resize(r.silences.size());
+    for (size_t i = 0; i < r.silences.size(); ++i) {
+        const auto& sil = r.silences[i];
+        if (!sil.hasArchiveOffset || sil.archive.empty())
+            continue;
+        for (const auto& a : assets.archives) {
+            if (!a.archive || toLower(a.name) != toLower(sil.archive))
+                continue;
+            const long long e = ba2EntryAt(*a.archive, sil.archiveOffset);
+            if (e < 0)
+                break;
+            const auto& entry = a.archive->entries()[static_cast<size_t>(e)];
+            out.silenceFiles[i] = (entry.path.empty() ? unnamedBa2Path(entry) : entry.path) + " (in " + a.name +
+                                  (a.modName.empty() ? std::string() : ", from " + a.modName) + ")";
+            break;
+        }
+    }
+    // Files not found that no mod provides, by folder.
+    std::map<std::string, LoadMonitorAssets::Missing> missing;
+    std::set<std::string> seen;
+    for (const auto& path : r.notFound) {
+        const std::string n = normalizeAssetPath(path);
+        if (!seen.insert(n).second || !assetThatMatters(n))
+            continue;
+        if (assets.find(n)) {
+            ++out.notFoundProvided; // an archive (or another spelling) has it: the game found it there
+            continue;
+        }
+        const std::string folder = folderOf(path);
+        auto& m = missing[toLower(folder)];
+        if (m.folder.empty())
+            m.folder = folder;
+        ++m.count;
+        ++out.missingTotal;
+        if (m.examples.size() < 3)
+            m.examples.push_back(path);
+    }
+    for (auto& [k, m] : missing)
+        out.missing.push_back(std::move(m));
+    std::stable_sort(out.missing.begin(), out.missing.end(), [](const auto& a, const auto& b) { return a.count > b.count; });
+    // Loose files that an archive also has: the loose copy wins (the game reads it), by the mod providing it.
+    std::map<std::string, LoadMonitorAssets::Override> overrides;
+    std::map<std::string, std::map<std::string, size_t>> lost;
+    seen.clear();
+    for (const auto& path : r.looseFiles) {
+        const std::string n = normalizeAssetPath(path);
+        if (!seen.insert(n).second)
+            continue;
+        const AssetEntry* e = assets.find(n);
+        if (!e || e->sources.empty())
+            continue;
+        const AssetSource* archived = nullptr;
+        const AssetSource* loose = nullptr;
+        for (const auto& src : e->sources)
+            (src.archive != kLooseFile ? archived : loose) = &src;
+        if (!archived || !loose) {
+            ++out.looseOnly;
+            continue;
+        }
+        const std::string mod = assets.modName(*loose); // the game opened the loose copy: it is the one read
+        auto& o = overrides[toLower(mod)];
+        if (o.mod.empty())
+            o.mod = mod;
+        ++o.files;
+        ++out.overrideTotal;
+        if (o.examples.size() < 3)
+            o.examples.push_back(path);
+        ++lost[toLower(mod)][assets.archives[archived->archive].name];
+    }
+    for (auto& [k, o] : overrides) {
+        for (const auto& [a, n] : lost[k])
+            o.archives.emplace_back(a, n);
+        std::stable_sort(o.archives.begin(), o.archives.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        out.overrides.push_back(std::move(o));
+    }
+    std::stable_sort(out.overrides.begin(), out.overrides.end(), [](const auto& a, const auto& b) { return a.files > b.files; });
+    return out;
 }
 
 LoadMonitorReading readLoadMonitorLog(std::string_view text)
@@ -495,6 +689,7 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             }
             inHang = false;
         } else if (t.rfind("Reads in the last ", 0) == 0) {
+            r.points.push_back({at, readsMb(t), -1});
             long long windowMs = 0;
             std::string plugin;
             if (readsLine(t, windowMs, plugin) && !plugin.empty()) {
@@ -531,6 +726,16 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             std::string path(t.substr(18));
             if (const size_t cut = path.rfind(" ("); cut != std::string::npos)
                 path.resize(cut);
+            // Under Data (also for the loose files that replace an archive's copy).
+            {
+                std::string low = toLower(path);
+                std::replace(low.begin(), low.end(), '/', '\\');
+                const size_t d = low.rfind("\\data\\");
+                if (d != std::string::npos)
+                    r.looseFiles.push_back(path.substr(d + 6));
+                else if (low.rfind("data\\", 0) == 0)
+                    r.looseFiles.push_back(path.substr(5));
+            }
             WorldFileCell c;
             if (worldFileCell(path, c)) {
                 const size_t slash = path.find_last_of("\\/");
@@ -545,6 +750,73 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                     cf.previs = true;
                 else
                     ++cf.meshes;
+            }
+        } else if (t.rfind("Last archive position: ", 0) == 0) {
+            const size_t by = t.rfind(" at byte ");
+            if (by != std::string_view::npos && inSilence && !r.silences.empty()) {
+                auto& sil = r.silences.back();
+                sil.archive = std::string(t.substr(23, by - 23));
+                try {
+                    sil.archiveOffset = std::stoull(std::string(t.substr(by + 9)));
+                    sil.hasArchiveOffset = true;
+                } catch (...) {
+                }
+            }
+        } else if (t.rfind("Not found: ", 0) == 0) {
+            r.notFound.emplace_back(t.substr(11));
+        } else if (t.rfind("Loose file: ", 0) == 0) {
+            r.looseFiles.emplace_back(t.substr(12));
+        } else if (t.rfind("File opens: ", 0) == 0) {
+            r.openTimes = std::string(t);
+            if (const size_t a = t.find("average "); a != std::string_view::npos)
+                r.averageOpenMs = numberAt(t, a + 8);
+            if (const size_t a = t.find("slowest "); a != std::string_view::npos)
+                r.slowestOpenMs = numberAt(t, a + 8);
+        } else if (t.rfind("Reading speed: ", 0) == 0) {
+            r.readSpeed = std::string(t);
+            r.drives.clear();
+            // "C: 820 MB/s (3.2 GB read, 4.0 s inside reads; 12345 reads), D: ..."
+            for (size_t at = t.find(" MB/s ("); at != std::string_view::npos; at = t.find(" MB/s (", at + 7)) {
+                size_t i = at;
+                while (i > 0 && t[i - 1] >= '0' && t[i - 1] <= '9')
+                    --i;
+                if (i < 3 || t[i - 1] != ' ' || t[i - 2] != ':')
+                    continue;
+                LoadMonitorReading::DriveSpeed d;
+                d.drive = t[i - 3];
+                d.mbPerSecond = numberAt(t, i);
+                d.mbRead = sizeMb(t, at + 7);
+                if (const size_t in = t.find(" read, ", at); in != std::string_view::npos)
+                    d.secondsInReads = numberAt(t, in + 7);
+                r.drives.push_back(d);
+            }
+        } else if (t.rfind("Files named so far: ", 0) == 0) {
+            r.namedSoFar = std::string(t.substr(20));
+        } else if (t.rfind("Loading during play: ", 0) == 0) {
+            LoadMonitorReading::PlayLoad p;
+            p.at = at;
+            p.ms = parseDuration(t.substr(21, t.find(", ") == std::string_view::npos ? std::string_view::npos
+                                                                                    : t.find(", ") - 21));
+            if (const size_t c = t.find(", "); c != std::string_view::npos)
+                p.mb = sizeMb(t, c + 2);
+            if (const size_t m = t.find("; most from "); m != std::string_view::npos)
+                p.top = std::string(t.substr(m + 12));
+            r.playLoads.push_back(std::move(p));
+        } else if (t.rfind("Memory: game ", 0) == 0) {
+            LoadMonitorReading::Point pt;
+            pt.at = at;
+            pt.commitGb = sizeMb(t, 13) / 1024;
+            r.points.push_back(pt);
+            if (const size_t v = t.find("; video memory "); v != std::string_view::npos) {
+                const double used = sizeMb(t, v + 15) / 1024;
+                const size_t of = t.find(" of ", v + 15);
+                const double budget = of == std::string_view::npos ? -1 : sizeMb(t, of + 4) / 1024;
+                if (used >= 0 && budget > 0 && used >= r.vramPeakGb) {
+                    r.vramPeakGb = used;
+                    r.vramBudgetGb = budget;
+                    r.vramPeakAt = at;
+                    r.vramPeakStage = r.stages.empty() ? std::string() : r.stages.back().name;
+                }
             }
         } else if (t.rfind("Load time: ", 0) == 0) {
             r.loadTimes.emplace_back(t.substr(11));
@@ -625,7 +897,8 @@ std::string loadMonitorEnding(const LoadMonitorReading& r)
            ": the game crashed (or was ended without hanging first). Look for a crash log from Buffout 4.";
 }
 
-std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSources* sources)
+std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSources* sources,
+                                     const LoadMonitorAssets* assets)
 {
     std::ostringstream o;
     o << "Load Monitor " << (r.version.empty() ? std::string("(version not found)") : r.version);
@@ -670,15 +943,17 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
              "the next file is being read.\n";
     }
     if (!r.silences.empty()) {
-        auto sorted = r.silences;
-        std::stable_sort(sorted.begin(), sorted.end(), [](const auto& a, const auto& b) { return a.ms > b.ms; });
+        std::vector<const LoadMonitorReading::Silence*> sortedFrom;
+        for (const auto& x : r.silences)
+            sortedFrom.push_back(&x);
+        std::stable_sort(sortedFrom.begin(), sortedFrom.end(), [](const auto* a, const auto* b) { return a->ms > b->ms; });
         long long total = 0;
         for (const auto& s : r.silences)
             total += s.ms;
         o << "\nSilences while loading (no file activity seen), " << r.silences.size() << " in all, "
           << loadmon::duration(total) << "; the longest:\n";
-        for (size_t i = 0; i < sorted.size() && i < 5; ++i) {
-            const auto& s = sorted[i];
+        for (size_t i = 0; i < sortedFrom.size() && i < 5; ++i) {
+            const auto& s = *sortedFrom[i];
             o << "  " << i + 1 << ". " << loadmon::duration(s.ms) << (s.ended ? "" : " (still silent when the log ends)")
               << " at " << seconds(s.at) << ", stage " << s.stage << ".\n";
             const auto plugin = observedPlugin(s.lastObserved);
@@ -687,6 +962,19 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
                                                                                         ? " (being read)"
                                                                                         : " (opened)"))
               << "\n";
+            if (s.hasArchiveOffset) {
+                std::string inside;
+                if (assets)
+                    for (size_t k = 0; k < r.silences.size() && k < assets->silenceFiles.size(); ++k)
+                        if (&r.silences[k] == sortedFrom[i])
+                            inside = assets->silenceFiles[k];
+                o << "     In the archive: "
+                  << (inside.empty() ? s.archive + " at byte " + std::to_string(s.archiveOffset) +
+                                           (assets ? " (no file of the scanned archives is there)"
+                                                   : " (scan the load order in the app to name the file there)")
+                                     : inside)
+                  << "\n";
+            }
             if (!s.cell.empty())
                 o << "     Cell: " << s.cell << " of " << withSources(s.cellPlugin, sources)
                   << (s.cellPrevis ? " (its previs file, a loose file)" : " (its precombined meshes, loose files)")
@@ -735,6 +1023,96 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         o << "  The last one opened: cell " << last.cell << " of " << last.plugin << " ("
           << (last.meshes ? std::to_string(last.meshes) + (last.meshes == 1 ? " mesh" : " meshes") : std::string())
           << (last.meshes && last.previs ? " and " : "") << (last.previs ? "its previs file" : "") << ").\n";
+    }
+    if (!r.playLoads.empty()) {
+        std::vector<const LoadMonitorReading::PlayLoad*> longest;
+        long long total = 0;
+        for (const auto& p : r.playLoads) {
+            longest.push_back(&p);
+            total += p.ms;
+        }
+        std::stable_sort(longest.begin(), longest.end(), [](const auto* a, const auto* b) { return a->ms > b->ms; });
+        o << "\nLoading during play (bursts of reading from plugins and archives after the save loaded: doors, fast "
+             "travel, new areas), "
+          << r.playLoads.size() << " in all, " << loadmon::duration(total) << "; the longest:\n";
+        for (size_t i = 0; i < longest.size() && i < 5; ++i) {
+            const auto& p = *longest[i];
+            char mb[32];
+            std::snprintf(mb, sizeof(mb), "%.0f MB", p.mb);
+            o << "  " << i + 1 << ". " << loadmon::duration(p.ms) << ", " << mb << " read, ending at " << seconds(p.at);
+            if (!p.top.empty())
+                o << "; most from " << p.top;
+            o << "\n";
+        }
+        o << "  These are timed from file reads, not from the loading screen itself.\n";
+    }
+    if (!r.openTimes.empty() || !r.readSpeed.empty()) {
+        o << "\nFile access:\n";
+        if (!r.openTimes.empty())
+            o << "  " << r.openTimes << "\n";
+        if (!r.readSpeed.empty())
+            o << "  " << r.readSpeed << "\n";
+        if (r.averageOpenMs >= 2)
+            o << "  Opening a file takes " << loadmon::milliseconds(r.averageOpenMs)
+              << " on average (well under 1 ms is usual): something looks at each file as it opens, usually "
+                 "antivirus. Add the game folder and your mod manager's mods (or staging) folder to its "
+                 "exclusions.\n";
+        for (const auto& d : r.drives)
+            if (d.mbRead >= 512 && d.mbPerSecond > 0 && d.mbPerSecond < 150)
+                o << "  " << d.drive << ": reads at about " << static_cast<long long>(d.mbPerSecond)
+                  << " MB/s, like a hard disk: loading waits for it. The game and its mods on an SSD load much "
+                     "faster.\n";
+    }
+    if (r.vramBudgetGb > 0) {
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "\nVideo memory: at most %.1f GB used of a %.1f GB budget (%.0f%%), at %s",
+                      r.vramPeakGb, r.vramBudgetGb, r.vramPeakGb * 100 / r.vramBudgetGb, seconds(r.vramPeakAt).c_str());
+        o << buf << (r.vramPeakStage.empty() ? "" : ", stage " + r.vramPeakStage) << ".\n";
+        if (r.vramPeakGb >= r.vramBudgetGb * 0.9)
+            o << "  Near the budget: textures beyond it go to system memory, which stutters and can crash the game "
+                 "as a cell loads. Lower the texture sizes (or use fewer texture mods).\n";
+    }
+    if (!r.notFound.empty()) {
+        o << "\nFiles the game asked for that were not in Data: " << r.notFound.size() << " named in the log";
+        if (!assets) {
+            o << ". Scan the load order in the app to see which of them no mod provides.\n";
+        } else if (!assets->missingTotal) {
+            o << "; every asset among them is in an archive or a mod (the game looks for loose files first), so "
+                 "none is missing.\n";
+        } else {
+            o << "; " << assets->missingTotal << (assets->missingTotal == 1 ? " asset" : " assets")
+              << " no mod provides (meshes, textures, materials, sounds, scripts):\n";
+            for (size_t i = 0; i < assets->missing.size() && i < 8; ++i) {
+                const auto& m = assets->missing[i];
+                o << "  " << m.folder << ": " << m.count << " (for example " << join(m.examples, ", ") << ")\n";
+            }
+            if (assets->missing.size() > 8)
+                o << "  and " << assets->missing.size() - 8 << " more folders\n";
+            o << "  A missing mesh is drawn as nothing or a red '!', a missing texture as purple; the folder usually "
+                 "names the mod. Reinstall it, or install the mod it needs.\n";
+        }
+    }
+    if (!r.looseFiles.empty()) {
+        o << "\nLoose files the game opened: " << r.looseFiles.size();
+        if (!assets) {
+            o << ". Scan the load order in the app to see which replace an archive's copy.\n";
+        } else if (!assets->overrideTotal) {
+            o << "; none of them replaces a file that an archive also has.\n";
+        } else {
+            o << "; " << assets->overrideTotal << " replace the copy in an archive (the loose one is what the game "
+                 "reads):\n";
+            for (size_t i = 0; i < assets->overrides.size() && i < 8; ++i) {
+                const auto& v = assets->overrides[i];
+                o << "  " << v.mod << ": " << v.files << (v.files == 1 ? " file" : " files") << " over ";
+                for (size_t k = 0; k < v.archives.size() && k < 2; ++k)
+                    o << (k ? ", " : "") << v.archives[k].first << " (" << v.archives[k].second << ")";
+                if (v.archives.size() > 2)
+                    o << " and " << v.archives.size() - 2 << " more archives";
+                o << "; for example " << join(v.examples, ", ") << "\n";
+            }
+            o << "  Usually on purpose (a patch or a fix). Loose files left from an older version of a mod are a "
+                 "common cause of crashes and missing walls; reinstall that mod to clear them.\n";
+        }
     }
     if (!r.warnings.empty()) {
         o << "\nMemory warnings:\n";
@@ -1024,6 +1402,196 @@ bool writeLoadMonitorNames(const OutputSources& sources, const std::string& buil
     }
 }
 
+LoadMonitorTimeline loadMonitorTimeline(const LoadMonitorReading& r)
+{
+    LoadMonitorTimeline t;
+    t.end = r.lastLineAt;
+    for (size_t i = 0; i < r.stages.size(); ++i) {
+        const double to = i + 1 < r.stages.size() ? r.stages[i + 1].at : r.lastLineAt;
+        t.stages.push_back({r.stages[i].at, std::max(to, r.stages[i].at), r.stages[i].name});
+    }
+    for (const auto& s : r.silences) {
+        const double from = std::max(0.0, s.at - static_cast<double>(s.ms) / 1000.0);
+        t.silences.push_back({from, from + static_cast<double>(s.ms) / 1000.0, loadmon::duration(s.ms) + " silent, last: " + s.lastObserved});
+    }
+    for (const auto& h : r.hangs) {
+        const double from = std::max(0.0, h.at - static_cast<double>(h.ms) / 1000.0);
+        t.hangs.push_back({from, from + static_cast<double>(h.ms) / 1000.0, loadmon::duration(h.ms) + " not responding"});
+    }
+    for (const auto& p : r.playLoads) {
+        const double from = std::max(0.0, p.at - static_cast<double>(p.ms) / 1000.0);
+        t.playLoads.push_back({from, p.at, "Loading during play, " + loadmon::duration(p.ms) + (p.top.empty() ? "" : ": " + p.top)});
+    }
+    for (const auto& pt : r.points) {
+        if (pt.readMb >= 0) {
+            t.reads.emplace_back(pt.at, pt.readMb);
+            t.maxReadMb = std::max(t.maxReadMb, pt.readMb);
+        }
+        if (pt.commitGb >= 0) {
+            t.commit.emplace_back(pt.at, pt.commitGb);
+            t.maxCommitGb = std::max(t.maxCommitGb, pt.commitGb);
+        }
+    }
+    for (const auto* spans : {&t.silences, &t.hangs, &t.playLoads})
+        for (const auto& sp : *spans)
+            t.end = std::max(t.end, sp.to);
+    return t;
+}
+
+std::vector<double> timelineTicks(double end, int count)
+{
+    std::vector<double> out;
+    if (end <= 0 || count < 1)
+        return out;
+    static const double steps[] = {1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 14400};
+    double step = steps[std::size(steps) - 1];
+    for (double s : steps)
+        if (end / s <= count) {
+            step = s;
+            break;
+        }
+    for (double x = 0; x <= end + 1e-9; x += step)
+        out.push_back(x);
+    return out;
+}
+
+std::string timelineTickLabel(double seconds)
+{
+    const long long s = static_cast<long long>(seconds + 0.5);
+    char buf[32];
+    if (s < 60)
+        std::snprintf(buf, sizeof(buf), "%llds", s);
+    else if (s < 3600)
+        std::snprintf(buf, sizeof(buf), s % 60 ? "%lld:%02lld" : "%lld min", s / 60, s % 60);
+    else
+        std::snprintf(buf, sizeof(buf), "%lld:%02lld h", s / 3600, (s % 3600) / 60);
+    return buf;
+}
+
+namespace {
+std::string xmlEscape(std::string_view text)
+{
+    std::string o;
+    for (char c : text) {
+        switch (c) {
+        case '&': o += "&amp;"; break;
+        case '<': o += "&lt;"; break;
+        case '>': o += "&gt;"; break;
+        case '"': o += "&quot;"; break;
+        default: o += c;
+        }
+    }
+    return o;
+}
+std::string num(double v)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), "%.1f", v);
+    return buf;
+}
+} // namespace
+
+std::string loadMonitorTimelineSvg(const LoadMonitorTimeline& t, int width)
+{
+    // Rows: stages 8-38, silences/hangs 46-60, loading during play 66-80, reads and memory 92-212, axis 230.
+    const double left = 10, right = width - 10.0, plotW = right - left;
+    const double end = t.end > 0 ? t.end : 1;
+    auto x = [&](double s) { return left + plotW * std::clamp(s / end, 0.0, 1.0); };
+    std::ostringstream o;
+    o << "<svg xmlns=\"http://www.w3.org/2000/svg\" class=\"timeline\" viewBox=\"0 0 " << width
+      << " 250\" width=\"100%\" role=\"img\" aria-label=\"Load Monitor session time line\">\n";
+    const char* stageFill[] = {"var(--stage-a, #2f6f4f)", "var(--stage-b, #3d8a63)"};
+    for (size_t i = 0; i < t.stages.size(); ++i) {
+        const auto& sp = t.stages[i];
+        const double w = std::max(1.0, x(sp.to) - x(sp.from));
+        o << "<g><title>" << xmlEscape(sp.label) << " (" << xmlEscape(timelineTickLabel(sp.from)) << " to "
+          << xmlEscape(timelineTickLabel(sp.to)) << ")</title><rect x=\"" << num(x(sp.from)) << "\" y=\"8\" width=\""
+          << num(w) << "\" height=\"30\" fill=\"" << stageFill[i % 2] << "\"/>";
+        if (w > 60) // room for a label
+            o << "<text x=\"" << num(x(sp.from) + 4) << "\" y=\"27\" font-size=\"11\" fill=\"#ffffff\">"
+              << xmlEscape(sp.label.substr(0, static_cast<size_t>(w / 6.5))) << "</text>";
+        o << "</g>\n";
+    }
+    auto spans = [&](const std::vector<LoadMonitorTimeline::Span>& v, double y, const char* fill) {
+        for (const auto& sp : v)
+            o << "<rect x=\"" << num(x(sp.from)) << "\" y=\"" << y << "\" width=\""
+              << num(std::max(2.0, x(sp.to) - x(sp.from))) << "\" height=\"14\" fill=\"" << fill << "\"><title>"
+              << xmlEscape(sp.label) << "</title></rect>\n";
+    };
+    spans(t.silences, 46, "var(--silence, #e0a030)");
+    spans(t.hangs, 46, "var(--hang, #e05050)");
+    spans(t.playLoads, 66, "var(--play, #4a90d9)");
+    // Reads: a bar per summary, as tall as the MB read.
+    const double plotTop = 92, plotH = 120;
+    if (t.maxReadMb > 0)
+        for (size_t i = 0; i < t.reads.size(); ++i) {
+            // A summary covers the 5 s before it (after a silence, not the time since the last one).
+            const double from = std::max({0.0, t.reads[i].first - 5, i ? t.reads[i - 1].first : 0.0});
+            const double h = plotH * t.reads[i].second / t.maxReadMb;
+            o << "<rect x=\"" << num(x(from)) << "\" y=\"" << num(plotTop + plotH - h) << "\" width=\""
+              << num(std::max(1.0, x(t.reads[i].first) - x(from) - 0.5)) << "\" height=\"" << num(h)
+              << "\" fill=\"var(--reads, #3ddc84)\" opacity=\"0.75\"/>\n";
+        }
+    // Committed memory: a line scaled to its own largest value.
+    if (t.commit.size() > 1 && t.maxCommitGb > 0) {
+        o << "<polyline fill=\"none\" stroke=\"var(--memory, #c678dd)\" stroke-width=\"2\" points=\"";
+        for (const auto& [at, gb] : t.commit)
+            o << num(x(at)) << "," << num(plotTop + plotH - plotH * gb / t.maxCommitGb) << " ";
+        o << "\"/>\n";
+    }
+    o << "<line x1=\"" << left << "\" y1=\"" << plotTop + plotH << "\" x2=\"" << right << "\" y2=\"" << plotTop + plotH
+      << "\" stroke=\"var(--axis, #888888)\"/>\n";
+    for (double tick : timelineTicks(end))
+        o << "<text x=\"" << num(x(tick)) << "\" y=\"230\" font-size=\"11\" text-anchor=\"middle\" "
+          << "fill=\"var(--axis, #888888)\">" << xmlEscape(timelineTickLabel(tick)) << "</text>\n";
+    char scale[160];
+    std::snprintf(scale, sizeof(scale), "read per summary, up to %.0f MB; committed memory, up to %.1f GB",
+                  t.maxReadMb, t.maxCommitGb);
+    o << "<text x=\"" << left << "\" y=\"" << plotTop - 2 << "\" font-size=\"10\" fill=\"var(--axis, #888888)\">"
+      << xmlEscape(scale) << "</text>\n";
+    o << "</svg>";
+    return o.str();
+}
+
+std::string loadMonitorHtmlReport(const std::string& title, const LoadMonitorTimeline& t, const std::string& reading)
+{
+    std::ostringstream o;
+    o << "<!doctype html>\n<html lang=\"en\"><head><meta charset=\"utf-8\">"
+         "<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">"
+         "<title>"
+      << xmlEscape(title)
+      << "</title>\n<style>\n"
+         ":root{--bg:#ffffff;--fg:#1d2420;--muted:#5d6b64;--panel:#f3f6f4;--line:#d5ddd8;--axis:#6d7a73;"
+         "--stage-a:#2f6f4f;--stage-b:#3d8a63;--silence:#d08a10;--hang:#d03a3a;--play:#2f78c4;--reads:#2fae69;"
+         "--memory:#9a4fbf}\n"
+         "@media (prefers-color-scheme: dark){:root{--bg:#0f1311;--fg:#d7e4dc;--muted:#8aa196;--panel:#161c19;"
+         "--line:#2a3530;--axis:#8aa196;--reads:#3ddc84;--memory:#c678dd;--silence:#e0a030;--hang:#ff5c5c;"
+         "--play:#5cb8ff}}\n"
+         "body{background:var(--bg);color:var(--fg);font:15px/1.5 system-ui,-apple-system,'Segoe UI',sans-serif;"
+         "margin:0 auto;max-width:1000px;padding:16px}\n"
+         "h1{font-size:20px;margin:8px 0 4px}p.sub{color:var(--muted);margin:0 0 12px}\n"
+         ".card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0}\n"
+         ".legend{display:flex;flex-wrap:wrap;gap:12px;font-size:13px;color:var(--muted)}\n"
+         ".legend span::before{content:'';display:inline-block;width:10px;height:10px;margin-right:5px;"
+         "border-radius:2px;background:var(--c)}\n"
+         "pre{white-space:pre-wrap;word-break:break-word;font:13px/1.45 ui-monospace,Consolas,monospace;margin:0}\n"
+         "svg text{font-family:system-ui,sans-serif}\n"
+         "</style></head><body>\n<h1>"
+      << xmlEscape(title)
+      << "</h1>\n<p class=\"sub\">Written by Fallout 4 Multiplexer Renewed from a Load Monitor log. The last thing "
+         "observed is where activity stopped being visible, not a confirmed cause.</p>\n";
+    if (!t.empty())
+        o << "<div class=\"card\">" << loadMonitorTimelineSvg(t)
+          << "\n<div class=\"legend\"><span style=\"--c:var(--stage-a)\">Stages</span>"
+             "<span style=\"--c:var(--silence)\">Silences while loading</span>"
+             "<span style=\"--c:var(--hang)\">Not responding</span>"
+             "<span style=\"--c:var(--play)\">Loading during play</span>"
+             "<span style=\"--c:var(--reads)\">Read per 5 s</span>"
+             "<span style=\"--c:var(--memory)\">Committed memory</span></div></div>\n";
+    o << "<div class=\"card\"><pre>" << xmlEscape(reading) << "</pre></div>\n</body></html>\n";
+    return o.str();
+}
+
 std::vector<loadmon::LoadTime> readLoadTimes(const fs::path& file)
 {
     std::vector<loadmon::LoadTime> out;
@@ -1056,13 +1624,25 @@ std::string formatLoadTimes(const std::vector<loadmon::LoadTime>& times, size_t 
     return o.str();
 }
 
-std::string loadMonitorReadingOf(const fs::path& log, const OutputSources* sources, const fs::path& loadTimes)
+namespace {
+std::string formatLoadMonitorReadingWith(const LoadMonitorReading& r, const OutputSources* sources,
+                                         const AssetIndex* assets)
+{
+    if (!assets)
+        return formatLoadMonitorReading(r, sources);
+    const auto resolved = resolveLoadMonitorAssets(r, *assets);
+    return formatLoadMonitorReading(r, sources, &resolved);
+}
+} // namespace
+
+std::string loadMonitorReadingOf(const fs::path& log, const OutputSources* sources, const fs::path& loadTimes,
+                                 const AssetIndex* assets)
 {
     std::ifstream in(log, std::ios::binary);
     if (!in)
         return {};
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::string out = pathToUtf8(log.filename()) + "\n" + formatLoadMonitorReading(readLoadMonitorLog(text), sources);
+    std::string out = pathToUtf8(log.filename()) + "\n" + formatLoadMonitorReadingWith(readLoadMonitorLog(text), sources, assets);
     if (!loadTimes.empty())
         out += "\nLoad times recorded (" + pathToUtf8(loadTimes.filename()) + "), newest first:\n" +
                formatLoadTimes(readLoadTimes(loadTimes), 20);
@@ -1078,13 +1658,14 @@ OutputSources outputSourcesOf(const fs::path& buildFolder)
     return {};
 }
 
-LoadMonitorForBundle loadMonitorForBundle(const std::vector<fs::path>& folders, const OutputSources* sources)
+LoadMonitorForBundle loadMonitorForBundle(const std::vector<fs::path>& folders, const OutputSources* sources,
+                                          const AssetIndex* assets)
 {
     LoadMonitorForBundle b;
     const auto files = findLoadMonitorFiles(folders);
     if (!files.log.empty()) {
         b.files.push_back({files.log, "load monitor/" + pathToUtf8(files.log.filename())});
-        b.reading = loadMonitorReadingOf(files.log, sources, files.loadTimes);
+        b.reading = loadMonitorReadingOf(files.log, sources, files.loadTimes, assets);
     }
     for (size_t i = 0; i < files.keptLogs.size() && i < 2; ++i)
         b.files.push_back({files.keptLogs[i], "load monitor/earlier/" + pathToUtf8(files.keptLogs[i].filename())});
@@ -1142,7 +1723,8 @@ std::vector<BuildLoadTimes> loadTimesPerBuild(const std::vector<std::time_t>& ex
                                               const std::vector<loadmon::LoadTime>& times)
 {
     std::vector<BuildLoadTimes> out(exportTimes.size());
-    std::vector<std::vector<long long>> startups(exportTimes.size()), saves(exportTimes.size());
+    std::vector<std::vector<long long>> startups(exportTimes.size()), saves(exportTimes.size()),
+        plays(exportTimes.size());
     for (const auto& t : times) {
         const std::time_t when = loadTimeWhen(t.when);
         if (!when)
@@ -1156,6 +1738,8 @@ std::vector<BuildLoadTimes> loadTimesPerBuild(const std::vector<std::time_t>& ex
             startups[i].push_back(t.ms);
         else if (t.kind == "save")
             saves[i].push_back(t.ms);
+        else if (t.kind == "in play")
+            plays[i].push_back(t.ms);
     }
     auto median = [](std::vector<long long>& v) {
         if (v.empty())
@@ -1168,6 +1752,8 @@ std::vector<BuildLoadTimes> loadTimesPerBuild(const std::vector<std::time_t>& ex
         out[i].saves = saves[i].size();
         out[i].startupMs = median(startups[i]);
         out[i].saveMs = median(saves[i]);
+        out[i].plays = plays[i].size();
+        out[i].playMs = median(plays[i]);
     }
     return out;
 }

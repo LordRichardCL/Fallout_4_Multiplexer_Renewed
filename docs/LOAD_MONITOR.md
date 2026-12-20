@@ -71,6 +71,20 @@ With each export, when the Load Monitor is installed (or *Prepare the Load Monit
 - **After the game closes**, the app (while it is open) checks the newest log every 20 s. When a new session ended in a hang or a likely crash, it offers to read it; for a crash, the crash log written within 5 minutes of the log's end is read with it. A session that closed normally is not offered.
 - **Ready to Test?** warns about a 0.7 edition left installed, says where the monitor's logs will be (Mod Organizer 2's overwrite, or Data\F4SE\Plugins), and with 500 plugins or more suggests it when it is not installed.
 - **The support bundle** includes the newest log and the two before it, the load times file, any 0.7 editions' logs, and the reading (`load monitor.txt`).
+- **0.9 readings** (the file inside an archive, missing files, loose overrides, file access, video memory, loading during play) and the time line with its HTML report: see the section above. Names of files need the load order scanned in the app; without a scan the reading says so.
+
+## File access, loading during play and the report (0.9)
+
+The monitor still only watches Windows calls the game makes (opening and reading files) and Windows' own counters; nothing in the game is changed.
+
+- **The file inside an archive.** For each archive it keeps where the last read started. A silence note is followed by `Last archive position: SomeMod - Textures.ba2 at byte 123456789`, and the app (with the load order scanned) names the file whose data is there: *In the archive: textures\somemod\rock_d.dds (in SomeMod - Textures.ba2, from SomeMod)*.
+- **Files not found.** Each file the game asked for under `Data` that was not there is logged once (`Not found: Meshes\Gone\x.nif`, up to 5,000). The game also looks for loose files that it then finds in an archive, so the app counts a file as missing only when no archive or mod provides it, and only for assets (meshes, textures, materials, sounds, animations, scripts, interface files; not Strings files or INIs). The reading groups them by folder, which usually names the mod.
+- **Loose files.** With `LooseFiles=0` (the default) each loose file opened is now named once (`Loose file: …`, up to 5,000) instead of only counted. The app lists, by mod, the loose files that replace a copy an archive also has (*Old Patch: 120 files over SomeMod - Main.ba2*). Leftovers from an older version of a mod are a common cause of crashes and missing walls.
+- **File access.** At game data ready, the main menu and each loaded save: `File opens: N, average X ms, slowest Y ms (path)` and `Reading speed: D: 110 MB/s (2.6 GB read, 23.6 s inside reads; …)`, per drive. The reading says when opening files is slow (2 ms or more on average, which usually means antivirus scanning each file: exclude the game and mods folders) and when a drive with at least 512 MB read reads under 150 MB/s, like a hard disk. Reads served from Windows' file cache count as fast, so a slow figure is meaningful and a fast one may be the cache.
+- **Video memory.** The monitor has read video memory against the budget Windows gives the game since 0.7 (it is in each `Memory:` line, with a warning at 95%). The reading now gives the largest use with when and in which stage, and says when it came within 10% of the budget.
+- **Loading during play.** F4SE does not say when a loading screen starts or ends during play, so after a save has loaded the monitor times bursts of reading from plugins and archives: a 5 s window with at least 24 MB read starts one, a window under 4 MB ends it, and bursts of 4 s or more are logged (`Loading during play: 14.0 s, 340.0 MB read (from +316.0 s); most from …`) and written to the load times file as *in play*. Build History has an **In play** column with the typical one per build. They are timed from file reads, not from the loading screen itself; walking through a texture-heavy area can also count as one.
+- **Progress in the overlay.** While starting or loading a save, the overlay says how far along it probably is from the last load of the same kind (*Starting for 1 min 12 s (last time 3 min 10 s to the main menu: about 37%)*), and how much longer it is taking once it passes that.
+- **The time line and the report.** The app's Load Monitor reading has the session on a time line above the text: the stages, silences (orange), hangs (red), loading during play (blue), what was read in each 5 s summary (bars) and the committed memory (a line); pointing at it says what is there. **Save Report (HTML)…** (and `fo4mx load-log --html FILE`) writes the time line and the reading as one web page to share on a forum or Discord.
 
 ## What can be observed (research for v0.1)
 
@@ -142,7 +156,7 @@ All settings are optional. They go in `MultiplexerLoadMonitor.ini`, next to the 
 ```ini
 [Monitor]
 Overlay=auto        ; auto (a window when windowed or borderless; drawn in the game's picture in exclusive full screen), 1 = always, 0 = never
-LooseFiles=0        ; 1 = also track and log loose files under Data (many lines); loose precombines and previs are always logged
+LooseFiles=0        ; 1 = also track reads from loose files under Data (many lines); each loose file is named once either way (0.9)
 TrackReads=1        ; 0 = only opens, no read observation
 MenuMovies=1        ; 0 = do not register the Scaleform callback
 QuietSeconds=15     ; no observed activity for this long while loading: a log note
@@ -178,6 +192,7 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - `Reading: …` (0.8) follows each silence's thread samples: a plain guess at what the game is doing (waiting, busy in a mod's DLL, working in memory, busy in Windows), also shown in the overlay as `Threads: …` while the silence lasts. It is a guess from where the threads are, not a confirmed cause.
 - `Load time: …` (0.8) gives how long a start-up or a save load took.
 - `Mods behind N output plugins read from …` (0.8): the names file for the overlay was found.
+- `Last archive position: …`, `Not found: …`, `Loose file: …`, `File opens: …`, `Reading speed: …`, `Files named so far: …` and `Loading during play: …` (0.9): see *File access, loading during play and the report*.
 
 How the log ends tells what happened after a load:
 

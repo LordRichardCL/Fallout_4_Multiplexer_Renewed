@@ -71,8 +71,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 8, 0);
-constexpr const char* kVersionText = "0.8.0";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 0);
+constexpr const char* kVersionText = "0.9.0";
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
 // know this one, which has the old standard edition's name) and this one stays off: two would observe and
@@ -143,6 +143,18 @@ std::atomic<bool> g_stop{false};
 std::atomic<unsigned> g_menus{0};
 std::atomic<unsigned> g_failedOpens{0};
 std::atomic<unsigned> g_looseOpens{0};
+// File access (0.9): open times and reading speed per drive; files not found under Data and loose files
+// opened, each named once (up to 5,000 of each); the last archive read; loading bursts during play.
+AccessStats g_access;
+NameOnce g_notFound(5000), g_looseNames(5000);
+std::atomic<TrackedFile*> g_lastArchive{nullptr};
+std::atomic<bool> g_inPlay{false}; // a save has loaded and nothing is loading
+long long elapsedUs(const LARGE_INTEGER& from)
+{
+    LARGE_INTEGER t;
+    QueryPerformanceCounter(&t);
+    return g_freq.QuadPart ? (t.QuadPart - from.QuadPart) * 1000000 / g_freq.QuadPart : 0;
+}
 std::atomic<bool> g_sawArchive{false}, g_sawPlugin{false};
 std::string g_editionNote; // set once at load, before the overlay starts: another edition installed too
 f4se_abi::PluginHandle g_handle = f4se_abi::kPluginHandleInvalid;
@@ -441,6 +453,8 @@ void readLoadTimes()
 
 std::uint64_t peakCommitNow();
 
+void writeLoadTime(const char* kind, long long ms, const std::string& detail);
+
 void recordLoadTime(const char* kind, long long ms, const std::string& detail, long long last)
 {
     log(std::string("Load time: ") + kind + " " + duration(ms) +
@@ -448,6 +462,12 @@ void recordLoadTime(const char* kind, long long ms, const std::string& detail, l
             (detail.empty() ? std::string() : " (" + detail + ")") +
             (last > 0 ? "; last time " + duration(last) : std::string()),
         true);
+    writeLoadTime(kind, ms, detail);
+}
+
+// One line in the load times file (LoadTimes=0: none).
+void writeLoadTime(const char* kind, long long ms, const std::string& detail)
+{
     if (!g_cfg.loadTimes)
         return;
     const std::wstring file = loadTimesFile();
@@ -474,20 +494,32 @@ void recordLoadTime(const char* kind, long long ms, const std::string& detail, l
 
 // ---- observed file activity -------------------------------------------------------------------------
 
-void afterOpen(const std::wstring& name, HANDLE h)
+void afterOpen(const std::wstring& name, HANDLE h, DWORD disposition, DWORD error, long long us)
 {
     if (h == INVALID_HANDLE_VALUE) {
         g_failedOpens.fetch_add(1, std::memory_order_relaxed);
+        // A file the game asked for under Data that is not there (the app checks whether any mod provides it).
+        if (disposition == OPEN_EXISTING && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
+            const std::string rel = dataRelative(utf8(name), g_dataDir);
+            if (!rel.empty() && g_notFound.first(rel))
+                log("Not found: " + rel);
+        }
         return;
     }
     const std::string path = utf8(name);
     const FileKind kind = classify(path, g_dataDir);
     if (kind == FileKind::Other)
         return;
+    g_access.opened(static_cast<std::uint64_t>(std::max(0LL, us)), path);
     if (kind == FileKind::Loose) {
         g_looseOpens.fetch_add(1, std::memory_order_relaxed);
-        if (!g_cfg.looseFiles && !isPrecombineOrPrevis(path, g_dataDir))
+        if (!g_cfg.looseFiles && !isPrecombineOrPrevis(path, g_dataDir)) {
+            // Named once, so the app can say which loose files override an archive's copy.
+            const std::string rel = dataRelative(path, g_dataDir);
+            if (!rel.empty() && g_looseNames.first(rel))
+                log("Loose file: " + rel);
             return;
+        }
     }
     LARGE_INTEGER size{};
     if (!GetFileSizeEx(h, &size))
@@ -520,11 +552,13 @@ void afterOpen(const std::wstring& name, HANDLE h)
 
 HANDLE WINAPI onOpenW(LPCWSTR name, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD d, DWORD f, HANDLE t)
 {
+    LARGE_INTEGER started;
+    QueryPerformanceCounter(&started);
     const HANDLE h = g_prevOpenW(name, a, s, sa, d, f, t);
     const DWORD err = GetLastError();
     try {
         if (name && !g_stop.load(std::memory_order_relaxed))
-            afterOpen(name, h);
+            afterOpen(name, h, d, err, elapsedUs(started));
     } catch (...) {
     }
     SetLastError(err);
@@ -533,15 +567,18 @@ HANDLE WINAPI onOpenW(LPCWSTR name, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, 
 
 HANDLE WINAPI onOpenA(LPCSTR name, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD d, DWORD f, HANDLE t)
 {
+    LARGE_INTEGER started;
+    QueryPerformanceCounter(&started);
     const HANDLE h = g_prevOpenA(name, a, s, sa, d, f, t);
     const DWORD err = GetLastError();
+    const long long us = elapsedUs(started);
     try {
         if (name && !g_stop.load(std::memory_order_relaxed)) {
             const int n = MultiByteToWideChar(CP_ACP, 0, name, -1, nullptr, 0);
             if (n > 1) {
                 std::wstring w(static_cast<size_t>(n - 1), L'\0');
                 MultiByteToWideChar(CP_ACP, 0, name, -1, w.data(), n);
-                afterOpen(w, h);
+                afterOpen(w, h, d, err, us);
             }
         }
     } catch (...) {
@@ -552,12 +589,29 @@ HANDLE WINAPI onOpenA(LPCSTR name, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, D
 
 BOOL WINAPI onRead(HANDLE h, LPVOID buffer, DWORD wanted, LPDWORD got, LPOVERLAPPED ov)
 {
+    LARGE_INTEGER started;
+    QueryPerformanceCounter(&started);
     const BOOL r = g_prevRead(h, buffer, wanted, got, ov);
     const DWORD err = GetLastError();
     try {
         if (TrackedFile* f = g_files.find(reinterpret_cast<std::uintptr_t>(h))) {
             // Bytes actually read for a plain read; the amount asked for when the read is asynchronous.
             const std::uint64_t n = (!ov && got && r) ? *got : wanted;
+            if (!ov && r) // a plain read: its time is the drive's (or the file cache's)
+                g_access.read(f->drive, n, static_cast<std::uint64_t>(std::max(0LL, elapsedUs(started))));
+            if (f->kind == FileKind::Archive) {
+                std::uint64_t at = ~0ull;
+                if (ov) {
+                    at = (static_cast<std::uint64_t>(ov->OffsetHigh) << 32) | ov->Offset;
+                } else if (r) {
+                    LARGE_INTEGER zero{}, pos{};
+                    if (SetFilePointerEx(h, zero, &pos, FILE_CURRENT) && static_cast<std::uint64_t>(pos.QuadPart) >= n)
+                        at = static_cast<std::uint64_t>(pos.QuadPart) - n;
+                }
+                if (at != ~0ull)
+                    f->lastOffset.store(at, std::memory_order_relaxed);
+                g_lastArchive.store(f, std::memory_order_relaxed);
+            }
             f->bytes.fetch_add(n, std::memory_order_relaxed);
             f->reads.fetch_add(1, std::memory_order_relaxed);
             const long long t = now();
@@ -652,6 +706,19 @@ std::string counts()
     return s;
 }
 
+// File opens and reading speed so far, and how many files were not found or loose (at game data ready, the
+// main menu and each loaded save).
+void logAccess()
+{
+    std::vector<std::string> lines;
+    accessLines(g_access, lines);
+    for (const auto& l : lines)
+        log(l);
+    log("Files named so far: " + std::to_string(g_notFound.distinct()) + " not found under Data" +
+        (g_notFound.full() ? " (only the first 5000 are listed)" : "") + ", " + std::to_string(g_looseNames.distinct()) +
+        " loose files" + (g_looseNames.full() ? " (only the first 5000 are listed)" : ""));
+}
+
 void onMessage(Msg::Message* msg)
 {
     try {
@@ -674,6 +741,7 @@ void onMessage(Msg::Message* msg)
                 log("At game data ready: " + counts() + "; loose files opened: " + std::to_string(g_looseOpens.load()) +
                         "; opens that failed (file not found and the like): " + std::to_string(g_failedOpens.load()),
                     true);
+                logAccess();
 #if FO4MX_LOADMON_MEMORY
                 memoryReport();
 #endif
@@ -688,6 +756,7 @@ void onMessage(Msg::Message* msg)
             g_loading.store(false);
             milestone("Main menu reached", "F4SE message GameLoaded" + thread);
             log("At main menu: " + counts(), true);
+            logAccess();
             if (!g_startupTimed.exchange(true))
                 recordLoadTime("start-up", g_processAgeMs + now(), {}, g_lastStartupMs);
 #if FO4MX_LOADMON_MEMORY
@@ -696,12 +765,14 @@ void onMessage(Msg::Message* msg)
             break;
         case Msg::kNewGame:
             g_loading.store(true);
+            g_inPlay.store(false);
             g_loadingSave.store(false);
             milestone("New game: the engine is loading the world",
                       "F4SE message NewGame (world loading is inside the engine: not observable in v0.1)" + thread);
             break;
         case Msg::kPreLoadGame: {
             g_loading.store(true);
+            g_inPlay.store(false);
             std::string save;
             if (msg->data && msg->dataLen)
                 save.assign(static_cast<const char*>(msg->data),
@@ -728,6 +799,8 @@ void onMessage(Msg::Message* msg)
                 if (msg->data)
                     g_lastSaveMs = ms;
             }
+            g_inPlay.store(msg->data != nullptr);
+            logAccess();
             milestone(msg->data ? "Save loaded" : "Save load failed",
                       std::string("F4SE message PostLoadGame: ") + (msg->data ? "loaded" : "the game reports failure") +
                           thread);
@@ -1058,6 +1131,8 @@ DWORD WINAPI watchdog(LPVOID)
     long long nextNote = 0;
     long long lastSummary = 0;
     Heartbeat heartbeat;
+    PlayLoadDetector playDetector;
+    bool playWatching = false;
     while (!g_stop.load()) {
         Sleep(1000);
         try {
@@ -1082,6 +1157,11 @@ DWORD WINAPI watchdog(LPVOID)
                 }
                 if (t >= nextNote) {
                     log(quietLine(s, t), true);
+                    if (const TrackedFile* a = g_lastArchive.load(std::memory_order_relaxed)) {
+                        const std::uint64_t at = a->lastOffset.load(std::memory_order_relaxed);
+                        if (at != ~0ull)
+                            log(archivePositionLine(a->name, at), true);
+                    }
 #if FO4MX_LOADMON_MEMORY
                     // Since the silence began: the sample at its last observed activity.
                     if (const long long before = g_mem.commitAt(s.lastActivity); before >= 0)
@@ -1093,6 +1173,28 @@ DWORD WINAPI watchdog(LPVOID)
                     const long long gap = std::min<long long>(600000, std::max<long long>(30000, (t - s.lastActivity) / 2));
                     nextNote = t + gap;
                 }
+            }
+            // During play: bursts of reading from plugins and archives (doors, fast travel, new areas).
+            if (g_cfg.trackReads && g_inPlay.load() && !g_loading.load()) {
+                if (!playWatching) {
+                    playWatching = true;
+                    playDetector.reset();
+                    g_files.takeInterval(); // what the load itself read
+                    lastSummary = t;
+                } else if (t - lastSummary >= g_cfg.summaryMs) {
+                    std::vector<std::pair<std::string, std::uint64_t>> reads;
+                    for (const auto& [file, bytes] : g_files.takeInterval())
+                        if (file->kind == FileKind::Plugin || file->kind == FileKind::Archive)
+                            reads.emplace_back(file->name, bytes);
+                    PlayLoadDetector::Burst b;
+                    if (playDetector.window(t, t - lastSummary, reads, b) && b.ms >= 4000) {
+                        log(playLoadLine(b), true);
+                        writeLoadTime("in play", b.ms, b.top.empty() ? std::string() : b.top.front().first);
+                    }
+                    lastSummary = t;
+                }
+            } else {
+                playWatching = false;
             }
             if (g_cfg.trackReads && g_loading.load() && t - lastSummary >= g_cfg.summaryMs) {
                 const std::string line = intervalLine(g_files.takeInterval(), (t - lastSummary + 500) / 1000);
@@ -1367,9 +1469,9 @@ DWORD WINAPI overlayThread(LPVOID)
                 std::vector<std::string> extra;
                 if (g_loading.load()) {
                     if (g_loadingSave.load())
-                        extra.push_back(elapsedLine(true, t - g_saveStart.load(), g_lastSaveMs));
+                        extra.push_back(progressLine(true, t - g_saveStart.load(), g_lastSaveMs));
                     else if (!g_startupTimed.load())
-                        extra.push_back(elapsedLine(false, g_processAgeMs + t, g_lastStartupMs));
+                        extra.push_back(progressLine(false, g_processAgeMs + t, g_lastStartupMs));
                 }
                 if (s.lastActivity >= 0 && t - s.lastActivity >= g_cfg.quietMs && g_verdictAt.load() > s.lastActivity) {
                     std::lock_guard<std::mutex> lock(g_verdictLock);

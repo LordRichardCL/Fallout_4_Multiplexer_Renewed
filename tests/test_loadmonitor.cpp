@@ -7,6 +7,8 @@
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "vfs/VirtualFileSystem.hpp"
 #include "engine/BuildHistory.hpp"
+#include "assets/AssetIndex.hpp"
+#include "ba2/Ba2Archive.hpp"
 #include "Fixtures.hpp"
 
 #include <fstream>
@@ -576,6 +578,8 @@ TEST(load_monitor_install_status_package_and_load_times_per_build)
     add("2026-12-11 11:00:00", "save", 20000);
     add("2026-12-12 11:00:00", "start-up", 50000);
     add("2026-12-12 11:05:00", "save failed", 5000);
+    add("2026-12-12 11:20:00", "in play", 9000);
+    add("2026-12-12 11:30:00", "in play", 15000);
     const auto per = dg::loadTimesPerBuild({first, second}, times);
     CHECK_EQ(per.size(), size_t(2));
     CHECK_EQ(per[0].startups, size_t(3));
@@ -584,6 +588,9 @@ TEST(load_monitor_install_status_package_and_load_times_per_build)
     CHECK_EQ(per[0].saveMs, 20000LL);
     CHECK_EQ(per[1].startups, size_t(1));
     CHECK_EQ(per[1].saves, size_t(0));
+    CHECK_EQ(per[0].plays, size_t(0));
+    CHECK_EQ(per[1].plays, size_t(2));
+    CHECK_EQ(per[1].playMs, 15000LL);
     CHECK_EQ(dg::loadTimeWhen("not a time"), std::time_t(0));
     std::filesystem::remove_all(dir);
 }
@@ -733,4 +740,221 @@ TEST(load_monitor_names_the_cell_of_loose_precombines_and_previs)
     CHECK(text.find("Cell: 0001A2B3 of SomeMod.esp (its precombined meshes, loose files)") != std::string::npos);
     CHECK(text.find("2 cells of 2 plugins") != std::string::npos);
     CHECK(text.find("The last one opened: cell 0001A2B3 of SomeMod.esp (3 meshes)") != std::string::npos);
+}
+
+// 0.9: the monitor's file access lines, loading during play and the overlay's progress.
+TEST(load_monitor_file_access_lines_and_play_loads)
+{
+    namespace lm = fo4mx::loadmon;
+    CHECK_EQ(lm::dataRelative("E:\\Games\\Fallout 4\\Data\\Textures\\A.dds", "e:\\games\\fallout 4\\data\\"),
+             std::string("Textures\\A.dds"));
+    CHECK_EQ(lm::dataRelative("Data/Meshes/B.nif", ""), std::string("Meshes\\B.nif"));
+    CHECK(lm::dataRelative("C:\\Windows\\x.dll", "e:\\games\\fallout 4\\data\\").empty());
+    CHECK_EQ(lm::driveIndex("d:\\x"), 3);
+    CHECK_EQ(lm::driveIndex("Data\\x.esp", "e:\\games\\data\\"), 4);
+    CHECK_EQ(lm::driveIndex("\\\\server\\share\\x"), -1);
+
+    lm::NameOnce once(2);
+    CHECK(once.first("A.dds"));
+    CHECK(!once.first("a.DDS")); // the same file
+    CHECK(once.first("B.dds"));
+    CHECK(!once.first("C.dds")); // over the limit: counted only
+    CHECK(once.full());
+    CHECK_EQ(once.distinct(), size_t(3));
+
+    lm::AccessStats a;
+    a.opened(400, "Data\\a.esp");
+    a.opened(120000, "Data\\Textures\\slow.dds");
+    a.opened(200, "Data\\b.esp");
+    a.read(2, 3ull << 30, 4000000); // C: 3 GB in 4 s
+    std::vector<std::string> lines;
+    lm::accessLines(a, lines);
+    CHECK_EQ(lines.size(), size_t(2));
+    CHECK_EQ(lines[0], std::string("File opens: 3, average 40 ms, slowest 120 ms (Data\\Textures\\slow.dds)"));
+    CHECK(lines[1].rfind("Reading speed: C: 768 MB/s (3.0 GB read, 4.0 s inside reads; 1 reads)", 0) == 0);
+
+    lm::PlayLoadDetector d;
+    lm::PlayLoadDetector::Burst b;
+    CHECK(!d.window(100000, 5000, {{"A.ba2", 1u << 20}}, b)); // too little to start
+    CHECK(!d.window(105000, 5000, {{"A.ba2", 40u << 20}, {"B.esp", 2u << 20}}, b));
+    CHECK(!d.window(110000, 5000, {{"A.ba2", 30u << 20}}, b));
+    CHECK(d.window(115000, 5000, {{"A.ba2", 1u << 20}}, b));
+    CHECK_EQ(b.startMs, 100000LL);
+    CHECK_EQ(b.ms, 10000LL);
+    CHECK_EQ(b.bytes, std::uint64_t(72) << 20);
+    CHECK_EQ(lm::playLoadLine(b),
+             std::string("Loading during play: 10.0 s, 72.0 MB read (from +100.0 s); most from A.ba2 70.0 MB, B.esp 2.0 MB"));
+
+    CHECK_EQ(lm::progressLine(false, 72000, 190000),
+             std::string("Starting for 1 min 12 s (last time 3 min 10 s to the main menu: about 37%)"));
+    CHECK_EQ(lm::progressLine(true, 50000, 30000),
+             std::string("Loading the save for 50.0 s (last time 30.0 s for a save; 20.0 s longer so far)"));
+    CHECK_EQ(lm::progressLine(true, 5000, 0), std::string("Loading the save for 5.0 s"));
+    CHECK_EQ(lm::archivePositionLine("A - Main.ba2", 1234), std::string("Last archive position: A - Main.ba2 at byte 1234"));
+}
+
+// The app reads the 0.9 lines and puts them against the scanned load order.
+TEST(load_monitor_names_archive_files_missing_files_and_loose_overrides)
+{
+    namespace lm = fo4mx::loadmon;
+    namespace dg = fo4mx::diagnostics;
+    const auto dir = fo4mx::fixtures::tempDir("load_monitor_assets");
+    // An archive with three files; the test finds the one at a byte inside the second.
+    const auto ba2 = dir / "SomeMod - Main.ba2";
+    fo4mx::writeGeneralBa2(ba2,
+                           {{"meshes\\somemod\\a.nif", std::vector<uint8_t>(100, 1)},
+                            {"meshes\\somemod\\big.nif", std::vector<uint8_t>(5000, 2)},
+                            {"textures\\somemod\\c.dds", std::vector<uint8_t>(50, 3)}},
+                           false);
+    fo4mx::AssetIndex assets;
+    fo4mx::ArchiveInfo info;
+    info.name = "SomeMod - Main.ba2";
+    info.modName = "SomeMod";
+    info.archive = fo4mx::Ba2Archive::open(ba2);
+    CHECK(info.archive != nullptr);
+    const auto& entries = info.archive->entries();
+    const uint64_t inBig = entries[1].offset + 2500;
+    CHECK_EQ(dg::ba2EntryAt(*info.archive, inBig), 1LL);
+    CHECK_EQ(dg::ba2EntryAt(*info.archive, entries[0].offset), 0LL);
+    CHECK_EQ(dg::ba2EntryAt(*info.archive, 3), -1LL); // the header
+    assets.archives.push_back(std::move(info));
+    const uint32_t someMod = assets.strings.intern("SomeMod"), patch = assets.strings.intern("Old Patch");
+    for (size_t i = 0; i < entries.size(); ++i) {
+        auto& e = assets.getOrAdd(entries[i].path);
+        e.sources.push_back({0, static_cast<uint32_t>(i), 0, someMod, 1, 1});
+    }
+    // A loose copy of a.nif from another mod, and a loose-only file.
+    assets.getOrAdd("meshes\\somemod\\a.nif").sources.push_back({fo4mx::kLooseFile, 0, 0, patch, 2, 1});
+    assets.getOrAdd("textures\\only\\loose.dds").sources.push_back({fo4mx::kLooseFile, 1, 0, patch, 2, 1});
+
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.%03llds] ", static_cast<long long>(at),
+                      static_cast<long long>(at * 1000) % 1000);
+        log += stamp + text + "\r\n";
+    };
+    line(0, "Fallout 4 Multiplexer Load Monitor 0.9.0 loaded (F4SE 0.6.23, Fallout 4 1.10.163, thread 100).");
+    line(1, "Stage: Loading a save | F4SE message PreLoadGame: Save 1.fos (thread 100)");
+    line(2, "Not found: Meshes\\SomeMod\\a.nif");        // the game looked for it loose: the archive has it
+    line(2, "Not found: Meshes\\Gone\\x.nif");
+    line(2, "Not found: Meshes\\Gone\\y.nif");
+    line(2, "Not found: Textures\\Gone\\z.dds");
+    line(2, "Not found: Strings\\Some_en.STRINGS");     // a probe
+    line(3, "Loose file: Meshes\\SomeMod\\a.nif");
+    line(3, "Loose file: Textures\\Only\\loose.dds");
+    lm::Snapshot snap;
+    snap.stage = "Loading a save";
+    snap.stageSince = 1000;
+    snap.current = "Reading SomeMod - Main.ba2 (1.0 MB read so far)";
+    snap.lastActivity = 4000;
+    line(25, lm::quietLine(snap, 25000));
+    line(25, lm::archivePositionLine("SomeMod - Main.ba2", inBig));
+    line(30, "Activity observed again after 26.0 s: Reading Fallout4.esm");
+    line(30, "Reads in the last 5 s: SomeMod - Main.ba2 12.0 MB, Fallout4.esm 3.5 MB (+2 more files)");
+    line(31, "Memory: game 3.2 GB committed (peak 3.4 GB), 2.9 GB in RAM (peak 3.0 GB), 900 handles; system RAM 8.0 GB "
+             "free of 16.0 GB, commit 20.0 GB of 40.0 GB; video memory 7.2 GB of 7.6 GB budget");
+    line(40, "File opens: 2345, average 3.50 ms, slowest 900 ms (E:\\Data\\Textures\\Big.dds)");
+    line(40, "Reading speed: D: 95 MB/s (2.0 GB read, 21.6 s inside reads; 9000 reads), C: 900 MB/s (10.0 MB read, 0.0 s "
+             "inside reads; 10 reads)");
+    line(41, "Stage: Save loaded | F4SE message PostLoadGame: loaded (thread 100)");
+    line(500, "Loading during play: 14.0 s, 340.0 MB read (from +486.0 s); most from SomeMod - Main.ba2 300.0 MB, B.esp 2.0 MB");
+
+    const auto r = dg::readLoadMonitorLog(log);
+    CHECK_EQ(r.notFound.size(), size_t(5));
+    CHECK_EQ(r.looseFiles.size(), size_t(2));
+    {
+        // LooseFiles=1 names them with their whole path.
+        std::string withFull = log;
+        withFull += "[14:10:05.123 +  50.000s] Opened loose file E:\\Games\\Fallout 4\\Data\\Meshes\\SomeMod\\a.nif (0.1 MB, thread 7)\r\n";
+        const auto full = dg::readLoadMonitorLog(withFull);
+        CHECK_EQ(full.looseFiles.size(), size_t(3));
+        CHECK_EQ(full.looseFiles.back(), std::string("Meshes\\SomeMod\\a.nif"));
+    }
+    CHECK_EQ(r.silences.size(), size_t(1));
+    CHECK(r.silences[0].hasArchiveOffset);
+    CHECK_EQ(r.silences[0].archive, std::string("SomeMod - Main.ba2"));
+    CHECK(r.averageOpenMs > 3.4 && r.averageOpenMs < 3.6);
+    CHECK_EQ(r.drives.size(), size_t(2));
+    CHECK_EQ(r.drives[0].drive, 'D');
+    CHECK(r.drives[0].mbRead > 2047 && r.drives[0].mbRead < 2049);
+    CHECK(r.vramPeakGb > 7.1 && r.vramBudgetGb > 7.5);
+    CHECK_EQ(r.playLoads.size(), size_t(1));
+    CHECK_EQ(r.playLoads[0].ms, 14000LL);
+    CHECK(r.playLoads[0].mb > 339 && r.playLoads[0].mb < 341);
+    CHECK(r.points.size() >= 2);
+
+    const auto res = dg::resolveLoadMonitorAssets(r, assets);
+    CHECK_EQ(res.silenceFiles.size(), size_t(1));
+    CHECK_EQ(res.silenceFiles[0], std::string("meshes\\somemod\\big.nif (in SomeMod - Main.ba2, from SomeMod)"));
+    CHECK_EQ(res.missingTotal, size_t(3));
+    CHECK_EQ(res.notFoundProvided, size_t(1));
+    CHECK_EQ(res.missing.size(), size_t(2));
+    CHECK_EQ(res.missing[0].folder, std::string("Meshes\\Gone"));
+    CHECK_EQ(res.missing[0].count, size_t(2));
+    CHECK_EQ(res.overrideTotal, size_t(1));
+    CHECK_EQ(res.looseOnly, size_t(1));
+    CHECK_EQ(res.overrides[0].mod, std::string("Old Patch"));
+    CHECK_EQ(res.overrides[0].archives[0].first, std::string("SomeMod - Main.ba2"));
+
+    const auto plain = dg::formatLoadMonitorReading(r);
+    CHECK(plain.find("In the archive: SomeMod - Main.ba2 at byte") != std::string::npos);
+    CHECK(plain.find("Scan the load order in the app to see which of them no mod provides") != std::string::npos);
+    const auto text = dg::formatLoadMonitorReading(r, nullptr, &res);
+    CHECK(text.find("In the archive: meshes\\somemod\\big.nif (in SomeMod - Main.ba2, from SomeMod)") != std::string::npos);
+    CHECK(text.find("Meshes\\Gone: 2 (for example Meshes\\Gone\\x.nif, Meshes\\Gone\\y.nif)") != std::string::npos);
+    CHECK(text.find("Old Patch: 1 file over SomeMod - Main.ba2 (1)") != std::string::npos);
+    CHECK(text.find("usually antivirus") != std::string::npos);
+    CHECK(text.find("D: reads at about 95 MB/s, like a hard disk") != std::string::npos);
+    CHECK(text.find("C: reads at about") == std::string::npos); // too little read to judge
+    CHECK(text.find("Video memory: at most 7.2 GB used of a 7.6 GB budget (95%)") != std::string::npos);
+    CHECK(text.find("Near the budget") != std::string::npos);
+    CHECK(text.find("Loading during play") != std::string::npos);
+    CHECK(text.find("14.0 s, 340 MB read") != std::string::npos);
+}
+
+// The time line of a session and the one-file HTML report.
+TEST(load_monitor_timeline_and_html_report)
+{
+    namespace dg = fo4mx::diagnostics;
+    dg::LoadMonitorReading r;
+    r.lastLineAt = 200;
+    r.stages = {{"Opening plugin files", 10, ""}, {"Game data ready", 120, ""}, {"Main menu reached", 180, ""}};
+    dg::LoadMonitorReading::Silence s;
+    s.at = 90;
+    s.ms = 30000;
+    s.lastObserved = "Reading A<B>.esp";
+    r.silences.push_back(s);
+    r.playLoads.push_back({260, 14000, 340, "A.ba2 300.0 MB"});
+    r.points = {{5, 10, -1}, {10, 40, -1}, {15, -1, 2.5}, {20, -1, 3.0}};
+    const auto t = dg::loadMonitorTimeline(r);
+    CHECK_EQ(t.stages.size(), size_t(3));
+    CHECK_EQ(t.stages[2].to, 200.0);
+    CHECK_EQ(t.silences[0].from, 60.0);
+    CHECK_EQ(t.silences[0].to, 90.0);
+    CHECK_EQ(t.playLoads[0].from, 246.0);
+    CHECK_EQ(t.end, 260.0); // the play load ends after the last line
+    CHECK_EQ(t.maxReadMb, 40.0);
+    CHECK_EQ(t.maxCommitGb, 3.0);
+    CHECK_EQ(t.reads.size(), size_t(2));
+
+    const auto ticks = dg::timelineTicks(260);
+    CHECK_EQ(ticks.front(), 0.0);
+    CHECK_EQ(ticks[1], 60.0);
+    CHECK_EQ(dg::timelineTickLabel(45), std::string("45s"));
+    CHECK_EQ(dg::timelineTickLabel(120), std::string("2 min"));
+    CHECK_EQ(dg::timelineTickLabel(150), std::string("2:30"));
+    CHECK_EQ(dg::timelineTickLabel(3900), std::string("1:05 h"));
+    CHECK(dg::timelineTicks(0).empty());
+
+    const auto svg = dg::loadMonitorTimelineSvg(t);
+    CHECK(svg.rfind("<svg ", 0) == 0);
+    CHECK(svg.find("Reading A&lt;B&gt;.esp") != std::string::npos); // escaped
+    CHECK(svg.find("<polyline") != std::string::npos);
+    const auto html = dg::loadMonitorHtmlReport("Load Monitor <session>", t, "Line & more");
+    CHECK(html.rfind("<!doctype html>", 0) == 0);
+    CHECK(html.find("<title>Load Monitor &lt;session&gt;</title>") != std::string::npos);
+    CHECK(html.find("<pre>Line &amp; more</pre>") != std::string::npos);
+    CHECK(html.find("prefers-color-scheme: dark") != std::string::npos);
+    CHECK(dg::loadMonitorHtmlReport("x", dg::LoadMonitorTimeline{}, "y").find("<svg") == std::string::npos);
 }

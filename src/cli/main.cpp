@@ -95,12 +95,13 @@ Usage:
                                             compiled for the first time or back in the load order
   fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
                                             entry (header, data, CRC); exit code 2 when damaged
-  fo4mx load-log [MultiplexerLoadMonitor.log] [--times] [--compare [A.log B.log]]
+  fo4mx load-log [MultiplexerLoadMonitor.log] [--times] [--compare [A.log B.log]] [--html FILE]
                                             the Load Monitor's log in plain words: how the session ended,
                                             the stages, the longest silences and what the threads did
                                             (newest log by default); --times lists the load times;
                                             --compare puts two sessions side by side (by default the
-                                            session before the newest, then the newest)
+                                            session before the newest, then the newest); --html writes
+                                            a one-file report with the session's time line
   fo4mx history [--db FILE] [--all]       the builds made with this app, newest first: kind, exported or
                                             stopped, plugins, outputs, records, and the comparison with
                                             the build before each
@@ -1087,6 +1088,17 @@ int cmdLoadLog(const Args& a)
     if (text.empty())
         throw std::runtime_error("load-log: cannot read " + pathToUtf8(file));
     std::printf("%s\n%s", pathToUtf8(file.parent_path()).c_str(), text.c_str());
+    if (a.has("--html")) {
+        const auto out = utf8ToPath(a.get("--html"));
+        const auto html = diagnostics::loadMonitorHtmlReport("Load Monitor: " + pathToUtf8(file.filename()),
+                                                             diagnostics::loadMonitorTimeline(
+                                                                 diagnostics::readLoadMonitorFile(file)),
+                                                             text);
+        std::ofstream f(out, std::ios::binary | std::ios::trunc);
+        if (!f || !(f << html))
+            throw std::runtime_error("load-log --html: cannot write " + pathToUtf8(out));
+        std::printf("\nReport with the time line written to %s\n", pathToUtf8(out).c_str());
+    }
     if (!files.keptLogs.empty() && a.positional.empty())
         std::printf("\nEarlier sessions' logs (newest first):\n");
     for (size_t i = 0; a.positional.empty() && i < files.keptLogs.size(); ++i)

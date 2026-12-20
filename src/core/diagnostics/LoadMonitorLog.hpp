@@ -2,6 +2,7 @@
 
 #include "../../loadmonitor/MonitorCore.hpp"
 
+#include <cstdint>
 #include <ctime>
 #include <filesystem>
 #include <map>
@@ -14,6 +15,8 @@ namespace fo4mx {
 struct FormMapping;
 struct BuildHistoryEntry;
 struct ResolvedInstall;
+class AssetIndex;
+class Ba2Archive;
 class VirtualFileSystem;
 }
 
@@ -79,6 +82,10 @@ struct LoadMonitorReading {
         // When the last thing opened was a loose precombined mesh or previs file: the cell it belongs to.
         std::string cellPlugin, cell;
         bool cellPrevis = false;
+        // 0.9: where in the last archive read the game was ("Last archive position").
+        std::string archive;
+        std::uint64_t archiveOffset = 0;
+        bool hasArchiveOffset = false;
     };
     std::vector<Silence> silences;
     // The loose precombined meshes and previs files the game opened (the monitor logs each one's first open),
@@ -90,6 +97,32 @@ struct LoadMonitorReading {
     };
     std::vector<CellFiles> cellFiles;
     size_t lastCellFile = 0; // the one whose file was opened last
+    // 0.9: file access. Paths under Data as the game asked for them: not found, and loose files opened.
+    std::vector<std::string> notFound, looseFiles;
+    std::string openTimes, readSpeed, namedSoFar; // the last lines of each
+    double averageOpenMs = -1, slowestOpenMs = -1;
+    struct DriveSpeed {
+        char drive = 'C';
+        double mbPerSecond = 0, mbRead = 0, secondsInReads = 0;
+    };
+    std::vector<DriveSpeed> drives;
+    // Video memory: the largest use seen, its budget, and when.
+    double vramPeakGb = 0, vramBudgetGb = 0, vramPeakAt = 0;
+    std::string vramPeakStage;
+    // 0.9: loading bursts during play.
+    struct PlayLoad {
+        double at = 0;      // when it ended
+        long long ms = 0;
+        double mb = 0;
+        std::string top;    // "A.ba2 300.0 MB, B.esp 2.0 MB"
+    };
+    std::vector<PlayLoad> playLoads;
+    // For the timeline: what was read in each summary (MB, the files listed) and the committed memory.
+    struct Point {
+        double at = 0;
+        double readMb = -1, commitGb = -1;
+    };
+    std::vector<Point> points;
     struct Hang {
         double at = 0;
         long long ms = 0;
@@ -125,6 +158,31 @@ struct WorldFileCell {
 };
 bool worldFileCell(std::string_view path, WorldFileCell& out);
 
+// What the log's file names mean in the scanned load order (the app's asset index): the file inside an
+// archive at a silence's archive position, the files not found that no mod provides, and the loose files
+// that override an archive's copy, by mod.
+struct LoadMonitorAssets {
+    std::vector<std::string> silenceFiles; // parallel to the silences: "Textures\\X.dds (in SomeMod - Textures.ba2, from SomeMod)", or empty
+    struct Missing {
+        std::string folder; // "Meshes\\SomeMod"
+        size_t count = 0;
+        std::vector<std::string> examples;
+    };
+    std::vector<Missing> missing; // most first
+    size_t missingTotal = 0, notFoundProvided = 0;
+    struct Override {
+        std::string mod;
+        size_t files = 0;
+        std::vector<std::pair<std::string, size_t>> archives; // the archives whose copies lose, most first
+        std::vector<std::string> examples;
+    };
+    std::vector<Override> overrides; // most first
+    size_t overrideTotal = 0, looseOnly = 0;
+};
+LoadMonitorAssets resolveLoadMonitorAssets(const LoadMonitorReading& r, const AssetIndex& assets);
+// The entry of a BA2 whose data holds this byte (-1 when none does).
+long long ba2EntryAt(const Ba2Archive& archive, std::uint64_t offset);
+
 // A log's text (any version since 0.1) read line by line.
 LoadMonitorReading readLoadMonitorLog(std::string_view text);
 // How the session ended, in one sentence; and as a kind.
@@ -142,7 +200,32 @@ std::string compareLoadMonitorLogs(const std::filesystem::path& a, const std::fi
 LoadMonitorReading readLoadMonitorFile(const std::filesystem::path& log);
 std::string loadMonitorEnding(const LoadMonitorReading& r);
 // The reading in plain words; output plugins it names are followed by the plugins their records come from.
-std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSources* sources = nullptr);
+std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSources* sources = nullptr,
+                                     const LoadMonitorAssets* assets = nullptr);
+
+// A session on a time line (seconds since the monitor loaded): the stages, silences, hangs and loading
+// during play as spans, what was read in each 5 s summary and the committed memory as series. The app draws
+// it (Diagnostics), the HTML report as SVG.
+struct LoadMonitorTimeline {
+    double end = 0;
+    struct Span {
+        double from = 0, to = 0;
+        std::string label;
+    };
+    std::vector<Span> stages, silences, hangs, playLoads;
+    std::vector<std::pair<double, double>> reads;  // (at, MB read in the summary before it)
+    std::vector<std::pair<double, double>> commit; // (at, GB committed)
+    double maxReadMb = 0, maxCommitGb = 0;
+    bool empty() const { return end <= 0; }
+};
+LoadMonitorTimeline loadMonitorTimeline(const LoadMonitorReading& r);
+// Tick marks for a time axis of `end` seconds: about `count` round steps (10 s, 30 s, 1 min, 5 min, ...).
+std::vector<double> timelineTicks(double end, int count = 8);
+std::string timelineTickLabel(double seconds);
+// The time line as an SVG picture `width` pixels wide (its height is fixed).
+std::string loadMonitorTimelineSvg(const LoadMonitorTimeline& t, int width = 960);
+// A one-file HTML page: the title, the time line and the reading, for sharing (a forum post, Discord).
+std::string loadMonitorHtmlReport(const std::string& title, const LoadMonitorTimeline& t, const std::string& reading);
 
 std::vector<loadmon::LoadTime> readLoadTimes(const std::filesystem::path& file);
 // "19 Dec 14:10  start-up 3 min 10 s" lines, newest first.
@@ -157,10 +240,10 @@ struct LoadMonitorForBundle {
     std::string reading;
 };
 LoadMonitorForBundle loadMonitorForBundle(const std::vector<std::filesystem::path>& folders,
-                                          const OutputSources* sources = nullptr);
+                                          const OutputSources* sources = nullptr, const AssetIndex* assets = nullptr);
 // The reading of a log file: its name, the reading, and the load times beside it.
 std::string loadMonitorReadingOf(const std::filesystem::path& log, const OutputSources* sources = nullptr,
-                                 const std::filesystem::path& loadTimes = {});
+                                 const std::filesystem::path& loadTimes = {}, const AssetIndex* assets = nullptr);
 // The output sources of a build folder (its Multiplexer_FormMap.tsv, in Data or the folder itself); empty
 // without one.
 OutputSources outputSourcesOf(const std::filesystem::path& buildFolder);
@@ -172,8 +255,8 @@ int exclusiveFullScreen(const std::filesystem::path& prefsIni);
 // The load times recorded while each build was the one in the game: from its export to the next build's
 // export. `exportTimes` ascending (Unix seconds); one result per build, in the same order.
 struct BuildLoadTimes {
-    size_t startups = 0, saves = 0;
-    long long startupMs = 0, saveMs = 0; // medians
+    size_t startups = 0, saves = 0, plays = 0;
+    long long startupMs = 0, saveMs = 0, playMs = 0; // medians (plays: loading during play, Load Monitor 0.9)
 };
 std::vector<BuildLoadTimes> loadTimesPerBuild(const std::vector<std::time_t>& exportTimes,
                                               const std::vector<loadmon::LoadTime>& times);

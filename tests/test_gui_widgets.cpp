@@ -7,6 +7,7 @@
 #include "MainWindow.hpp"
 #include "SetupDialog.hpp"
 #include "pages/SettingsPage.hpp"
+#include "widgets/LoadTimeline.hpp"
 #include "pages/DiagnosticsPage.hpp"
 #include "pages/ConflictsPage.hpp"
 #include "pages/DashboardPage.hpp"
@@ -1228,6 +1229,39 @@ private slots:
         QVERIFY(app_->newerRelease().tag.isEmpty());
         for (const char* k : {"updates/newerTag", "updates/newerUrl", "updates/newerName", "updates/skipped"})
             s.remove(k);
+    }
+
+    // The Load Monitor time line: drawn from a session, with what is under the pointer as its tooltip.
+    void load_monitor_timeline_draws_a_session()
+    {
+        fo4mx::diagnostics::LoadMonitorReading r;
+        r.lastLineAt = 300;
+        r.stages = {{"Opening plugin files", 5, ""}, {"Game data ready", 140, ""}, {"Main menu reached", 175, ""}};
+        fo4mx::diagnostics::LoadMonitorReading::Silence s;
+        s.at = 95;
+        s.ms = 35000;
+        s.lastObserved = "Reading Big.esp";
+        r.silences.push_back(s);
+        r.playLoads.push_back({280, 14000, 340, "SomeMod - Main.ba2 300.0 MB"});
+        for (int t = 5; t <= 170; t += 5)
+            if (t < 60 || t > 95) {
+                r.points.push_back({double(t), 20.0 + (t * 37) % 100, -1});
+                r.points.push_back({t + 0.1, -1, 1.2 + t / 100.0});
+            }
+        gui::LoadTimeline w(fo4mx::diagnostics::loadMonitorTimeline(r));
+        w.resize(900, 190);
+        const QImage img = w.grab().toImage();
+        QVERIFY(!img.isNull());
+        img.save(QDir::temp().filePath("fo4mx_load_timeline.png"));
+        // x for a time: 8 px margins either side.
+        auto x = [&](double sec) { return int(8 + (900 - 16) * sec / 300.0); };
+        QVERIFY(w.describeAt(QPoint(x(20), 10)).startsWith("Opening plugin files"));
+        QVERIFY(w.describeAt(QPoint(x(75), 36)).contains("silent, last: Reading Big.esp"));
+        QVERIFY(w.describeAt(QPoint(x(275), 50)).startsWith("Loading during play"));
+        QVERIFY(w.describeAt(QPoint(x(23), 150)).contains("MB read in the 5 s before"));
+        gui::LoadTimeline empty(fo4mx::diagnostics::LoadMonitorTimeline{});
+        empty.resize(400, 190);
+        QVERIFY(!empty.grab().isNull());
     }
 
     // Text size: the sizes in a style sheet scale, and Settings stores the choice (shown after a restart).

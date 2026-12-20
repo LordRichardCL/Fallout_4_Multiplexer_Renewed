@@ -11,6 +11,10 @@
 class QLabel;
 class QTreeWidget;
 
+class QDialog;
+class QVBoxLayout;
+class QHBoxLayout;
+
 namespace gui {
 
 // Reads a Diagnostic Recorder session (MultiplexerDiagnosticRecorder.dll) and shows what it
@@ -36,7 +40,8 @@ private:
     void showCrashReading(const QString& file, const QString& text);
     void showReading(const QString& title, const QString& file, const QString& text, const QString& filter,
                      const std::function<void(const QString&)>& again,
-                     const std::function<QString(QWidget*)>& pickAnother = {});
+                     const std::function<QString(QWidget*)>& pickAnother = {},
+                     const std::function<void(QDialog*, QVBoxLayout*, QHBoxLayout*)>& decorate = {});
     void readPapyrusLog(QString file);
     bool papyrusReading(const QString& file, QString* text) const;
     // Startup popups and MCM menus of the latest build, from a Papyrus log, MCM.log and the load order the game

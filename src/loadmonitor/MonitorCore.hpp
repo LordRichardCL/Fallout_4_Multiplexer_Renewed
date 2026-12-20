@@ -228,6 +228,26 @@ private:
     Snapshot s_;
 };
 
+// The drive letter a path is on (0 for A: ... 25 for Z:); a relative path ("Data\\...") is on the Data
+// folder's drive. -1 for anything else (a network path).
+inline int driveIndex(std::string_view path, std::string_view lowerDataDir = {})
+{
+    auto letter = [](std::string_view p) -> int {
+        if (p.size() >= 2 && p[1] == ':') {
+            const char c = static_cast<char>(std::tolower(static_cast<unsigned char>(p[0])));
+            if (c >= 'a' && c <= 'z')
+                return c - 'a';
+        }
+        return -1;
+    };
+    const int own = letter(path);
+    if (own >= 0)
+        return own;
+    if (path.rfind("\\\\", 0) == 0 || path.rfind("//", 0) == 0)
+        return -1;
+    return letter(lowerDataDir);
+}
+
 // One tracked file: every open of the same path shares it, so the counters are per file for the session.
 struct TrackedFile {
     std::string name;  // file name only
@@ -237,6 +257,10 @@ struct TrackedFile {
     std::atomic<std::uint64_t> reads{0};
     std::atomic<std::uint32_t> opens{0};
     std::uint64_t summarised = 0; // bytes at the last interval summary (summary thread only)
+    // Archives: where in the file the last read started (~0: not known), so the app can name the file
+    // inside the archive.
+    std::atomic<std::uint64_t> lastOffset{~0ull};
+    int drive = -1; // 0 for A: ... 25 for Z:, -1 another kind of path
 };
 
 // Which open handle belongs to which tracked file, for observing reads. Look-ups take a shared lock and
@@ -261,6 +285,7 @@ public:
             f = files_.back().get();
             f->name = fileName(path);
             f->kind = kind;
+            f->drive = driveIndex(path, dataDir_);
             byPath_.emplace(key, f);
         } else {
             f = it->second;
@@ -1150,6 +1175,243 @@ inline std::string sourceNamesLine(const SourceNames& names, const std::string& 
         line += "...";
     }
     return line;
+}
+
+
+// ---- file access: open times, reading speed, files not found, loose files -----------------------------
+//
+// How long the game's file opens take (a scanner that looks at every file as it opens, such as antivirus,
+// makes each one slow), how fast each drive reads, the files the game asked for under Data that were not
+// there, and the loose files it opened. The app puts the last two against the mod list: a file not found
+// that no mod provides is missing; a loose file that an archive also has overrides the archive's copy.
+
+// The path under Data ("Textures\Foo.dds", its own case), or empty when the path is not in Data.
+inline std::string dataRelative(std::string_view path, std::string_view lowerDataDir)
+{
+    std::string p(path);
+    std::replace(p.begin(), p.end(), '/', '\\');
+    while (p.rfind(".\\", 0) == 0)
+        p.erase(0, 2);
+    const std::string low = lowerAscii(p);
+    if (low.rfind("data\\", 0) == 0)
+        return p.substr(5);
+    std::string d(lowerDataDir);
+    std::replace(d.begin(), d.end(), '/', '\\');
+    if (!d.empty() && low.rfind(d, 0) == 0)
+        return p.substr(d.size());
+    return {};
+}
+
+// Names seen once each, up to a limit (a log line per new name; the rest are only counted).
+class NameOnce {
+public:
+    explicit NameOnce(std::size_t limit) : limit_(limit) {}
+    // True the first time a name is seen while under the limit.
+    bool first(const std::string& name)
+    {
+        const std::string key = lowerAscii(name);
+        std::lock_guard<std::mutex> lock(m_);
+        ++total_;
+        if (seen_.size() >= limit_)
+            return seen_.count(key) == 0 ? (++over_, false) : false;
+        return seen_.emplace(key, 0).second;
+    }
+    std::size_t distinct() const
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        return seen_.size() + over_;
+    }
+    bool full() const
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        return seen_.size() >= limit_;
+    }
+
+private:
+    mutable std::mutex m_;
+    std::unordered_map<std::string, char> seen_;
+    std::size_t limit_ = 0, total_ = 0, over_ = 0;
+};
+
+// Times in microseconds, kept with atomics so the game's threads never wait for each other.
+struct AccessStats {
+    std::atomic<std::uint64_t> opens{0}, openUs{0}, maxOpenUs{0};
+    std::atomic<std::uint64_t> driveBytes[26] = {}, driveUs[26] = {}, driveReads[26] = {};
+    std::mutex slowestLock;
+    std::string slowest; // the path of the slowest open
+
+    void opened(std::uint64_t us, const std::string& path)
+    {
+        opens.fetch_add(1, std::memory_order_relaxed);
+        openUs.fetch_add(us, std::memory_order_relaxed);
+        std::uint64_t prev = maxOpenUs.load(std::memory_order_relaxed);
+        while (us > prev && !maxOpenUs.compare_exchange_weak(prev, us, std::memory_order_relaxed)) {
+        }
+        if (us > prev) {
+            std::lock_guard<std::mutex> lock(slowestLock);
+            slowest = path;
+        }
+    }
+    void read(int drive, std::uint64_t bytes, std::uint64_t us)
+    {
+        if (drive < 0 || drive > 25)
+            return;
+        driveBytes[drive].fetch_add(bytes, std::memory_order_relaxed);
+        driveUs[drive].fetch_add(us, std::memory_order_relaxed);
+        driveReads[drive].fetch_add(1, std::memory_order_relaxed);
+    }
+};
+
+inline std::string milliseconds(double ms)
+{
+    char buf[32];
+    std::snprintf(buf, sizeof(buf), ms < 10 ? "%.2f ms" : "%.0f ms", ms);
+    return buf;
+}
+
+// "File opens: 2,345 (Data and saves), average 0.40 ms, slowest 120 ms (Data\Textures\x.dds)".
+inline std::string openTimesLine(std::uint64_t opens, std::uint64_t totalUs, std::uint64_t maxUs,
+                                 const std::string& slowest)
+{
+    if (!opens)
+        return {};
+    std::string s = "File opens: " + std::to_string(opens) + ", average " +
+                    milliseconds(static_cast<double>(totalUs) / 1000.0 / static_cast<double>(opens)) + ", slowest " +
+                    milliseconds(static_cast<double>(maxUs) / 1000.0);
+    if (!slowest.empty())
+        s += " (" + slowest + ")";
+    return s;
+}
+
+// "Reading speed: C: 820 MB/s (3.2 GB read, 4.0 s inside reads; 12,345 reads), D: ..." (drives with at least
+// 1 MB read).
+inline std::string readSpeedLine(const std::uint64_t* bytes, const std::uint64_t* us, const std::uint64_t* reads)
+{
+    std::string s;
+    for (int d = 0; d < 26; ++d) {
+        if (bytes[d] < (1u << 20))
+            continue;
+        const double seconds = static_cast<double>(us[d]) / 1e6;
+        const double mbs = seconds > 0 ? static_cast<double>(bytes[d]) / (1024.0 * 1024.0) / seconds : 0;
+        char buf[160];
+        std::snprintf(buf, sizeof(buf), "%c: %.0f MB/s (%s read, %.1f s inside reads; %llu reads)", 'A' + d, mbs,
+                      bytes[d] >= (1ull << 30) ? gigabytes(bytes[d]).c_str() : megabytes(bytes[d]).c_str(), seconds,
+                      static_cast<unsigned long long>(reads[d]));
+        s += (s.empty() ? "" : ", ") + std::string(buf);
+    }
+    return s.empty() ? s : "Reading speed: " + s;
+}
+
+inline void accessLines(AccessStats& a, std::vector<std::string>& out)
+{
+    std::string slowest;
+    {
+        std::lock_guard<std::mutex> lock(a.slowestLock);
+        slowest = a.slowest;
+    }
+    std::uint64_t b[26], u[26], r[26];
+    for (int d = 0; d < 26; ++d) {
+        b[d] = a.driveBytes[d].load(std::memory_order_relaxed);
+        u[d] = a.driveUs[d].load(std::memory_order_relaxed);
+        r[d] = a.driveReads[d].load(std::memory_order_relaxed);
+    }
+    if (auto l = openTimesLine(a.opens.load(), a.openUs.load(), a.maxOpenUs.load(), slowest); !l.empty())
+        out.push_back(l);
+    if (auto l = readSpeedLine(b, u, r); !l.empty())
+        out.push_back(l);
+}
+
+// During a silence: where in the last archive read the game was, so the app can name the file inside it
+// ("Last archive position: SomeMod - Main.ba2 at byte 123456789").
+inline std::string archivePositionLine(const std::string& archive, std::uint64_t offset)
+{
+    return "Last archive position: " + archive + " at byte " + std::to_string(offset);
+}
+
+// ---- loading during play -------------------------------------------------------------------------------
+//
+// F4SE does not say when a loading screen starts or ends during play (doors, fast travel), so the monitor
+// times bursts of reading from plugins and archives after a save has loaded: a 5 s window with at least
+// `startBytes` read starts one, a window under `endBytes` ends it.
+
+class PlayLoadDetector {
+public:
+    struct Burst {
+        long long startMs = 0, ms = 0;
+        std::uint64_t bytes = 0;
+        std::vector<std::pair<std::string, std::uint64_t>> top; // most read first
+    };
+    PlayLoadDetector(std::uint64_t startBytes = 24ull << 20, std::uint64_t endBytes = 4ull << 20)
+        : start_(startBytes), end_(endBytes)
+    {
+    }
+    // One window (it ended at `now`, lasted `windowMs`): true and `out` when a burst ended with it.
+    bool window(long long now, long long windowMs, const std::vector<std::pair<std::string, std::uint64_t>>& reads,
+                Burst& out)
+    {
+        std::uint64_t total = 0;
+        for (const auto& r : reads)
+            total += r.second;
+        if (!active_) {
+            if (total < start_)
+                return false;
+            active_ = true;
+            cur_ = Burst{};
+            cur_.startMs = now - windowMs;
+        } else if (total < end_) {
+            active_ = false;
+            cur_.ms = lastEnd_ - cur_.startMs;
+            std::sort(cur_.top.begin(), cur_.top.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+            if (cur_.top.size() > 5)
+                cur_.top.resize(5);
+            out = cur_;
+            return true;
+        }
+        cur_.bytes += total;
+        lastEnd_ = now;
+        for (const auto& r : reads) {
+            auto it = std::find_if(cur_.top.begin(), cur_.top.end(), [&](const auto& t) { return t.first == r.first; });
+            if (it == cur_.top.end())
+                cur_.top.push_back(r);
+            else
+                it->second += r.second;
+        }
+        return false;
+    }
+    void reset() { active_ = false; }
+    bool active() const { return active_; }
+
+private:
+    std::uint64_t start_, end_;
+    bool active_ = false;
+    long long lastEnd_ = 0;
+    Burst cur_;
+};
+
+// "Loading during play: 12 s, 340.0 MB read (from +812.0 s); most from A.ba2 300.0 MB, B.esp 2.0 MB".
+inline std::string playLoadLine(const PlayLoadDetector::Burst& b)
+{
+    char start[32];
+    std::snprintf(start, sizeof(start), "+%.1f s", static_cast<double>(b.startMs) / 1000.0);
+    std::string s = "Loading during play: " + duration(b.ms) + ", " + megabytes(b.bytes) + " read (from " + start +
+                    ")";
+    for (std::size_t i = 0; i < b.top.size(); ++i)
+        s += (i ? ", " : "; most from ") + b.top[i].first + " " + megabytes(b.top[i].second);
+    return s;
+}
+
+// The overlay's line while loading, with how far along it probably is from the last load of the same kind:
+// "Starting for 1 min 12 s (last time 3 min 10 s: about 38%)", or "... (last time 3 min 10 s; 20 s longer
+// so far)".
+inline std::string progressLine(bool save, long long elapsedMs, long long lastMs)
+{
+    std::string s = (save ? "Loading the save for " : "Starting for ") + duration(elapsedMs);
+    if (lastMs <= 0)
+        return s;
+    const std::string last = duration(lastMs) + (save ? " for a save" : " to the main menu");
+    if (elapsedMs <= lastMs)
+        return s + " (last time " + last + ": about " + std::to_string(elapsedMs * 100 / lastMs) + "%)";
+    return s + " (last time " + last + "; " + duration(elapsedMs - lastMs) + " longer so far)";
 }
 
 } // namespace fo4mx::loadmon

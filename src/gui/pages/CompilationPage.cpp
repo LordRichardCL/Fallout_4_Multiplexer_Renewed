@@ -1790,7 +1790,7 @@ void CompilationPage::showBuildHistory()
     }
     const QStringList headers = {"When", "Build", "Outcome", "Read", "Compiled", "Outputs", "Records",
                                  "Kept", "New", "Moved", "Renumbered", "Removed", "Returned", "Start-up",
-                                 "Save load", "App"};
+                                 "Save load", "In play", "App"};
     // The Load Monitor's load times, given to the exported build that was in the game at the time.
     std::vector<std::time_t> exportTimes;
     std::vector<size_t> exportIndex; // entry index -> position in exportTimes (npos when not exported)
@@ -1860,6 +1860,7 @@ void CompilationPage::showBuildHistory()
         };
         timeCell(13, lt ? lt->startups : 0, lt ? lt->startupMs : 0, "start-up time");
         timeCell(14, lt ? lt->saves : 0, lt ? lt->saveMs : 0, "save load time");
+        timeCell(15, lt ? lt->plays : 0, lt ? lt->playMs : 0, "loading during play (doors, fast travel)");
         // Clearly slower than the exported build before it with a time of that kind: marked.
         for (int kind = 0; lt && kind < 2; ++kind) {
             const long long ms = kind == 0 ? lt->startupMs : lt->saveMs;
@@ -1879,7 +1880,7 @@ void CompilationPage::showBuildHistory()
                 break;
             }
         }
-        text(15, qs(e.appVersion));
+        text(16, qs(e.appVersion));
     }
     table->resizeColumnsToContents();
     l->addWidget(table, 1);

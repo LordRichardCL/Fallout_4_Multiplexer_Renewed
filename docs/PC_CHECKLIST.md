@@ -1,6 +1,6 @@
 # Checklist: new features to try on a PC
 
-Features added since 0.5.2 that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. Sections 1 to 9 take about 40 minutes, plus a few rebuilds; section 10 is a long playthrough over several hours.
+Features added since 0.5.2 that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. Sections 1 to 10 take about an hour, plus a few rebuilds; section 11 is a long playthrough over several hours.
 
 Work on your usual setup with your saves backed up (Apply to Game backs up your newest saves, and **Switch Back…** on the Compilation page undoes Apply). Nothing below needs a new game. Pre-Check and the Ready to Test? check only read your files.
 
@@ -94,7 +94,21 @@ Off by default. Try it on a copy of a save, or a new game.
 | ☐ | Diagnostics → xEdit. | It names your FO4Edit and how it starts (through MO2 when you use it). | a screenshot |
 | ☐ | **Start xEdit**, Check for Errors on the output plugins as the card says, close xEdit, **Read xEdit Log**. | The errors counted by kind and plugin, output errors with the mod they came from (or *No errors found*). | `FO4Edit_log.txt` and the reading |
 
-## 10. A long playthrough
+## 10. Load Monitor 0.9
+
+Install the 0.9 monitor (Diagnostics → Load Monitor → **Prepare Install Package**, then install it as a mod, replacing 0.8). Scan the load order in the app before reading the log, so it can name files.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | Start the game and load a save; watch the overlay while it loads. | *Starting for … (last time …: about N%)*, the percentage rising. | a screenshot |
+| ☐ | Play 10 minutes: go through two doors and fast travel once. Quit normally. | — | — |
+| ☐ | **Diagnostics → Read Load Monitor Log**. | A time line above the text; *File access* with your drives' speed; *Video memory* with a peak; *Loading during play* with roughly one burst per door or fast travel. | the log and the reading |
+| ☐ | If the reading lists *Files the game asked for that were not in Data*: check one of the named files in the mod manager. | It really is missing (no mod has it), and the folder names a mod you have. | the folder and file names |
+| ☐ | If it lists loose files that replace an archive's copy: check the mod named. | That mod does ship those loose files. | the mod and file names |
+| ☐ | **Save Report (HTML)…** and open the file in a browser. | The time line and the reading, readable in light and dark mode. | the file |
+| ☐ | Build History. | An *In play* time for the build in the game. | a screenshot |
+
+## 11. A long playthrough
 
 The real test: a build that holds up over hours of play and several rebuilds. Make a note of each step's date and time, so the logs can be matched.
 

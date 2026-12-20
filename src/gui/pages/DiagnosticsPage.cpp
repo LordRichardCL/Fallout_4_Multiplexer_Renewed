@@ -32,6 +32,7 @@
 #include "Format.hpp"
 #include "Theme.hpp"
 #include <QGridLayout>
+#include "widgets/LoadTimeline.hpp"
 #include "widgets/Widgets.hpp"
 
 #include "engine/Exporter.hpp"
@@ -462,7 +463,8 @@ void DiagnosticsPage::showCrashReading(const QString& file, const QString& text)
 
 void DiagnosticsPage::showReading(const QString& title, const QString& file, const QString& text,
                                   const QString& filter, const std::function<void(const QString&)>& again,
-                                  const std::function<QString(QWidget*)>& pickAnother)
+                                  const std::function<QString(QWidget*)>& pickAnother,
+                                  const std::function<void(QDialog*, QVBoxLayout*, QHBoxLayout*)>& decorate)
 {
     QDialog dlg(this);
     dlg.setWindowTitle(title);
@@ -481,6 +483,8 @@ void DiagnosticsPage::showReading(const QString& title, const QString& file, con
     buttons->addWidget(saveText);
     buttons->addWidget(close);
     v->addLayout(buttons);
+    if (decorate)
+        decorate(&dlg, v, buttons);
     connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
     connect(saveText, &QPushButton::clicked, &dlg, [&] {
         const QString f = QFileDialog::getSaveFileName(&dlg, "Save the reading", file + ".multiplexer.txt",
@@ -934,7 +938,11 @@ void DiagnosticsPage::makeSupportBundle()
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
     {
         const auto sources = dg::outputSourcesOf(in.packageRoot);
-        auto lm = dg::loadMonitorForBundle(app_->loadMonitorFolders(), &sources);
+        // With a scanned load order (and no task running), files in the log are named against it.
+        const fo4mx::AssetIndex* assets =
+            !app_->busy() && app_->pipeline() && app_->pipeline()->scanned() ? &app_->pipeline()->session().assets
+                                                                              : nullptr;
+        auto lm = dg::loadMonitorForBundle(app_->loadMonitorFolders(), &sources, assets);
         for (auto& f : lm.files)
             in.extraFiles.push_back(std::move(f));
         if (!lm.reading.empty())
@@ -1180,7 +1188,9 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const auto sources = dg::outputSourcesOf(packageRoot());
-    QString text = qs(dg::loadMonitorReadingOf(toPath(file), &sources, files.loadTimes));
+    const fo4mx::AssetIndex* assets =
+        !app_->busy() && app_->pipeline() && app_->pipeline()->scanned() ? &app_->pipeline()->session().assets : nullptr;
+    QString text = qs(dg::loadMonitorReadingOf(toPath(file), &sources, files.loadTimes, assets));
     // A crash: the crash log written within a few minutes of the log's end, read too.
     if (dg::loadMonitorEndKind(dg::readLoadMonitorFile(toPath(file))) == dg::LoadMonitorEnd::Crashed) {
         std::error_code ec;
@@ -1195,8 +1205,31 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
         }
     }
     QApplication::restoreOverrideCursor();
+    // The session on a time line above the reading, and the two together as a one-file HTML report.
+    const auto timeline = dg::loadMonitorTimeline(dg::readLoadMonitorFile(toPath(file)));
     showReading("Load Monitor log", file, text, "Load Monitor logs (*.log)",
-                [this](const QString& f) { readLoadMonitorLog(f); });
+                [this](const QString& f) { readLoadMonitorLog(f); }, {},
+                [timeline, file, text](QDialog* dlg, QVBoxLayout* v, QHBoxLayout* buttons) {
+                    if (!timeline.empty())
+                        v->insertWidget(0, new LoadTimeline(timeline));
+                    auto* html = makeButton("Save Report (HTML)…", nullptr, "export");
+                    html->setObjectName("saveLoadReport");
+                    html->setToolTip("One file with the time line and the reading, to share on a forum or Discord. "
+                                     "Opens in any browser.");
+                    buttons->insertWidget(buttons->count() - 2, html);
+                    QObject::connect(html, &QPushButton::clicked, dlg, [dlg, timeline, file, text] {
+                        const QString out = QFileDialog::getSaveFileName(
+                            dlg, "Save the report", file + ".report.html", "Web page (*.html)");
+                        if (out.isEmpty())
+                            return;
+                        QFile f(out);
+                        const auto page = dg::loadMonitorHtmlReport(
+                            "Load Monitor: " + QFileInfo(file).fileName().toStdString(), timeline, text.toStdString());
+                        if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+                            f.write(QByteArray::fromStdString(page)) != qint64(page.size()))
+                            QMessageBox::warning(dlg, "Save the report", "Could not write " + out + ".");
+                    });
+                });
 }
 
 QString DiagnosticsPage::pickLoadMonitorSessions(QWidget* parent) const
