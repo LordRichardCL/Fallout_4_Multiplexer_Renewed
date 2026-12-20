@@ -20,6 +20,7 @@
 #include "reference/FormIdReference.hpp"
 #include "engine/VortexSupport.hpp"
 #include "engine/Mo2Support.hpp"
+#include "engine/OutputRuns.hpp"
 #include "util/FileTransaction.hpp"
 #include "util/Log.hpp"
 #include "engine/DiskSpace.hpp"
@@ -1781,6 +1782,8 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         preview->zipPath = toQString(result.zipPath);
         preview->recorderAvailable = !result.recorderZip.empty();
         preview->recorderZipPath = toQString(result.recorderZip);
+        if (result.zipPath.empty() && (isVortex || isMo2))
+            preview->directMod = qs(fo4mx::output::modManagerModName(s.install, src.exported->packageRoot));
         if (isMo2) {
             const auto out = src.exported->packageRoot; // the export's own folder
             const auto mod = fo4mx::mo2::outputModName(s, out);
@@ -1824,6 +1827,7 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
                                                                          preview->managerRunning));
         const auto& d = plan.check;
         preview->ready = d.blockers.empty();
+        preview->outputsDeployed = d.missingOutputs.empty();
         QStringList text;
         if (!preview->rebuildWarning.isEmpty()) {
             const auto why = pipeline_->rebuildRecommended();
@@ -1965,9 +1969,15 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
                         bullet(plan.check.blockers);
         } else if (!plan.check.blockers.empty()) {
             // Only the package was copied: switching over is the next step.
+            const auto direct = result.zipPath.empty()
+                                    ? fo4mx::output::modManagerModName(s.install, src.exported->packageRoot)
+                                    : std::string();
             *message += QString(plan.copiesZip ? "\n\nNext, in Vortex: install and enable the package from the Downloads "
                                                  "page (restart Vortex if it is not listed), "
-                                               : "\n\nNext, in Vortex: install and enable Multiplexer Output.zip, ") +
+                                : !direct.empty() ? "\n\nNext, in Vortex: enable the mod \"" + qs(direct) +
+                                                        "\" (press Refresh on the Mods page, or restart Vortex, if it is "
+                                                        "not listed), "
+                                                  : "\n\nNext, in Vortex: install and enable Multiplexer Output.zip, ") +
                         "let it win every file conflict and Deploy. Then close Vortex and press Apply to Game again to "
                         "switch your load order over. Still to do:\n" +
                         bullet(plan.check.blockers);

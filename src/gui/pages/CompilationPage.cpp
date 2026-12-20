@@ -748,7 +748,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                                      ? "Review what will change. Every file is backed up first, and if any step "
                                        "fails everything already done is undone."
                                      : "<b>Your load order cannot be switched over yet</b> (see below)." +
-                                           QString(preview.vortex || preview.mo2
+                                           QString((preview.vortex || preview.mo2) && preview.directMod.isEmpty()
                                                        ? " You can still put the package where your mod manager "
                                                          "installs it from."
                                                        : ""));
@@ -790,6 +790,18 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                     note->setStyleSheet("color: palette(placeholder-text);");
                     bl->addWidget(note);
                 }
+            } else if (preview.vortex && !preview.directMod.isEmpty()) {
+                // Exported straight into Vortex's staging folder: the export is a mod there, no zip to install.
+                auto* what = new QLabel(
+                    "This export is the mod \"" + preview.directMod.toHtmlEscaped() +
+                    "\" in Vortex's staging folder (no zip to install).<br>" +
+                    (preview.outputsDeployed
+                         ? QString("<b>Deployed:</b> the game's Data folder has this build's output plugins.")
+                         : QString("<b>Not deployed yet:</b> the game's Data folder does not have this build's output "
+                                   "plugins (or has another build's).")));
+                what->setWordWrap(true);
+                what->setTextFormat(Qt::RichText);
+                bl->addWidget(what);
             } else if (!preview.zipAvailable) {
                 bl->addWidget(new QLabel("This export did not write Multiplexer Output.zip. Export again."));
             } else if (preview.downloadsFolder.isEmpty() || !preview.downloadsProblem.isEmpty()) {
@@ -839,8 +851,17 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                 rnote->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 bl->addWidget(rnote);
             }
+            const bool vortexDirect = preview.vortex && !preview.directMod.isEmpty();
             auto* steps = new QLabel(
-                preview.vortex
+                vortexDirect
+                    ? (preview.outputsDeployed
+                           ? QString("Close Vortex before switching over: it keeps plugins.txt in step with its "
+                                     "Plugins page.")
+                           : "In Vortex: press Refresh on the Mods page (or restart Vortex) so it lists \"" +
+                                 preview.directMod +
+                                 "\", enable it, let it win every file conflict and Deploy. Then close Vortex and "
+                                 "press Apply to Game again to switch your load order over.")
+                : preview.vortex
                     ? QString("In Vortex: install and enable the package from the Downloads page (restart Vortex if it "
                               "is not listed)%1, let it win every file conflict and Deploy. Then close Vortex and press "
                               "Apply to Game again to switch your load order over.")

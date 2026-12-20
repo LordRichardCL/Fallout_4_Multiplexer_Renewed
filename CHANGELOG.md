@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Fix: Apply to Game after exporting straight into Vortex's staging folder.** Its dialog said *This export did not write Multiplexer Output.zip. Export again.*, as if Apply needed a zip. It now says the export is the mod "Multiplexer Output …" in Vortex's staging folder, whether it is deployed (the game's Data folder has this build's output plugins), and what to do next: refresh Vortex's Mods page, enable it, Deploy and close Vortex, or, once deployed, only close Vortex. The message after Apply says the same. Apply has never needed the zip for this kind of export. Any other blocker (for example *Vortex is running*) is listed below in the dialog as before.
+  *Tested:* a new test: exported into staging, the app closed, the mod deployed and its outputs ticked in plugins.txt, the build reopened: Apply switches the load order over with no zip and no blocker; the existing test (not deployed: the blocker names the mod, not a zip); full core and GUI suites, ASan. Not yet tried in Vortex itself.
+
 - **Load Monitor 0.9: what it was loading, and why it was slow.** Still only watching Windows calls the game makes:
   - *The file inside an archive*: a silence's last archive read is named as a file (*In the archive: textures\\somemod\\rock_d.dds (in SomeMod - Textures.ba2, from SomeMod)*), from where in the archive the read was and the scanned archives' contents.
   - *Missing files*: files the game asked for under Data that were not there are logged; the reading lists, by folder, the assets no archive or mod provides (Strings files and other probes are left out).

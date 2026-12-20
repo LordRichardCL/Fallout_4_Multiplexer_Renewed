@@ -2509,6 +2509,63 @@ TEST(vortex_export_straight_into_staging_is_a_mod_without_a_zip)
     CHECK_EQ(slurp(p2.exportResult()->formMap), slurp(p.exportResult()->formMap));
 }
 
+// Exported straight into Vortex's staging folder, the app closed, the mod enabled and deployed in Vortex
+// (which also ticks the outputs in plugins.txt): the reopened build switches over without any zip.
+TEST(vortex_export_into_staging_applies_after_reopening_and_deploying)
+{
+    auto b = buildAndExport("vortex_into_staging_reopen");
+    b.cfg.install.kind = InstallKind::Vortex;
+    const auto staging = b.root / "Vortex" / "staging";
+    std::filesystem::create_directories(staging);
+    writeFile(staging / "__vortex_staging_folder", "");
+    b.cfg.install.vortexStaging = staging;
+    b.cfg.exportOptions.intoModManager = true;
+    std::filesystem::path exported;
+    std::vector<std::string> outputs;
+    {
+        Pipeline p(b.cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        p.exportOutputs();
+        exported = p.exportResult()->packageRoot;
+        CHECK(resultOf(p).zipPath.empty());
+        installOutputs(p, b.root); // Vortex deploys the mod
+        for (const auto& f : p.exportResult()->pluginFiles)
+            outputs.push_back(pathToUtf8(f.filename()));
+    }
+    {
+        std::string txt = slurp(b.root / "plugins.txt");
+        for (const auto& o : outputs)
+            txt += "*" + o + "\n";
+        writeFile(b.root / "plugins.txt", txt);
+    }
+    std::filesystem::remove(b.cfg.databasePath);
+
+    Pipeline q(b.cfg);
+    q.scan();
+    if (!q.restoredBuild()) {
+        std::printf("    %s\n", q.restoreProblem().c_str());
+        for (const auto& d : q.restoreDetails())
+            std::printf("      %s\n", d.c_str());
+    }
+    const auto src = q.applySource();
+    CHECK(src.restored);
+    if (!src)
+        return;
+    CHECK_EQ(src.exported->packageRoot, exported);
+    auto r = makeCompilationResult(q.session(), src.compiled, src.exported, src.validation);
+    CHECK(r.zipPath.empty());
+    FileTransaction tx("Apply to Game");
+    auto plan = PostCompilation::planApply(tx, q.session(), *src.compiled, r, src.exported->outputRoot, ApplyOptions{});
+    for (const auto& bl : plan.check.blockers)
+        std::printf("    blocker: %s\n", bl.c_str());
+    CHECK(plan.check.blockers.empty());
+    CHECK(plan.writesLoadOrder);
+    CHECK(!plan.copiesZip);
+    CHECK(plan.zipProblem.empty());
+}
+
 TEST(into_mod_manager_without_its_folder_exports_the_package)
 {
     auto b = buildAndExport("vortex_into_unknown");

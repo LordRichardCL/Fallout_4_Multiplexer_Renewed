@@ -224,6 +224,8 @@ public:
         QString outputMod;           // MO2: the output folder is this mod in MO2's mods folder
         bool outputModEnabled = false;
         QString ownership;           // MO2: which mods provide the compiled plugins
+        QString directMod;           // exported straight into the mod manager: the mod it is (no zip)
+        bool outputsDeployed = false; // the game sees this build's output plugins (Vortex: deployed)
         bool zipAvailable = false;  // this export wrote Multiplexer Output.zip
         QString zipPath;
         QString downloadsFolder;    // Vortex: from Settings; MO2: from ModOrganizer.ini; empty when not set
