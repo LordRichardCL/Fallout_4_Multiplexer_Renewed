@@ -30,6 +30,7 @@ add_library(fo4mx_core STATIC
     engine/CacheVersions.cpp
     diagnostics/RecorderLog.cpp
     diagnostics/RecorderPackage.cpp
+    diagnostics/DiagHelpers.cpp
     util/Compression.cpp
     util/Zip.cpp
     util/IniFile.cpp

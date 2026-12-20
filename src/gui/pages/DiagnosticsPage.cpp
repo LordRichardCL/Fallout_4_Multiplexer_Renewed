@@ -1,6 +1,7 @@
 #include "pages/DiagnosticsPage.hpp"
 #include "widgets/FlowLayout.hpp"
 
+#include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/CrashLog.hpp"
@@ -242,8 +243,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     auto* lmRead = makeButton("Read Log", nullptr, "diagnostics");
     auto* lmPrepare = makeButton("Prepare Install Package", nullptr, "export");
     lmPrepare->setObjectName("prepareLoadMonitor");
-    lmPrepare->setToolTip("Puts the Load Monitor, with a zip to install as a mod and install notes, in the output "
-                          "folder's \"Load Monitor\" folder, then opens it.");
+    lmPrepare->setToolTip("Puts Multiplexer DiagHelpers.zip (the Load Monitor, and the Diagnostic Recorder when it is "
+                          "turned on in Settings), with install notes, in the output folder's \"DiagHelpers\" folder, "
+                          "then opens it.");
     auto* lmOld = makeButton("Remove Old Editions…", nullptr, "warning");
     lmOld->setObjectName("removeOldLoadMonitors");
     lmOld->setToolTip("Deletes the 0.7 editions (MultiplexerLoadMonitorMemory.dll and the others) the scanned mods "
@@ -322,7 +324,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         recButtons->addWidget(b);
     auto* how = makeHelpLink("How to record",
                                  "Turn on \"Prepare the Diagnostic Recorder\" in Settings, export, and install "
-                                 "Multiplexer Output\\Diagnostic Recorder\\Multiplexer Diagnostic Recorder.zip as a "
+                                 "Multiplexer Output\\DiagHelpers\\Multiplexer DiagHelpers.zip as its own "
                                  "mod. Start the game through F4SE; each session writes a log. Findings are likely "
                                  "causes with their evidence, not certainties; for crashes, keep a crash logger such "
                                  "as Buffout 4 as well. When a Multiplexer build is found, the game's load order is "
@@ -1458,20 +1460,23 @@ void DiagnosticsPage::showLoadMonitorStatus()
 
 void DiagnosticsPage::prepareLoadMonitor()
 {
+    // Multiplexer DiagHelpers: the Load Monitor, with the Diagnostic Recorder when it is turned on in Settings.
     const auto& cfg = app_->config();
-    const auto root = app_->outputLocation().root;
+    const auto root = app_->diagHelpersRoot();
     if (root.empty()) {
         QMessageBox::information(this, "Load Monitor", "Choose the output folder in Settings first.");
         return;
     }
-    const auto lp = dg::writeLoadMonitorPackage(cfg.loadMonitorDll, cfg.loadMonitorIni, root);
-    if (!lp.written) {
-        QMessageBox::warning(this, "Load Monitor", "The Load Monitor was not prepared: " + qs(lp.problem));
+    const auto hp = dg::writeDiagHelpersPackage(cfg.diagnosticRecorder ? cfg.diagnosticRecorderDll : std::filesystem::path(),
+                                                cfg.loadMonitorDll, cfg.loadMonitorIni, root);
+    if (!hp.monitor) {
+        QMessageBox::warning(this, "Load Monitor", "The Load Monitor was not prepared: " + qs(hp.monitorProblem));
         return;
     }
     QMessageBox::information(this, "Load Monitor",
-                             "Ready to install: " + toQString(lp.zip) + "\n\n" + qs(dg::loadMonitorInstructions()));
-    QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(lp.folder)));
+                             "Ready to install as its own mod: " + toQString(hp.zip) + "\n\n" +
+                                 qs(dg::diagHelpersInstructions(hp.recorder, hp.monitor)));
+    QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(hp.folder)));
 }
 
 void DiagnosticsPage::removeOldLoadMonitors()

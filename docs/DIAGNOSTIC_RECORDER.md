@@ -117,11 +117,14 @@ is used.
 ## Using it
 
 1. Settings → Diagnostics: **Prepare the Diagnostic Recorder with each export**.
-2. Export. Multiplexer writes `Multiplexer Output\Diagnostic Recorder\` beside the package (never inside
+2. Export. Multiplexer writes `Multiplexer Output\DiagHelpers\` beside the package (never inside
    its `Data` folder, so installing the package never installs the recorder): the DLL under
-   `Data\F4SE\Plugins`, `Multiplexer Diagnostic Recorder.zip` and the install notes. Turning the setting
-   off removes them at the next export.
-3. Install the zip as a mod (Vortex, MO2), or copy the DLL into `<game>\Data\F4SE\Plugins`. F4SE reads
+   `Data\F4SE\Plugins`, `Multiplexer DiagHelpers.zip` and the install notes. The same zip holds the
+   Load Monitor when that is turned on too. An export straight into the mod manager's folder of mods
+   still writes it as a zip, in the output folder for packages (or the game folder's `Multiplexer Output`),
+   never as a mod folder there. Turning both settings off removes it at the next export. Earlier versions'
+   separate `Diagnostic Recorder` and `Load Monitor` folders are removed; remove those mods too.
+3. Install the zip as its own mod (Vortex, MO2), or copy the DLL into `<game>\Data\F4SE\Plugins`. F4SE reads
    plugins from that folder only: a copy in the game folder (next to `Fallout4.exe`) is never loaded.
 4. Start the game through F4SE and play.
 5. Not sure it loaded? The Diagnostics page says so (read from `f4se.log`); **Check Installation** (or

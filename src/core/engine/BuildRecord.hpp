@@ -52,7 +52,7 @@ struct Record {
     std::vector<std::string> archivesToRegister;
     std::vector<Output> outputs;
     // Export files, relative to the export folder ("" when not written).
-    std::string directory, zip, disableList, recorderFolder;
+    std::string directory, zip, disableList, diagHelpersFolder;
     std::vector<std::string> archiveLoaderFiles, loaderPlugins;
 };
 

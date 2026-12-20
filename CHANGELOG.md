@@ -11,6 +11,9 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Multiplexer DiagHelpers: one zip for the optional F4SE plugins.** The Diagnostic Recorder and the Load Monitor now come in one package, `Multiplexer DiagHelpers.zip` in `Multiplexer Output\DiagHelpers`, to install as one mod (each is in it only when turned on in Settings). It is always a zip: exporting straight into Vortex's staging folder or MO2's mods folder no longer puts the helpers there as mod folders; the zip goes to the output folder for packages (or the game folder's `Multiplexer Output`). Apply to Game can copy it to the mod manager's downloads folder for both kinds of export. The F4SE archive loader stays in the build's output. The separate *Diagnostic Recorder* and *Load Monitor* folders of earlier versions are removed at the next export; remove those mods in the mod manager. Diagnostics → Load Monitor → *Prepare Install Package* writes the same zip.
+  *Tested:* new checks: the package with both helpers, one, a missing DLL and none, and the old folders removed; an export into MO2's mods folder with both helpers on puts the zip outside it and keeps the archive loader in the mod; Apply copies the zip to the downloads folder; full core and GUI suites, ASan. **Not yet installed in a mod manager.**
+
 - **Diagnostics in a small window.** The page now scrolls instead of squeezing its cards: in a windowed or half-screen app the cards' descriptions were cut off and their buttons cut in half. The nine tool cards go from three columns to two (below 1,080 px) and one (below 720 px), the rows of buttons in the Load Monitor, xEdit and Diagnostic Recorder sections wrap onto a second line, and *How to check* / *How to record* are the size of the text around them.
   *Tested:* a new GUI test at 1,300, 900 and 620 px wide: the column count, nothing wider than the window, and every card's description and button at their full height; screenshots checked at each width; full core and GUI suites.
 

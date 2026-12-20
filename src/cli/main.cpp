@@ -249,10 +249,10 @@ Compile options:
   --reports DIR        report folder
   --archive-loader  load compiled plugins' archives with the F4SE archive loader (shipped in
                  the package; no 1,023-character limit; the game must start through F4SE)
-  --diagnostic-recorder  also prepare the optional Diagnostic Recorder (F4SE plugin) beside
-                       the package, in "Multiplexer Output\Diagnostic Recorder"
-  --load-monitor  also prepare the Load Monitor (F4SE plugin that watches loading) beside the
-                 package, in "Multiplexer Output\Load Monitor"
+  --diagnostic-recorder  also prepare the optional Diagnostic Recorder (F4SE plugin) in
+                       Multiplexer DiagHelpers.zip, in "Multiplexer Output\DiagHelpers"
+  --load-monitor  also prepare the Load Monitor (F4SE plugin that watches loading) in the same
+                 Multiplexer DiagHelpers.zip (always a zip, also with --into-mod-manager)
   --dry-run            compile and validate without writing files
   --no-cache           ignore the build cache (full rescan, analysis and merge)
   --full-rebuild       from scratch: empty the build cache and assign FormIDs anew (the previous build's

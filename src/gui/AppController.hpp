@@ -140,6 +140,9 @@ public:
         bool hasReport = false;
     };
     fo4mx::output::Location outputLocation() const;
+    // Where Multiplexer DiagHelpers goes: the output folder for packages; for an export straight into the mod
+    // manager, the output folder set for packages when it is one, else the game folder's "Multiplexer Output".
+    std::filesystem::path diagHelpersRoot() const;
     // The latest finished export folder (its package root), also before a scan; empty when there is none.
     std::filesystem::path latestExportFolder() const;
     // Where the saves are, for the backup before Apply to Game and Switch Back (the scanned install, else read).
@@ -232,9 +235,9 @@ public:
         QString downloadsProblem;   // why it cannot be used (empty: usable)
         QString downloadsNote;
         bool zipInDownloads = false; // a file of the same name is already there
-        bool recorderAvailable = false; // this export prepared the Diagnostic Recorder's zip
-        QString recorderZipPath;
-        bool recorderInDownloads = false; // an older copy is there (it is replaced, backed up)
+        bool diagHelpersAvailable = false; // this export prepared the Multiplexer DiagHelpers zip
+        QString diagHelpersZipPath;
+        bool diagHelpersInDownloads = false; // an older copy is there (it is replaced, backed up)
         // The newest saves, copied before the load order is switched (engine/SaveBackup.hpp).
         bool offerSaveBackup = false; // the load order is switched and there are saves not yet backed up
         QString saveBackup;           // what would be copied where, or why nothing is
@@ -245,7 +248,7 @@ public:
         bool copyZip = false;
         bool replaceZip = false; // the archive is already in the downloads folder: replace it (else keep both)
         bool enableOutputMod = false; // MO2: enable the output mod in the profile
-        bool copyRecorder = false;    // also copy the Diagnostic Recorder's zip to the downloads folder
+        bool copyDiagHelpers = false;    // also copy the Multiplexer DiagHelpers zip to the downloads folder
         bool backupSaves = true;      // copy the newest saves first when the load order is switched
     };
     bool previewApply(ApplyPreview* preview, QString* message);

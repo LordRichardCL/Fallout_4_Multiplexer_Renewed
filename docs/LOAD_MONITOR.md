@@ -7,7 +7,7 @@
 
 ## Install
 
-The easiest way is from the app: **Diagnostics → Load Monitor → Prepare Install Package** puts it, with a zip to install as a mod and install notes, in the output folder's `Load Monitor` folder (Settings → Diagnostics → *Prepare the Load Monitor with each export* does the same with each export). Install `Multiplexer Load Monitor.zip` with your mod manager and start the game through F4SE.
+The easiest way is from the app: **Diagnostics → Load Monitor → Prepare Install Package** puts it in `Multiplexer DiagHelpers.zip` (with the Diagnostic Recorder when that is turned on in Settings) and install notes, in the output folder's `DiagHelpers` folder (Settings → Diagnostics → *Prepare the Load Monitor with each export* does the same with each export, also when exporting straight into the mod manager). Install `Multiplexer DiagHelpers.zip` as its own mod with your mod manager (remove an older *Multiplexer Load Monitor* mod) and start the game through F4SE.
 
 By hand: copy `MultiplexerLoadMonitor.dll` (and optionally `MultiplexerLoadMonitor.ini`, see Settings) from the release package into `Data\F4SE\Plugins\`.
 

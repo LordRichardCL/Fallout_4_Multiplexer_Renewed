@@ -113,7 +113,11 @@ Record make(const Session& session, const CompiledOutput& c, const ExportResult&
     r.directory = relativeTo(e.directory, base);
     r.zip = relativeTo(e.zipPath, base);
     r.disableList = relativeTo(e.disableList, base);
-    r.recorderFolder = relativeTo(e.recorderFolder, base);
+    // Beside the export (a package), or in the output folder when the export is a mod in the mod manager's
+    // folder: then its full path.
+    r.diagHelpersFolder = relativeTo(e.diagHelpersFolder, base);
+    if (r.diagHelpersFolder.empty() && !e.diagHelpersFolder.empty())
+        r.diagHelpersFolder = pathToUtf8(e.diagHelpersFolder);
     for (const auto& f : e.archiveLoaderFiles)
         r.archiveLoaderFiles.push_back(relativeTo(f, base));
     for (const auto& f : e.archiveLoaders)
@@ -152,7 +156,7 @@ void write(const fs::path& exportFolder, const Record& r)
     files.set("directory", r.directory);
     files.set("zip", r.zip);
     files.set("disableList", r.disableList);
-    files.set("recorderFolder", r.recorderFolder);
+    files.set("diagHelpersFolder", r.diagHelpersFolder);
     files.set("archiveLoaderFiles", strings(r.archiveLoaderFiles));
     files.set("loaderPlugins", strings(r.loaderPlugins));
     v.set("files", std::move(files));
@@ -199,7 +203,7 @@ Record read(const fs::path& exportFolder)
     r.directory = files["directory"].asString();
     r.zip = files["zip"].asString();
     r.disableList = files["disableList"].asString();
-    r.recorderFolder = files["recorderFolder"].asString();
+    r.diagHelpersFolder = files["diagHelpersFolder"].asString();
     r.archiveLoaderFiles = strings(files["archiveLoaderFiles"]);
     r.loaderPlugins = strings(files["loaderPlugins"]);
     r.snapshot = InstallSnapshot::fromJson(v["snapshot"]);

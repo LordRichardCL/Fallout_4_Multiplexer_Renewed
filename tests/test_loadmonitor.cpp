@@ -4,7 +4,9 @@
 #include "Test.hpp"
 
 #include "../src/loadmonitor/MonitorCore.hpp"
+#include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
+#include "diagnostics/RecorderPackage.hpp"
 #include "vfs/VirtualFileSystem.hpp"
 #include "engine/BuildHistory.hpp"
 #include "assets/AssetIndex.hpp"
@@ -970,4 +972,50 @@ TEST(load_monitor_timeline_and_html_report)
     CHECK(html.find("<pre>Line &amp; more</pre>") != std::string::npos);
     CHECK(html.find("prefers-color-scheme: dark") != std::string::npos);
     CHECK(dg::loadMonitorHtmlReport("x", dg::LoadMonitorTimeline{}, "y").find("<svg") == std::string::npos);
+}
+
+// Multiplexer DiagHelpers: both helpers, one, or none in one zip; the separate packages of earlier versions go.
+TEST(diaghelpers_package_holds_the_helpers_asked_for)
+{
+    namespace dg = fo4mx::diagnostics;
+    const auto dir = fo4mx::fixtures::tempDir("diaghelpers");
+    const auto app = dir / "app";
+    fo4mx::fixtures::writeFile(app / dg::kRecorderDllName, "rec");
+    fo4mx::fixtures::writeFile(app / dg::kLoadMonitorDll, "mon");
+    fo4mx::fixtures::writeFile(app / dg::kLoadMonitorIni, "[Monitor]");
+    const auto out = dir / "out";
+    // An earlier version's separate packages.
+    fo4mx::fixtures::writeFile(out / "Diagnostic Recorder" / "Multiplexer Diagnostic Recorder.zip", "old");
+    CHECK(dg::writeLoadMonitorPackage(app / dg::kLoadMonitorDll, app / dg::kLoadMonitorIni, out).written);
+
+    auto both = dg::writeDiagHelpersPackage(app / dg::kRecorderDllName, app / dg::kLoadMonitorDll,
+                                            app / dg::kLoadMonitorIni, out);
+    CHECK(both.written && both.recorder && both.monitor);
+    CHECK_EQ(both.folder, out / dg::kDiagHelpersFolderName);
+    const auto plugins = both.folder / "Data" / "F4SE" / "Plugins";
+    for (const char* f : {dg::kRecorderDllName, dg::kLoadMonitorDll, dg::kLoadMonitorIni})
+        CHECK(std::filesystem::exists(plugins / f));
+    CHECK(std::filesystem::is_regular_file(both.zip));
+    CHECK_EQ(both.zip.filename(), std::filesystem::path(dg::kDiagHelpersZipName));
+    CHECK(std::filesystem::exists(both.instructions));
+    CHECK(!std::filesystem::exists(out / "Diagnostic Recorder" / "Multiplexer Diagnostic Recorder.zip"));
+    CHECK(!std::filesystem::exists(out / dg::kLoadMonitorFolderName));
+    const auto text = dg::diagHelpersInstructions(true, true);
+    CHECK(text.find("Diagnostic Recorder") != std::string::npos && text.find("Load Monitor") != std::string::npos);
+
+    // The monitor alone: the recorder written before goes.
+    auto one = dg::writeDiagHelpersPackage({}, app / dg::kLoadMonitorDll, app / dg::kLoadMonitorIni, out);
+    CHECK(one.written && !one.recorder && one.monitor);
+    CHECK(!std::filesystem::exists(plugins / dg::kRecorderDllName));
+    CHECK(dg::diagHelpersInstructions(false, true).find("MultiplexerDiagnosticRecorder.dll") == std::string::npos);
+
+    // A missing DLL: the other is still written, and says why.
+    auto missing = dg::writeDiagHelpersPackage(dir / "none.dll", app / dg::kLoadMonitorDll, {}, out);
+    CHECK(missing.written && !missing.recorder && missing.monitor);
+    CHECK(!missing.recorderProblem.empty() && missing.monitorProblem.empty());
+
+    // Neither: nothing is left.
+    auto none = dg::writeDiagHelpersPackage({}, {}, {}, out);
+    CHECK(!none.written);
+    CHECK(!std::filesystem::exists(out / dg::kDiagHelpersFolderName));
 }

@@ -22,6 +22,7 @@
 #include "util/FileTransaction.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
+#include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "engine/WholeTypeMerge.hpp"
 #include "diagnostics/HandleLimit.hpp"
@@ -955,7 +956,10 @@ bool Pipeline::restoreLastBuild()
     if (!e.zipPath.empty() && !std::filesystem::is_regular_file(e.zipPath, ec))
         e.zipPath.clear();
     e.disableList = at(rec.disableList);
-    e.recorderFolder = at(rec.recorderFolder);
+    e.diagHelpersFolder = rec.diagHelpersFolder.empty() ? std::filesystem::path()
+                          : std::filesystem::u8path(rec.diagHelpersFolder).is_absolute()
+                              ? std::filesystem::u8path(rec.diagHelpersFolder)
+                              : at(rec.diagHelpersFolder);
     e.archiveLoaderFiles = loaderFiles;
     for (const auto& f : rec.loaderPlugins)
         e.archiveLoaders.push_back(at(f));
@@ -2554,32 +2558,51 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
             spdlog::error("Could not write Multiplexer Output.zip: {}", e.what());
         }
     }
-    // The optional Diagnostic Recorder, beside the package (installing the package never installs it).
+    // The optional F4SE plugins (Diagnostic Recorder, Load Monitor) as one zip, "Multiplexer DiagHelpers",
+    // beside the package (installing the package never installs them). An export straight into the mod
+    // manager's folder of mods puts it in the output folder instead: always a zip, never a mod folder there.
+    // The F4SE archive loader is part of the build itself.
     {
         const auto base = result.packageRoot == result.directory ? result.directory.parent_path() : result.packageRoot;
-        if (config_.diagnosticRecorder) {
-            const auto rp = diagnostics::writeRecorderPackage(config_.diagnosticRecorderDll, base);
-            if (rp.written) {
-                result.recorderFolder = rp.folder;
-                spdlog::info("Diagnostic Recorder ready to install: {}", pathToUtf8(rp.zip));
-            } else {
-                result.recorderProblem = rp.problem;
-                spdlog::warn("Diagnostic Recorder not prepared: {}", rp.problem);
-            }
-        } else {
-            diagnostics::removeRecorderPackage(base);
+        auto helpersRoot = base;
+        if (location.layout == output::Layout::ModFolder) {
+            diagnostics::removeDiagHelpersPackage(base); // and the separate packages earlier versions put there
+            const auto packages = output::locate(session_->install, config_.exportOptions.outputDirectory, false);
+            // The output folder set for packages; when that is itself the mods or Data folder, the default
+            // one in the game folder.
+            helpersRoot = packages.layout == output::Layout::Package ? packages.root
+                          : session_->install.gamePath.empty()
+                              ? std::filesystem::path()
+                              : session_->install.gamePath / "Multiplexer Output";
         }
-        if (config_.loadMonitorPackage) {
-            const auto lp = diagnostics::writeLoadMonitorPackage(config_.loadMonitorDll, config_.loadMonitorIni, base);
-            if (lp.written) {
-                result.loadMonitorFolder = lp.folder;
-                spdlog::info("Load Monitor ready to install: {}", pathToUtf8(lp.zip));
-            } else {
-                result.loadMonitorProblem = lp.problem;
-                spdlog::warn("Load Monitor not prepared: {}", lp.problem);
-            }
+        if (helpersRoot.empty()) {
+            if (config_.diagnosticRecorder || config_.loadMonitorPackage)
+                spdlog::warn("DiagHelpers not prepared: no folder outside the mod manager's mods to put the zip in "
+                             "(the game folder is not known)");
+            if (config_.diagnosticRecorder)
+                result.recorderProblem = "the output folder is not a place for packages (Settings: Output folder)";
+            if (config_.loadMonitorPackage)
+                result.loadMonitorProblem = result.recorderProblem.empty()
+                                                ? "the output folder is not a place for packages (Settings: Output folder)"
+                                                : result.recorderProblem;
         } else {
-            diagnostics::removeLoadMonitorPackage(base);
+            const auto hp = diagnostics::writeDiagHelpersPackage(
+                config_.diagnosticRecorder ? config_.diagnosticRecorderDll : std::filesystem::path(),
+                config_.loadMonitorPackage ? config_.loadMonitorDll : std::filesystem::path(), config_.loadMonitorIni,
+                helpersRoot);
+            result.recorderProblem = hp.recorderProblem;
+            result.loadMonitorProblem = hp.monitorProblem;
+            if (hp.written) {
+                result.diagHelpersFolder = hp.folder;
+                result.diagHelpersRecorder = hp.recorder;
+                result.diagHelpersMonitor = hp.monitor;
+                spdlog::info("DiagHelpers ready to install ({}{}{}): {}", hp.recorder ? "Diagnostic Recorder" : "",
+                             hp.recorder && hp.monitor ? ", " : "", hp.monitor ? "Load Monitor" : "",
+                             pathToUtf8(hp.zip));
+            }
+            for (const auto* why : {&hp.recorderProblem, &hp.monitorProblem})
+                if (!why->empty())
+                    spdlog::warn("DiagHelpers: {}", *why);
         }
         // The mods behind each output, for the Load Monitor's overlay (only when it is in use).
         bool monitorInstalled = false;
@@ -2625,7 +2648,7 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
         }
         result.runName = run->name;
         for (auto* p : {&result.directory, &result.packageRoot, &result.zipPath, &result.formMap, &result.archiveIni,
-                        &result.disableList, &result.pluginsTxt, &result.voiceManifest, &result.recorderFolder})
+                        &result.disableList, &result.pluginsTxt, &result.voiceManifest, &result.diagHelpersFolder})
             rebase(*p, from, run->folder);
         for (auto* list : {&result.pluginFiles, &result.archiveLoaders, &result.seqFiles, &result.archiveLoaderFiles,
                            &result.redirectedCopies})
@@ -2914,10 +2937,10 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                  : std::string("Not found in the game folder, but the F4SE archive loader or the Diagnostic Recorder "
                                "is on: install F4SE, or turn them off."));
     if (config_.diagnosticRecorder && exported_)
-        add(exported_->recorderFolder.empty() ? S::Warn : S::Pass, "Diagnostic Recorder",
-            exported_->recorderFolder.empty()
-                ? "Not prepared: " + exported_->recorderProblem
-                : "Ready to install: " + pathToUtf8(exported_->recorderFolder) + ".");
+        add(exported_->diagHelpersRecorder ? S::Pass : S::Warn, "Diagnostic Recorder",
+            exported_->diagHelpersRecorder
+                ? "Ready to install, in " + pathToUtf8(exported_->diagHelpersFolder / diagnostics::kDiagHelpersZipName) + "."
+                : "Not prepared: " + exported_->recorderProblem);
     // The Load Monitor: an old edition runs instead of it; where its logs go; suggested for a large load order.
     {
         const auto monitors = diagnostics::installedLoadMonitors(session_->vfs);
@@ -2936,23 +2959,20 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                     ". It runs instead of the current Load Monitor (one edition since 0.8): remove it "
                     "(Diagnostics > Load Monitor > Remove Old Editions).");
         else if (current) {
-            const bool mo2 = !install.overwritePath.empty();
             add(S::Pass, "Load Monitor",
-                "Installed (" + current->source + "). Its logs: " +
-                    (mo2 ? pathToUtf8(install.overwritePath / "F4SE" / "Plugins") + " (Mod Organizer 2's overwrite)"
-                         : pathToUtf8(install.dataPath / "F4SE" / "Plugins")) +
-                    ", or Documents\\My Games\\Fallout4\\F4SE when that folder cannot be written to.");
+                "Installed (" + current->source + "). Its logs: Documents\\My Games\\Fallout4\\F4SE (0.9.1 and "
+                "later; earlier versions wrote beside the DLL).");
         } else if (session_->plugins.size() >= 500)
             add(S::Pass, "Load Monitor",
                 "Not installed. With " + std::to_string(session_->plugins.size()) +
                     " plugins, it can tell where a long load or a hang stops: Diagnostics > Load Monitor > Prepare "
-                    "Install Package (optional).");
+                    "Install Package (optional; it is in the Multiplexer DiagHelpers zip).");
     }
     if (config_.loadMonitorPackage && exported_)
-        add(exported_->loadMonitorFolder.empty() ? S::Warn : S::Pass, "Load Monitor",
-            exported_->loadMonitorFolder.empty()
-                ? "Not prepared: " + exported_->loadMonitorProblem
-                : "Ready to install: " + pathToUtf8(exported_->loadMonitorFolder) + ".");
+        add(exported_->diagHelpersMonitor ? S::Pass : S::Warn, "Load Monitor",
+            exported_->diagHelpersMonitor
+                ? "Ready to install, in " + pathToUtf8(exported_->diagHelpersFolder / diagnostics::kDiagHelpersZipName) + "."
+                : "Not prepared: " + exported_->loadMonitorProblem);
     bool buffout = false;
     for (const char* dll : {"f4se\\plugins\\buffout4.dll", "f4se\\plugins\\crashlogger.dll"})
         buffout |= session_->vfs.find(dll) != nullptr || session_->assets.find(dll) != nullptr;

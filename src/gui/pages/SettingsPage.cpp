@@ -278,9 +278,9 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         "MultiplexerDiagnosticRecorder.dll records a small, fixed set of events while you play (versions, F4SE's "
         "start-up, game data, new game, load and save messages, the active plugins, which F4SE plugins loaded, and "
         "whether the game exited normally) so the Diagnostics page can point to likely causes. It changes no "
-        "plugin, save or game data and installs no hooks. Export puts it, with a zip and install notes, in "
-        "\"Multiplexer Output\\Diagnostic Recorder\" (beside the package, never inside it); install that zip as a mod "
-        "to use it. Its logs: Documents\\My Games\\Fallout4\\F4SE\\MultiplexerDiagnosticRecorder.",
+        "plugin, save or game data and installs no hooks. Export puts it in Multiplexer DiagHelpers.zip, with install notes, in "
+        "\"Multiplexer Output\\DiagHelpers\" (beside the package, never inside it, and a zip also when exporting "
+        "straight into the mod manager); install that zip as its own mod to use it. Its logs: Documents\\My Games\\Fallout4\\F4SE\\MultiplexerDiagnosticRecorder.",
         {recorder_}));
     loadMonitor_ = new ToggleSwitch("Prepare the Load Monitor (optional F4SE plugin) with each export");
     dl->addWidget(makeOptionRow(
@@ -290,8 +290,8 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         "a small window (or in the game's picture in exclusive full screen), and writes a log when loading goes "
         "quiet: the last files, what the threads are doing and the memory in use. It also writes how long each "
         "start-up and save load took, so the Build History can show load times per build. It changes no plugin, "
-        "save or game data. Export puts it, with a zip and install notes, in \"Multiplexer Output\\Load Monitor\" "
-        "(beside the package, never inside it). Diagnostics reads its log; its card there also prepares it on "
+        "save or game data. Export puts it in Multiplexer DiagHelpers.zip (with the Diagnostic "
+        "Recorder when that is on too), in \"Multiplexer Output\\DiagHelpers\" (beside the package, never inside it). Diagnostics reads its log; its card there also prepares it on "
         "demand.",
         {loadMonitor_}));
 
