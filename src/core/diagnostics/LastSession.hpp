@@ -3,9 +3,21 @@
 #include "diagnostics/PapyrusLog.hpp"
 
 #include <filesystem>
+#include <map>
 #include <string>
+#include <string_view>
+#include <vector>
+
+namespace fo4mx {
+class VirtualFileSystem;
+}
 
 namespace fo4mx::diagnostics {
+
+// F4SE plugin DLLs the load order installs (Data\F4SE\Plugins\*.dll), with the mod that provides each.
+struct InstalledDll {
+    std::string dll, mod;
+};
 
 // Where the logs of a game session are. Empty paths are left out; the defaults are Documents\My Games\Fallout4's.
 // Every log is optional: Dump Diver, the Load Monitor and the Diagnostic Recorder are separate installs, and the
@@ -18,6 +30,12 @@ struct LastSessionFiles {
     std::filesystem::path loadMonitorLog;   // the newest MultiplexerLoadMonitor.log (optional)
     std::filesystem::path recorderFolder;   // the Diagnostic Recorder's session logs (optional)
     std::string gameVersion;                // for the F4SE plugin advice; "" unknown
+    // Where each summary's key facts are kept, to compare with the session before; empty: not kept.
+    std::filesystem::path historyFile;
+    bool recordHistory = true; // false: compare with the history without adding this session (support bundles)
+    // From a scanned load order (optional): the F4SE DLLs it installs, and the mod providing each active plugin.
+    std::vector<InstalledDll> installedDlls;
+    std::map<std::string, std::vector<std::string>> activePluginsByMod;
 };
 LastSessionFiles defaultLastSessionFiles();
 
@@ -25,5 +43,39 @@ LastSessionFiles defaultLastSessionFiles();
 // written in it, each with the Diagnostics button that reads that log in full. A log older than the session's
 // start (f4se.log's time) belongs to an earlier session and is only mentioned.
 std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner& scriptOwner = {});
+// This app's history of sessions summarised: <app data>\Multiplexer Session History.tsv.
+std::filesystem::path defaultSessionHistoryFile();
+
+// A session's key facts, kept to compare the next session with.
+struct SessionSnapshot {
+    long long start = -1;                  // local seconds (see lastSessionSummary)
+    bool crashed = false;
+    size_t papyrusErrors = 0, papyrusMb = 0, hangs = 0, refusedSaves = 0;
+    double mainMenuSeconds = -1;           // from the Load Monitor; -1 unknown
+    std::vector<std::string> failedPlugins; // DLLs F4SE did not load
+    std::vector<std::string> unboundScripts; // scripts calling functions no loaded plugin provides
+};
+std::vector<SessionSnapshot> readSessionHistory(const std::filesystem::path& file);
+// Adds `s` (replacing a snapshot of the same start) and keeps the newest 30.
+void recordSession(const std::filesystem::path& file, const SessionSnapshot& s);
+// What changed from `before` to `now`, one line each; empty when nothing did.
+std::vector<std::string> compareSessions(const SessionSnapshot& before, const SessionSnapshot& now);
+
+// (Data\F4SE\Plugins\*.dll, see InstalledDll)
+std::vector<InstalledDll> installedF4seDlls(const VirtualFileSystem& vfs);
+// The installed DLLs f4se.log does not mention at all: F4SE never saw them at the last start (not deployed then,
+// installed since, or the game started without F4SE). Empty when the log lists no plugin.
+std::vector<InstalledDll> dllsF4seDidNotSee(const std::vector<InstalledDll>& installed, std::string_view f4seLogText);
+// Mods whose scripts call functions no loaded F4SE plugin provides while the mod installs no F4SE DLL: their
+// DLL was removed (or never installed) and their plugin is still on. `activePluginsByMod`: the mod providing
+// each active plugin -> its plugins.
+struct ModWithoutDll {
+    std::string mod;
+    std::vector<std::string> plugins, scripts;
+    size_t calls = 0;
+};
+std::vector<ModWithoutDll> modsMissingTheirDll(const std::vector<PapyrusUnboundNatives>& unbound,
+                                               const std::vector<InstalledDll>& installed,
+                                               const std::map<std::string, std::vector<std::string>>& activePluginsByMod);
 
 } // namespace fo4mx::diagnostics

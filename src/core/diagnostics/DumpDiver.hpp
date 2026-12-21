@@ -46,4 +46,11 @@ std::filesystem::path dumpDiverReportNear(const std::filesystem::path& folder, s
                                           std::time_t within = 300);
 bool isDumpDiverReport(const std::filesystem::path& file);
 
+// Whether Dump Diver is installed: its report folder exists (it makes it at the game's start).
+bool dumpDiverInstalled(const std::filesystem::path& folder = {});
+// For a crash whose module is Windows, Direct3D or a graphics driver (`crashModule`, "dxgi.dll+0x38251") when
+// Dump Diver is not installed: a note that a crash logger names no mod there, and that Dump Diver (optional)
+// records every thread's stack, which can. Empty otherwise.
+std::string dumpDiverHint(const std::string& crashModule, bool installed);
+
 } // namespace fo4mx::diagnostics

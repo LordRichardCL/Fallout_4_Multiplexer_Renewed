@@ -11,6 +11,7 @@
 #include "vfs/VirtualFileSystem.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <cstdio>
 #include <ctime>
 #include <fstream>
@@ -103,6 +104,161 @@ long long papyrusStart(const fs::path& log)
 
 } // namespace
 
+std::filesystem::path defaultSessionHistoryFile()
+{
+    return platform::applicationDataDir() / "Multiplexer Session History.tsv";
+}
+
+std::vector<SessionSnapshot> readSessionHistory(const fs::path& file)
+{
+    std::vector<SessionSnapshot> out;
+    std::ifstream in(file, std::ios::binary);
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        if (line.empty() || line[0] == '#')
+            continue;
+        const auto f = split(line, '\t');
+        if (f.size() < 9)
+            continue;
+        SessionSnapshot s;
+        try {
+            s.start = std::stoll(f[0]);
+            s.crashed = f[1] == "1";
+            s.papyrusErrors = std::stoul(f[2]);
+            s.papyrusMb = std::stoul(f[3]);
+            s.mainMenuSeconds = std::stod(f[4]);
+            s.hangs = std::stoul(f[5]);
+            s.refusedSaves = std::stoul(f[6]);
+        } catch (...) {
+            continue;
+        }
+        for (auto& x : split(f[7], '|'))
+            if (!x.empty())
+                s.failedPlugins.push_back(x);
+        for (auto& x : split(f[8], '|'))
+            if (!x.empty())
+                s.unboundScripts.push_back(x);
+        out.push_back(std::move(s));
+    }
+    return out;
+}
+
+void recordSession(const fs::path& file, const SessionSnapshot& snap)
+{
+    if (file.empty() || snap.start < 0)
+        return;
+    auto all = readSessionHistory(file);
+    std::erase_if(all, [&](const SessionSnapshot& s) { return s.start == snap.start; });
+    all.push_back(snap);
+    std::sort(all.begin(), all.end(), [](const auto& a, const auto& b) { return a.start < b.start; });
+    if (all.size() > 30)
+        all.erase(all.begin(), all.end() - 30);
+    std::error_code ec;
+    fs::create_directories(file.parent_path(), ec);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << "# start\tcrashed\tpapyrus errors\tpapyrus MB\tmain menu s\thangs\trefused saves\tF4SE plugins not loaded\t"
+           "scripts calling missing functions\n";
+    for (const auto& s : all) {
+        char menu[32];
+        std::snprintf(menu, sizeof menu, "%.1f", s.mainMenuSeconds);
+        out << s.start << '\t' << (s.crashed ? 1 : 0) << '\t' << s.papyrusErrors << '\t' << s.papyrusMb << '\t' << menu
+            << '\t' << s.hangs << '\t' << s.refusedSaves << '\t' << join(s.failedPlugins, "|") << '\t'
+            << join(s.unboundScripts, "|") << '\n';
+    }
+}
+
+std::vector<std::string> compareSessions(const SessionSnapshot& a, const SessionSnapshot& b)
+{
+    std::vector<std::string> out;
+    auto diff = [&](const std::vector<std::string>& before, const std::vector<std::string>& now,
+                    const std::string& gone, const std::string& added) {
+        std::vector<std::string> g, n;
+        for (const auto& x : before)
+            if (std::find(now.begin(), now.end(), x) == now.end())
+                g.push_back(x);
+        for (const auto& x : now)
+            if (std::find(before.begin(), before.end(), x) == before.end())
+                n.push_back(x);
+        if (!g.empty())
+            out.push_back(gone + join(g, ", ") + ".");
+        if (!n.empty())
+            out.push_back(added + join(n, ", ") + ".");
+    };
+    if (a.crashed != b.crashed)
+        out.push_back(b.crashed ? std::string("This one crashed; the one before did not.")
+                                : std::string("This one did not crash; the one before did."));
+    diff(a.failedPlugins, b.failedPlugins, "F4SE now loads: ", "F4SE no longer loads: ");
+    diff(a.unboundScripts, b.unboundScripts, "No longer calling missing functions: ", "Now calling missing functions: ");
+    if (a.papyrusErrors != b.papyrusErrors && (a.papyrusErrors || b.papyrusErrors))
+        out.push_back("Papyrus errors: " + std::to_string(a.papyrusErrors) + " -> " + std::to_string(b.papyrusErrors) +
+                      " (log " + std::to_string(a.papyrusMb) + " -> " + std::to_string(b.papyrusMb) + " MB).");
+    if (a.mainMenuSeconds >= 0 && b.mainMenuSeconds >= 0 && std::abs(a.mainMenuSeconds - b.mainMenuSeconds) >= 5) {
+        char buf[96];
+        std::snprintf(buf, sizeof buf, "Time to the main menu: %.0f s -> %.0f s.", a.mainMenuSeconds, b.mainMenuSeconds);
+        out.push_back(buf);
+    }
+    if (a.hangs != b.hangs)
+        out.push_back("Hangs: " + std::to_string(a.hangs) + " -> " + std::to_string(b.hangs) + ".");
+    if (a.refusedSaves != b.refusedSaves)
+        out.push_back("Refused save loads: " + std::to_string(a.refusedSaves) + " -> " + std::to_string(b.refusedSaves) +
+                      ".");
+    return out;
+}
+
+std::vector<InstalledDll> installedF4seDlls(const VirtualFileSystem& vfs)
+{
+    std::vector<InstalledDll> out;
+    for (const auto& f : vfs.files()) {
+        const std::string l = toLower(f.relativePath);
+        constexpr std::string_view kDir = "f4se\\plugins\\";
+        if (l.rfind(kDir, 0) != 0 || !iendsWith(l, ".dll") || l.find('\\', kDir.size()) != std::string::npos ||
+            f.sources.empty())
+            continue;
+        out.push_back({f.relativePath.substr(kDir.size()), vfs.winnerName(f)});
+    }
+    std::sort(out.begin(), out.end(), [](const auto& a, const auto& b) { return toLower(a.dll) < toLower(b.dll); });
+    return out;
+}
+
+std::vector<InstalledDll> dllsF4seDidNotSee(const std::vector<InstalledDll>& installed, std::string_view f4seLogText)
+{
+    const std::string log = toLower(std::string(f4seLogText));
+    // Only a log that lists plugins can say one is missing (F4SE writes one at every start).
+    if (log.find("loaded correctly") == std::string::npos)
+        return {};
+    std::vector<InstalledDll> out;
+    for (const auto& d : installed)
+        if (log.find(toLower(d.dll)) == std::string::npos)
+            out.push_back(d);
+    return out;
+}
+
+std::vector<ModWithoutDll> modsMissingTheirDll(const std::vector<PapyrusUnboundNatives>& unbound,
+                                               const std::vector<InstalledDll>& installed,
+                                               const std::map<std::string, std::vector<std::string>>& activePluginsByMod)
+{
+    std::vector<ModWithoutDll> out;
+    for (const auto& u : unbound) {
+        if (u.mod.empty())
+            continue;
+        const auto plugins = activePluginsByMod.find(u.mod);
+        if (plugins == activePluginsByMod.end() || plugins->second.empty())
+            continue;
+        if (std::any_of(installed.begin(), installed.end(), [&](const InstalledDll& d) { return d.mod == u.mod; }))
+            continue; // it has a DLL: f4se.log says whether it loaded
+        auto it = std::find_if(out.begin(), out.end(), [&](const ModWithoutDll& m) { return m.mod == u.mod; });
+        if (it == out.end()) {
+            out.push_back({u.mod, plugins->second, {}, 0});
+            it = out.end() - 1;
+        }
+        if (!u.script.empty())
+            it->scripts.push_back(u.script);
+        it->calls += u.calls;
+    }
+    return out;
+}
+
 LastSessionFiles defaultLastSessionFiles()
 {
     LastSessionFiles f;
@@ -112,6 +268,7 @@ LastSessionFiles defaultLastSessionFiles()
     f.crashFolder = docs / "F4SE";
     f.dumpDiverFolder = defaultDumpDiverFolder();
     f.recorderFolder = defaultRecorderFolder();
+    f.historyFile = defaultSessionHistoryFile();
     return f;
 }
 
@@ -151,8 +308,13 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
     const bool ddInSession = inSession(ddTime);
     const bool lmInSession = inSession(lmTime);
     std::string ending;
+    SessionSnapshot snap;
+    snap.start = start;
+    snap.crashed = crashed;
+    std::string crashModule;
     if (crashed) {
         const auto report = translateCrashLog(slurp(crash), {}, {}, {});
+        crashModule = report.crashModule;
         ending = "It crashed at " + stampText(crashTime) + " (" + pathToUtf8(crash.filename()) + ")";
         if (!report.crashModule.empty())
             ending += ", in " + report.crashModule;
@@ -189,8 +351,18 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
         }
     }
 
+    // No Dump Diver: a crash in Windows or the graphics driver, where a crash logger names no mod, suggests it.
+    if (crashed && !ddInSession)
+        if (const auto hint = dumpDiverHint(crashModule, files.dumpDiverFolder.empty() ||
+                                                            dumpDiverInstalled(files.dumpDiverFolder));
+            !hint.empty())
+            finding(trim(hint));
+
     // ---- The Load Monitor (optional) ----------------------------------------------------------------
     if (lmInSession) {
+        snap.hangs = lm.hangs.size();
+        snap.refusedSaves = lm.failedLoads.size();
+        snap.mainMenuSeconds = mainMenuAt(lm);
         if (crashed)
             finding("Load Monitor: " + loadMonitorEnding(lm));
         for (const auto& h : lm.hangs)
@@ -210,10 +382,19 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
 
     // ---- F4SE plugins -----------------------------------------------------------------------------
     if (f4seTime >= 0) {
+        const std::string f4seText = slurp(files.f4seLog);
         std::vector<std::string> failed;
-        for (const auto& p : f4sePluginProblems(slurp(files.f4seLog), files.gameVersion))
-            if (!p.notPlugin)
+        for (const auto& p : f4sePluginProblems(f4seText, files.gameVersion))
+            if (!p.notPlugin) {
                 failed.push_back(p.dll + " (" + p.cause + ")");
+                snap.failedPlugins.push_back(p.dll);
+            }
+        std::vector<std::string> unseen;
+        for (const auto& d : dllsF4seDidNotSee(files.installedDlls, f4seText))
+            unseen.push_back(d.dll + " (" + d.mod + ")");
+        if (!unseen.empty())
+            finding("F4SE did not see " + join(unseen, ", ") + " at the last start: not deployed then, installed "
+                    "since, or the game was started without F4SE.");
         if (!failed.empty())
             finding("F4SE did not load " + std::to_string(failed.size()) + " plugin" + (failed.size() == 1 ? "" : "s") +
                     ": " + join(failed, "; ") + ".");
@@ -224,6 +405,16 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
         std::error_code ec;
         const uint64_t size = fs::file_size(files.papyrusLog, ec);
         const auto r = translatePapyrusLog(readLogPart(files.papyrusLog, true, 8ull << 20), {}, {}, {}, scriptOwner);
+        snap.papyrusErrors = r.errors;
+        snap.papyrusMb = ec ? 0 : size_t(size >> 20);
+        for (const auto& u : r.unbound)
+            if (!u.script.empty())
+                snap.unboundScripts.push_back(u.script);
+        for (const auto& m : modsMissingTheirDll(r.unbound, files.installedDlls, files.activePluginsByMod))
+            finding("Mod without its DLL: " + m.mod + " installs no F4SE plugin, but its plugin" +
+                    (m.plugins.size() == 1 ? " " : "s ") + join(m.plugins, ", ") + (m.plugins.size() == 1 ? " is" : " are") +
+                    " on and its scripts (" + join(m.scripts, ", ") + ") called functions its DLL would provide " +
+                    std::to_string(m.calls) + " times. Reinstall the DLL, or turn the plugin off too.");
         for (size_t i = 0; i < r.unbound.size() && i < 3; ++i) {
             const auto& u = r.unbound[i];
             finding("Papyrus: " + (u.script.empty() ? std::string("a script") : u.script) +
@@ -260,7 +451,10 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
     }
 
     std::string out = "Last session\n\n" + head + "\n";
-    out += findings.empty() ? "Nothing in its logs points at a problem.\n" : "What its logs point at:\n" + findings;
+    if (!findings.empty())
+        out += "What its logs point at:\n" + findings;
+    else if (start >= 0)
+        out += "Nothing in its logs points at a problem.\n";
     if (!readWith.empty()) {
         out += "\nRead in full (Diagnostics):\n";
         for (const auto& r : readWith)
@@ -268,6 +462,24 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
     }
     if (!earlier.empty())
         out += "\nLeft out:\n" + earlier;
+    // Against the session summarised before this one.
+    if (!files.historyFile.empty() && start >= 0) {
+        const auto history = readSessionHistory(files.historyFile);
+        const SessionSnapshot* before = nullptr;
+        for (const auto& h : history)
+            if (h.start < start - 60)
+                before = &h;
+        if (before) {
+            const auto changes = compareSessions(*before, snap);
+            out += "\nSince the session before (" + stampText(before->start) + "):\n";
+            if (changes.empty())
+                out += "- Nothing this summary tracks changed.\n";
+            for (const auto& c : changes)
+                out += "- " + c + "\n";
+        }
+        if (files.recordHistory)
+            recordSession(files.historyFile, snap);
+    }
     return out;
 }
 

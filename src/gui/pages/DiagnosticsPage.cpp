@@ -544,6 +544,16 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
                 *text += "\nDump Diver's report of this crash (" + toQString(dd.filename()) + "):\n" +
                          qs(dg::formatDumpDiverReport(dg::readDumpDiverFile(dd)));
     }
+    // A crash in Windows or the graphics driver names no mod: without Dump Diver (optional), suggest it.
+    {
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(toPath(file), ec);
+        const bool near = !ec && !dg::dumpDiverReportNear(dg::defaultDumpDiverFolder(),
+                                                          std::time_t(fo4mx::toUnixTime(when)))
+                                      .empty();
+        if (const auto hint = dg::dumpDiverHint(report.crashModule, near || dg::dumpDiverInstalled()); !hint.empty())
+            *text += "\n" + qs(hint);
+    }
     // The cells the crash names, against Check Cells (when it ran in this session).
     if (auto* p = app_->pipeline(); p && p->scanned()) {
         // A crash in a cell's precombined meshes: the cell, who wins it, and the mod the mesh comes from.
@@ -645,6 +655,8 @@ bool DiagnosticsPage::papyrusReading(const QString& file, QString* text) const
 
 namespace {
 const char* const kQuestResultKey = "diagnostics/questCheckResult"; // a result file picked by hand
+// Offer the Last Session Summary when the game closes (Diagnostics; "Don't Ask Again" turns it off).
+constexpr const char* kOfferSummaryKey = "diagnostics/offerLastSession";
 }
 
 QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
@@ -1090,6 +1102,7 @@ void DiagnosticsPage::makeSupportBundle()
         in.readings.push_back({"crash/dumpdiver/" + fo4mx::pathToUtf8(dd.stem()) + ".reading.txt",
                                dg::formatDumpDiverReport(dg::readDumpDiverFile(dd))});
     }
+    in.readings.push_back({"last session.txt", ss(lastSessionText(false))});
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
     {
         const auto sources = dg::outputSourcesOf(in.packageRoot);
@@ -1329,17 +1342,28 @@ void DiagnosticsPage::readXEditLog(QString file)
                 [this](const QString& f) { readXEditLog(f); });
 }
 
-void DiagnosticsPage::showLastSession()
+QString DiagnosticsPage::lastSessionText(bool record) const
 {
-    QApplication::setOverrideCursor(Qt::WaitCursor);
     auto files = dg::defaultLastSessionFiles();
+    files.recordHistory = record;
     files.loadMonitorLog = dg::findLoadMonitorFiles(app_->loadMonitorFolders()).log;
     dg::ScriptOwner owner;
     if (auto* p = app_->pipeline(); p && p->scanned() && !app_->busy()) {
-        files.gameVersion = p->session().install.gameVersion;
-        owner = dg::scriptOwnerOf(p->session());
+        const auto& session = p->session();
+        files.gameVersion = session.install.gameVersion;
+        owner = dg::scriptOwnerOf(session);
+        files.installedDlls = dg::installedF4seDlls(session.vfs);
+        for (const auto& pl : session.plugins)
+            if (pl.active && !pl.sourceMod.empty())
+                files.activePluginsByMod[pl.sourceMod].push_back(pl.name);
     }
-    const QString text = qs(dg::lastSessionSummary(files, owner));
+    return qs(dg::lastSessionSummary(files, owner));
+}
+
+void DiagnosticsPage::showLastSession()
+{
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QString text = lastSessionText();
     QApplication::restoreOverrideCursor();
     showReading("Last session", toQString(fo4mx::platform::fallout4DocumentsDir() / "Last session"), text, {}, {}, {},
                 [this](QDialog* dlg, QVBoxLayout*, QHBoxLayout* buttons) {
@@ -1348,6 +1372,12 @@ void DiagnosticsPage::showLastSession()
                     auto* again = makeButton("Read Again", nullptr, "check");
                     again->setObjectName("lastSessionAgain");
                     buttons->insertWidget(1, again);
+                    auto* offer = new QCheckBox("Offer this when the game closes");
+                    offer->setObjectName("lastSessionOfferToggle");
+                    offer->setChecked(QSettings().value(kOfferSummaryKey, true).toBool());
+                    buttons->insertWidget(2, offer);
+                    QObject::connect(offer, &QCheckBox::toggled, dlg,
+                                     [](bool on) { QSettings().setValue(kOfferSummaryKey, on); });
                     QObject::connect(again, &QPushButton::clicked, dlg, [this, dlg] {
                         dlg->accept();
                         QTimer::singleShot(0, this, [this] { showLastSession(); });
@@ -1505,6 +1535,43 @@ void DiagnosticsPage::compareLoadMonitorSessions(QString pair)
 
 void DiagnosticsPage::checkForEndedSession()
 {
+    // Every session: once the game has been closed for 30 s (its logs written), offer the Last Session Summary.
+    // It covers the Load Monitor's hang or crash too, so that offer is then skipped.
+    {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (fo4mx::platform::isProcessRunning("Fallout4.exe")) {
+            gameRunning_ = true;
+            gameClosedAt_ = 0;
+        } else if (gameRunning_) {
+            if (!gameClosedAt_)
+                gameClosedAt_ = now;
+            if (now - gameClosedAt_ >= 30000 && !QApplication::activeModalWidget()) {
+                gameRunning_ = false;
+                gameClosedAt_ = 0;
+                QSettings settings;
+                if (settings.value(kOfferSummaryKey, true).toBool()) {
+                    offeredSeen_ = true; // the Load Monitor's own offer is not needed as well
+                    QMessageBox box(QMessageBox::Question, "Game closed",
+                                    "The game has closed. Read the Last Session Summary: how it ended, plugins F4SE "
+                                    "did not load, scripts filling the Papyrus log, and what changed since the "
+                                    "session before?",
+                                    QMessageBox::Yes | QMessageBox::No, this);
+                    box.setObjectName("lastSessionOffer");
+                    box.button(QMessageBox::Yes)->setText("Read Summary");
+                    box.button(QMessageBox::No)->setText("Not Now");
+                    auto* never = box.addButton("Don't Ask Again", QMessageBox::RejectRole);
+                    const int answer = box.exec();
+                    if (box.clickedButton() == never)
+                        settings.setValue(kOfferSummaryKey, false);
+                    else if (answer == QMessageBox::Yes) {
+                        emit navigate("Diagnostics");
+                        showLastSession();
+                    }
+                    return;
+                }
+            }
+        }
+    }
     // The folders are worked out again now and then (they need the install), not on every check.
     if (monitorFolders_.empty() || ++monitorPolls_ % 15 == 0)
         monitorFolders_ = app_->loadMonitorFolders();

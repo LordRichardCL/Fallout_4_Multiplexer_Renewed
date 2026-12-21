@@ -20,6 +20,8 @@
 #include "engine/BuildComparison.hpp"
 #include <set>
 #include "diagnostics/CrashLog.hpp"
+#include "diagnostics/DumpDiver.hpp"
+#include "diagnostics/LastSession.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "diagnostics/StartupCheck.hpp"
@@ -95,6 +97,11 @@ Usage:
                                             compiled for the first time or back in the load order
   fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
                                             entry (header, data, CRC); exit code 2 when damaged
+  fo4mx last-session [--load-monitor-log FILE] [--history FILE|none]
+                                            what the last game session's logs point at, on one page:
+                                            the crash log, Papyrus.0.log, f4se.log and, when installed,
+                                            the Load Monitor, Diagnostic Recorder and Dump Diver logs;
+                                            compared with the session summarised before it (no scan)
   fo4mx load-log [MultiplexerLoadMonitor.log] [--times] [--compare [A.log B.log]] [--html FILE]
                                             the Load Monitor's log in plain words: how the session ended,
                                             the stages, the longest silences and what the threads did
@@ -752,7 +759,35 @@ int cmdCrashLog(const Args& a)
                 !note.empty())
                 std::printf("%s\n", note.c_str());
     }
-    std::printf("%s", diagnostics::formatCrashReport(diagnostics::translateCrashLog(text, map, {}, redirected)).c_str());
+    const auto report = diagnostics::translateCrashLog(text, map, {}, redirected);
+    std::printf("%s", diagnostics::formatCrashReport(report).c_str());
+    std::error_code ec;
+    const auto when = std::filesystem::last_write_time(file, ec);
+    const bool nearReport = !ec && !diagnostics::dumpDiverReportNear(diagnostics::defaultDumpDiverFolder(),
+                                                                     std::time_t(toUnixTime(when)))
+                                        .empty();
+    std::printf("%s", diagnostics::dumpDiverHint(report.crashModule, nearReport || diagnostics::dumpDiverInstalled()).c_str());
+    return 0;
+}
+
+// The last game session's logs in one page.
+int cmdLastSession(const Args& a)
+{
+    auto files = diagnostics::defaultLastSessionFiles();
+    std::optional<ResolvedInstall> install;
+    try {
+        install = resolveInstall(makeConfig(a).install);
+        files.gameVersion = install->gameVersion;
+    } catch (const std::exception&) {
+    }
+    files.loadMonitorLog = a.has("--load-monitor-log")
+                               ? utf8ToPath(a.get("--load-monitor-log"))
+                               : diagnostics::findLoadMonitorFiles(
+                                     diagnostics::loadMonitorFolders(install ? &*install : nullptr, {}))
+                                     .log;
+    if (a.has("--history"))
+        files.historyFile = a.get("--history") == "none" ? std::filesystem::path() : utf8ToPath(a.get("--history"));
+    std::printf("%s", diagnostics::lastSessionSummary(files).c_str());
     return 0;
 }
 
@@ -1164,6 +1199,11 @@ int cmdSupportBundle(const Args& a)
     in.crashLog = diagnostics::newestCrashLog();
     if (!in.crashLog.empty())
         in.crashReading = crashReadingAgainst(in.crashLog, in.packageRoot, Pipeline::buildHistoryFile(cfg));
+    {
+        auto files = diagnostics::defaultLastSessionFiles();
+        files.recordHistory = false; // a bundle reads the history, it does not add to it
+        in.readings.push_back({"last session.txt", diagnostics::lastSessionSummary(files)});
+    }
     in.recorderSession = diagnostics::newestSession(diagnostics::defaultRecorderFolder());
     if (const auto papyrus = diagnostics::defaultPapyrusLog(); std::filesystem::exists(papyrus, ec))
         in.extraFiles.push_back({papyrus, "papyrus/" + pathToUtf8(papyrus.filename())});
@@ -1607,6 +1647,8 @@ int main(int argc, char** argv)
             return cmdHistory(a);
         if (a.command == "load-log")
             return cmdLoadLog(a);
+        if (a.command == "last-session")
+            return cmdLastSession(a);
         if (a.command == "verify-zip")
             return cmdVerifyZip(a);
         if (a.command == "ready")

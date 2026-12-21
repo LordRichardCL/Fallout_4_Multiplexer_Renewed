@@ -36,6 +36,7 @@ protected:
     // written at the same time is read too.
     void readLoadMonitorLog(QString file);
     void showLastSession();
+    QString lastSessionText(bool record = true) const;
     // Two sessions side by side ("A\nB"; empty: choose them).
     void compareLoadMonitorSessions(QString pair);
     // After the game closes: a new log that ends in a hang or a crash is offered for reading.
@@ -98,6 +99,8 @@ private:
     std::filesystem::file_time_type seenTime_{}, changedTime_{};
     qint64 changedAt_ = 0; // ms since epoch of the last change seen
     bool offeredSeen_ = true; // the log found at start is not offered
+    bool gameRunning_ = false; // Fallout4.exe seen running since the last summary offer
+    qint64 gameClosedAt_ = 0;  // when it was first seen closed after running (0: not)
 
     QLabel* install_;
     QLabel* summary_;

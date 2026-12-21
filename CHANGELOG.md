@@ -11,6 +11,18 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Last Session Summary: compared with the session before, offered when the game closes, in bundles and on the command line.** Each summary keeps the session's key facts (`Multiplexer Session History.tsv`, newest 30) and says what changed since the session before: crashed or not, F4SE plugins loading again or no longer, scripts calling missing functions, Papyrus errors and log size, time to the main menu, hangs, refused saves. While the app is open it offers the summary 30 s after the game closes (instead of the Load Monitor's offer; *Don't Ask Again*, or untick *Offer this when the game closes* in the summary). The support bundle includes `last session.txt` (read without adding to the history), and `fo4mx last-session` prints it without a scan.
+  *Tested:* new checks: the history written, read back, the same session replaced, the newest 30 kept, the comparison lines, a summary comparing with a recorded session and one not recording; the CLI command run here with no logs; full core and GUI suites, ASan. The offer when the game closes is not covered by a test (it needs the game's process). **Not yet run on a real session.**
+
+- **Ready to Test? and the summary: F4SE DLLs not seen, and mods without their DLL.** Installed F4SE DLLs that `f4se.log` does not mention (F4SE did not see them at the last start), and mods whose plugin is on and whose scripts called functions no loaded F4SE plugin provides while the mod installs no DLL: the Vertibird Combat case, named before the game starts.
+  *Tested:* new checks with a scanned file list: DLLs in `F4SE\Plugins` (not in subfolders) with their mod, one missing from the log, a log listing no plugins saying nothing, a mod without its DLL named and one with its DLL or with its plugin off left out.
+
+- **Ready to Test?: Papyrus logging off.** A note when `bEnableLogging` is not on in Fallout4.ini / Fallout4Custom.ini, since the Papyrus checks then have nothing to read, with the lines to add. Nothing is said when no INI was read.
+  *Tested:* built and the full suites run; the item is not covered by a test.
+
+- **Dump Diver suggested for crashes no crash logger can place.** A crash in Windows, Direct3D or the graphics driver with Dump Diver not installed: Read Crash Log, `fo4mx crash-log` and the summary say that Dump Diver (optional) can name the mod behind it. Nothing changes without it.
+  *Tested:* a new check: suggested for `dxgi.dll` and an NVIDIA driver, not when installed, not for a mod's DLL or Fallout4.exe.
+
 - **Last Session Summary.** A new Diagnostics card reads every log the last game session left (the crash log, `Papyrus.0.log`, `f4se.log`, and the Load Monitor, Diagnostic Recorder and Dump Diver logs when those are installed) and lists what they point at on one page, with the button that reads each in full. Logs from an earlier session are listed as left out, by their time against the session's start (the Papyrus log's first line). Dump Diver stays optional: without it the summary says nothing about it.
   *Tested:* a new check with temporary logs: a crash, an F4SE plugin not loaded, a script calling missing functions, an old Load Monitor log left out, no Dump Diver folder (not mentioned), then a Dump Diver report (its DLL named), and no logs at all; a GUI check that the button is there; full core and GUI suites, ASan. **Not yet run on a real session's logs.**
 

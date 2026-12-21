@@ -251,4 +251,23 @@ fs::path dumpDiverReportNear(const fs::path& folder, std::time_t when, std::time
     return best.empty() ? search(".txt") : best;
 }
 
+bool dumpDiverInstalled(const std::filesystem::path& folder)
+{
+    std::error_code ec;
+    return std::filesystem::is_directory(folder.empty() ? defaultDumpDiverFolder() : folder, ec);
+}
+
+std::string dumpDiverHint(const std::string& crashModule, bool installed)
+{
+    if (installed || crashModule.empty())
+        return {};
+    std::string m = crashModule.substr(0, crashModule.find('+'));
+    if (!systemModule(m))
+        return {};
+    return "The crash is in " + m + " (Windows, Direct3D or the graphics driver), where a crash logger names no "
+           "mod: the mod behind it is often on another thread. Dump Diver (optional, Nexus Mods 112592) records "
+           "every thread's stack when the game crashes; with it installed, Read Crash Log names a mod's DLL that "
+           "was, for example, creating a Direct3D device at the time.\n";
+}
+
 } // namespace fo4mx::diagnostics

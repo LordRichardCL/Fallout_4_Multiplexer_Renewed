@@ -19,6 +19,7 @@
 #include "engine/CompilationEngine.hpp"
 #include "util/UpdateCheck.hpp"
 #include "vfs/GameInstall.hpp"
+#include "vfs/VirtualFileSystem.hpp"
 #include "assets/AssetIndex.hpp"
 #include "util/Binary.hpp"
 
@@ -1321,8 +1322,112 @@ TEST(last_session_summary_reads_the_logs_of_the_last_game_start)
     const auto withDd = lastSessionSummary(files);
     CHECK(withDd.find("Dump Diver: VertibirdCombat.dll called D3D11CreateDeviceAndSwapChain") != std::string::npos);
 
+    // With a history: the session before is compared, and this one is recorded.
+    files.historyFile = dir / "history.tsv";
+    SessionSnapshot before;
+    before.start = 1; // long ago
+    before.failedPlugins = {"Broken.dll", "Gone.dll"};
+    recordSession(files.historyFile, before);
+    const auto withHistory = lastSessionSummary(files);
+    CHECK(withHistory.find("Since the session before") != std::string::npos);
+    CHECK(withHistory.find("F4SE now loads: Gone.dll") != std::string::npos);
+    CHECK_EQ(readSessionHistory(files.historyFile).size(), size_t(2));
+    files.recordHistory = false;
+    lastSessionSummary(files);
+    CHECK_EQ(readSessionHistory(files.historyFile).size(), size_t(2));
+
     // Nothing found at all: says so, without failing.
     LastSessionFiles none;
     none.f4seLog = dir / "missing.log";
     CHECK(lastSessionSummary(none).find("No log says when") != std::string::npos);
+}
+
+TEST(dump_diver_is_suggested_only_for_crashes_no_crash_logger_can_place)
+{
+    CHECK(dumpDiverHint("dxgi.dll+0x38251", false).find("Dump Diver") != std::string::npos);
+    CHECK(dumpDiverHint("nvwgf2umx.dll+003C3B9", false).find("graphics driver") != std::string::npos);
+    CHECK(dumpDiverHint("dxgi.dll+0x38251", true).empty());       // installed: nothing to suggest
+    CHECK(dumpDiverHint("SomeMod.dll+0x1234", false).empty());    // a mod's DLL: the crash log names it
+    CHECK(dumpDiverHint("Fallout4.exe+1B2C3D4", false).empty());
+    CHECK(dumpDiverHint("", false).empty());
+    const auto dir = tempDir("dumpdiver_installed");
+    CHECK(dumpDiverInstalled(dir));
+    CHECK(!dumpDiverInstalled(dir / "missing"));
+}
+
+TEST(f4se_dlls_installed_but_unseen_and_mods_without_their_dll)
+{
+    fo4mx::VirtualFileSystem vfs;
+    const auto data = vfs.addRoot({"Data", "/x/Data", 0});
+    const auto a = vfs.addRoot({"Buffout 4", "/x/a", 1});
+    const auto b = vfs.addRoot({"New Mod", "/x/b", 2});
+    vfs.addFile(a, "F4SE\\Plugins\\Buffout4.dll", 10);
+    vfs.addFile(b, "F4SE\\Plugins\\NewMod.dll", 10);
+    vfs.addFile(b, "F4SE\\Plugins\\NewMod\\config.dll", 10); // a subfolder: not an F4SE plugin
+    vfs.addFile(data, "F4SE\\Plugins\\readme.txt", 10);
+    const auto dlls = installedF4seDlls(vfs);
+    CHECK_EQ(dlls.size(), size_t(2));
+    CHECK_EQ(dlls[0].dll, std::string("Buffout4.dll"));
+    CHECK_EQ(dlls[0].mod, std::string("Buffout 4"));
+    const std::string log = "plugin E:\\Data\\F4SE\\Plugins\\\\Buffout4.dll (00000001 Buffout4 01000000) loaded correctly\n";
+    const auto unseen = dllsF4seDidNotSee(dlls, log);
+    CHECK_EQ(unseen.size(), size_t(1));
+    CHECK_EQ(unseen[0].dll, std::string("NewMod.dll"));
+    CHECK(dllsF4seDidNotSee(dlls, "").empty()); // a log listing no plugin says nothing
+
+    std::vector<PapyrusUnboundNatives> unbound(2);
+    unbound[0].script = "vbc_controllerquestscript";
+    unbound[0].mod = "Vertibird Combat";
+    unbound[0].calls = 500;
+    unbound[1].script = "newmodscript";
+    unbound[1].mod = "New Mod"; // has its DLL: f4se.log decides
+    const std::map<std::string, std::vector<std::string>> byMod = {{"Vertibird Combat", {"VertibirdCombat.esp"}},
+                                                                     {"New Mod", {"NewMod.esp"}}};
+    const auto missing = modsMissingTheirDll(unbound, dlls, byMod);
+    CHECK_EQ(missing.size(), size_t(1));
+    CHECK_EQ(missing[0].mod, std::string("Vertibird Combat"));
+    CHECK_EQ(missing[0].plugins.front(), std::string("VertibirdCombat.esp"));
+    CHECK_EQ(missing[0].calls, size_t(500));
+    CHECK(modsMissingTheirDll(unbound, dlls, {}).empty()); // its plugin is off: nothing to say
+}
+
+TEST(session_history_compares_with_the_session_before)
+{
+    const auto dir = tempDir("sessionhistory");
+    const auto file = dir / "history.tsv";
+    SessionSnapshot a;
+    a.start = 1000000;
+    a.crashed = true;
+    a.papyrusErrors = 70000;
+    a.papyrusMb = 38;
+    a.mainMenuSeconds = 95;
+    a.failedPlugins = {"Broken.dll"};
+    a.unboundScripts = {"vbc_controllerquestscript"};
+    recordSession(file, a);
+    SessionSnapshot b;
+    b.start = 1090000;
+    b.papyrusErrors = 120;
+    b.papyrusMb = 1;
+    b.mainMenuSeconds = 80;
+    recordSession(file, b);
+    recordSession(file, b); // the same session again: replaced, not added
+    const auto h = readSessionHistory(file);
+    CHECK_EQ(h.size(), size_t(2));
+    CHECK_EQ(h[0].failedPlugins.size(), size_t(1));
+    CHECK(h[1].failedPlugins.empty());
+    CHECK(h[0].mainMenuSeconds > 94.9 && h[0].mainMenuSeconds < 95.1);
+    const auto c = compareSessions(h[0], h[1]);
+    const std::string all = fo4mx::join(c, "\n");
+    CHECK(all.find("did not crash; the one before did") != std::string::npos);
+    CHECK(all.find("F4SE now loads: Broken.dll") != std::string::npos);
+    CHECK(all.find("No longer calling missing functions: vbc_controllerquestscript") != std::string::npos);
+    CHECK(all.find("Papyrus errors: 70000 -> 120") != std::string::npos);
+    CHECK(all.find("95 s -> 80 s") != std::string::npos);
+    CHECK(compareSessions(h[1], h[1]).empty());
+    for (int i = 0; i < 40; ++i) {
+        SessionSnapshot s;
+        s.start = 2000000 + i;
+        recordSession(file, s);
+    }
+    CHECK_EQ(readSessionHistory(file).size(), size_t(30)); // the newest 30 kept
 }

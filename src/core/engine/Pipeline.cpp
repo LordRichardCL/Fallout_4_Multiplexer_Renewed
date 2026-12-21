@@ -27,6 +27,7 @@
 #include "engine/WholeTypeMerge.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/MemoryCheck.hpp"
+#include "diagnostics/LastSession.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
@@ -2984,6 +2985,13 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
         for (const auto& p : diagnostics::f4sePluginProblems(text, install.gameVersion))
             if (!p.notPlugin)
                 failed.push_back(p.dll + " (" + p.cause + ")");
+        std::vector<std::string> unseen;
+        for (const auto& d : diagnostics::dllsF4seDidNotSee(diagnostics::installedF4seDlls(session_->vfs), text))
+            unseen.push_back(d.dll + " (" + d.mod + ")");
+        if (!unseen.empty())
+            add(S::Warn, "F4SE plugins",
+                "Installed but not in f4se.log, so F4SE did not see them at the last game start: " + join(unseen, ", ") +
+                    ". They were installed since (fine), not deployed then, or the game was started without F4SE.");
         if (!failed.empty())
             add(S::Warn, "F4SE plugins",
                 "At the last game start F4SE did not load " + std::to_string(failed.size()) + " plugin" +
@@ -3006,6 +3014,17 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                     return x.rfind(n.script + " ", 0) == 0;
                 }))
                 named.push_back(n.script + (n.mod.empty() ? "" : " (" + n.mod + ")") + " fills much of it");
+        // A mod whose scripts call its DLL's functions while it installs no DLL: removed, plugin left on.
+        std::map<std::string, std::vector<std::string>> byMod;
+        for (const auto& pl : session_->plugins)
+            if (pl.active && !pl.sourceMod.empty())
+                byMod[pl.sourceMod].push_back(pl.name);
+        for (const auto& m : diagnostics::modsMissingTheirDll(report.unbound,
+                                                              diagnostics::installedF4seDlls(session_->vfs), byMod))
+            add(S::Warn, "Mod without its DLL",
+                m.mod + " installs no F4SE plugin, but " + join(m.plugins, ", ") + (m.plugins.size() == 1 ? " is" : " are") +
+                    " on and its scripts called functions its DLL would provide " + std::to_string(m.calls) +
+                    " times in the last session. Reinstall the DLL, or turn the plugin off too.");
         if (!ec && (size >= kLarge || !report.unbound.empty()))
             add(S::Warn, "Papyrus log",
                 "The last session's Papyrus log is " + std::to_string(size >> 20) + " MB" +
@@ -3013,6 +3032,13 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                     " A script erroring all the time slows the game's scripts; Diagnostics > Read Papyrus Log has "
                     "the details.");
     }
+    // Papyrus logging: the Papyrus checks (here, Read Papyrus Log, Check Startup, Last Session Summary) need it.
+    if (!install.ini.empty() && install.ini.get("Papyrus", "bEnableLogging", "0") != "1")
+        add(S::Warn, "Papyrus logging",
+            "Off, so the game writes no Papyrus.0.log and the script checks (Read Papyrus Log, Check Startup, Last "
+            "Session Summary) have nothing to read. For the test, add to Fallout4Custom.ini (in "
+            "Documents\\My Games\\Fallout4, or the MO2 profile's when it has its own INIs): [Papyrus] "
+            "bEnableLogging=1, bEnableTrace=1, bLoadDebugInformation=1. Turn it off again for normal play.");
     bool buffout = false;
     for (const char* dll : {"f4se\\plugins\\buffout4.dll", "f4se\\plugins\\crashlogger.dll"})
         buffout |= session_->vfs.find(dll) != nullptr || session_->assets.find(dll) != nullptr;
