@@ -216,6 +216,8 @@ Compile options:
   --light-headroom N   new records a new light output leaves free (default 200)
   --no-previs-translation  do not write translated previs files (only the export changes: the same
                        checks run and the same plugins compile; for testing)
+  --move-precombined-cells  compile new interior cells with precombined meshes or previs data, moving
+                       their files under the output's name and the cell's new FormID (experimental)
   --apply-patch-plan   write the records the compatibility patch plan marks Ready (see "plan") as
                        their winner plus the planned changes (to the patch when only plugins
                        that stay hold them)
@@ -293,7 +295,7 @@ struct Args {
 
 Args parseArgs(int argc, char** argv)
 {
-    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--merge-cell-config", "--merge-whole-types", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
+    static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--move-precombined-cells", "--merge-cell-config", "--merge-whole-types", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
                                                    "--diagnostic-recorder", "--load-monitor", "--times", "--compare", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
                                                    "--yes", "--verbose", "-v"};
@@ -412,6 +414,7 @@ PipelineConfig makeConfig(const Args& a)
     if (a.has("--light-headroom"))
         c.lightHeadroom = static_cast<uint32_t>(std::stoul(a.get("--light-headroom")));
     c.translatePrevis = !a.has("--no-previs-translation");
+    c.movePrecombinedCells = a.has("--move-precombined-cells");
     c.mergeCellConfig = a.has("--merge-cell-config");
     c.mergeWholeRecordTypes = a.has("--merge-whole-types");
     c.applyPatchPlan = a.has("--apply-patch-plan");

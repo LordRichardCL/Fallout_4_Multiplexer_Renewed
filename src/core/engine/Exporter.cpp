@@ -421,6 +421,8 @@ std::unordered_map<std::string, uint64_t> Exporter::archiveWinnerCopies(const st
     auto out = looseCopies(outputDir, "Multiplexer_ArchiveWinners.tsv");
     for (const auto& [path, hash] : looseCopies(outputDir, "Multiplexer_Previs.tsv"))
         out[path] = hash;
+    for (const auto& [path, hash] : looseCopies(outputDir, "Multiplexer_Precombined.tsv"))
+        out[path] = hash;
     return out;
 }
 
@@ -789,6 +791,46 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
         } else {
             writeText(manifestPath, manifest);
             spdlog::info("Previs files: {} translated copies written loose", r.previsFiles);
+        }
+    }
+    // Stage PC2: new cells' precombined meshes and previs files, copied under the output's name and the cells'
+    // new FormIDs; written loose and listed in Multiplexer_Precombined.tsv with their content hash, so a later
+    // scan does not take a copy for a source and a later export removes the copies it no longer makes.
+    {
+        const auto manifestPath = r.directory / "Multiplexer_Precombined.tsv";
+        const auto previous = looseCopies(r.directory, "Multiplexer_Precombined.tsv");
+        std::set<std::string> current;
+        std::string manifest = "# Fallout 4 Multiplexer Renewed moved precombined cells v1\n"
+                               "#file\tcontent_hash\tcell\tsource_file\tsource\toutput\tkind\n";
+        for (const auto& pf : c.precombinedFiles) {
+            std::string relFs = pf.path;
+            std::replace(relFs.begin(), relFs.end(), '\\', '/');
+            const auto dest = r.directory / utf8ToPath(relFs);
+            std::error_code ec;
+            fs::create_directories(dest.parent_path(), ec);
+            if (!sameContent(dest, pf.bytes))
+                writeBinary(dest, pf.bytes);
+            char hash[24];
+            std::snprintf(hash, sizeof(hash), "%016llx",
+                          static_cast<unsigned long long>(fnv1a64(pf.bytes.data(), pf.bytes.size())));
+            manifest += pf.path + "\t" + hash + "\t" + session.loadOrderFormId(pf.cell) + "\t" + pf.sourcePath +
+                        "\t" + pf.source + "\t" + pf.output + "\t" + pf.kind + "\n";
+            current.insert(pf.path);
+            ++r.precombinedFiles;
+        }
+        for (const auto& [old, hash] : previous)
+            if (!current.count(old)) {
+                std::string relFs = old;
+                std::replace(relFs.begin(), relFs.end(), '\\', '/');
+                std::error_code ec;
+                fs::remove(r.directory / utf8ToPath(relFs), ec);
+            }
+        std::error_code ec;
+        if (current.empty()) {
+            fs::remove(manifestPath, ec);
+        } else {
+            writeText(manifestPath, manifest);
+            spdlog::info("Precombined cells: {} files moved under the outputs' names", r.precombinedFiles);
         }
     }
     // Outputs from the previous build that this build no longer produces.

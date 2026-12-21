@@ -13,6 +13,7 @@ namespace fo4mx {
 class Session;
 struct EmittedRecord;
 struct CompiledOutput;
+struct PrecombinedCopy;
 
 // The data-relative path of a cell's own previs file: vis\<cell's plugin>\<cell FormID>.uvd.
 std::string previsFilePath(const Session& session, FormKey cell);
@@ -70,5 +71,19 @@ std::string checkPrevis(Session& session, const EmittedRecord& cell);
 // "<plugin> - Geometry.csg" or "<plugin>.cdx"; every mesh XCRI names found, its root node naming the cell;
 // its previs file its own), and why not. Never changes what compiles.
 bool assessNewCell(Session& session, const EmittedRecord& cell, std::string& text);
+
+// Stage PC2: the cell's FormID renamed in a precombined mesh's string table (the root node is named after
+// the file), as a same-size substitution in each string that holds `oldId` (8 hex digits, either case kept),
+// then read back. False with `problem` when the mesh cannot be read, no string names the cell, or the copy
+// does not read back.
+bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const std::string& newId,
+                     std::string& problem);
+
+// Stage PC2: a new cell written to an output, with its files moved there: each precombined mesh XCRI names
+// (and its physics mesh) copied to meshes\precombined\<output>\<new FormID>_<mesh>_oc.nif with the FormID
+// renamed, and its previs file translated into the output's numbering at vis\<output>\<new FormID>.uvd.
+// False with `problem` (nothing added) when any of it cannot be done exactly.
+bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedRecord& cell,
+                     std::vector<PrecombinedCopy>& files, std::string& problem);
 
 } // namespace fo4mx

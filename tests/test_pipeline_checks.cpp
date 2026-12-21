@@ -2,6 +2,9 @@
 
 #include "PipelineFixtures.hpp"
 #include "Test.hpp"
+#include <algorithm>
+#include "assets/AssetPreview.hpp"
+#include "engine/PrevisCheck.hpp"
 
 using namespace fo4mx;
 using namespace fo4mx::fixtures;
@@ -631,6 +634,97 @@ TEST(new_cells_with_precombines_are_assessed)
                    i.message.find("1 of 2 new cells") != std::string::npos &&
                    i.message.find("1 of 2 plugins would then no longer be kept out") != std::string::npos;
     CHECK(summary);
+}
+
+// Stage PC2 (Move precombined new cells): ModN's interior cell compiles; its mesh is copied under the output's
+// name and the cell's new FormID with the FormID inside renamed, and its previs file translated next to it.
+// ModQ's mesh is not installed, so ModQ stays as before. Exported, the copies are listed with their hash.
+TEST(new_interior_cells_move_their_precombines_when_asked)
+{
+    auto root = buildInstall("pc2");
+    auto data = root / "Game" / "Data";
+    std::vector<uint8_t> xcri(8 + 4, 0);
+    storeLE<uint32_t>(xcri.data(), 1);
+    storeLE<uint32_t>(xcri.data() + 8, 0x1234ABCD);
+    writePlugin(data / "ModN.esp", {"Fallout4.esm"},
+                {record("CELL", 0x01000801, {zs("EDID", "ModNCell"), raw("XCRI", xcri)}),
+                 record("KYWD", 0x01000802, {zs("EDID", "ModNWord")})});
+    writePlugin(data / "ModQ.esp", {"Fallout4.esm"}, {record("CELL", 0x01000801, {zs("EDID", "ModQCell"), raw("XCRI", xcri)})});
+    const auto dir = data / "Meshes" / "Precombined" / "ModN.esp";
+    std::filesystem::create_directories(dir);
+    writeBytes(dir / "00000801_1234ABCD_OC.nif", nifNaming({"00000801_1234ABCD_OC", "Materials\\Rock.bgsm"}));
+    std::vector<uint8_t> uvd(0x150 + 4, 0);
+    storeLE<uint32_t>(uvd.data(), 0xD6000012);
+    storeLE<uint32_t>(uvd.data() + 0x08, uint32_t(uvd.size()));
+    storeLE<uint32_t>(uvd.data() + 0x40, 1);
+    storeLE<uint32_t>(uvd.data() + 0x50, 0x150);
+    storeLE<uint32_t>(uvd.data() + 0x150, 0x01000802);
+    std::filesystem::create_directories(data / "Vis" / "ModN.esp");
+    writeBytes(data / "Vis" / "ModN.esp" / "00000801.uvd", uvd);
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModN.esp\n*ModQ.esp\n");
+    auto cfg = configFor(root);
+    cfg.compile.movePrecombinedCells = true;
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK(p.compile());
+    const auto& s = p.session();
+    CHECK(s.autoRetained.count("modn.esp") == 0);
+    CHECK(s.autoRetained.count("modq.esp") == 1);
+    const auto* out = p.compiledOutput();
+    CHECK(out->isCompiled(s.findPlugin("ModN.esp")->index));
+    CHECK_EQ(out->precombinedFiles.size(), size_t(2));
+    if (out->precombinedFiles.size() != 2)
+        return;
+    const auto cellIt = out->indexByKey.find(FormKey{s.findPlugin("ModN.esp")->index, 0x801});
+    CHECK(cellIt != out->indexByKey.end());
+    if (cellIt == out->indexByKey.end())
+        return;
+    const auto& cell = out->records[cellIt->second];
+    char id[16];
+    std::snprintf(id, sizeof id, "%08x", cell.objectId & 0xFFFFFFu);
+    const std::string outName = toLower(out->outputName(cell.output));
+    const auto& mesh = out->precombinedFiles[0];
+    CHECK_EQ(mesh.kind, std::string("mesh"));
+    CHECK_EQ(mesh.path, "meshes\\precombined\\" + outName + "\\" + std::string(id) + "_1234abcd_oc.nif");
+    const auto info = preview::readNifInfo(mesh.bytes);
+    CHECK(info && !info->strings.empty() && toLower(info->strings[0]) == std::string(id) + "_1234abcd_oc");
+    const auto& vis = out->precombinedFiles[1];
+    CHECK_EQ(vis.kind, std::string("previs"));
+    CHECK_EQ(vis.path, "vis\\" + outName + "\\" + std::string(id) + ".uvd");
+    bool ok = true;
+    const uint32_t word = out->translate(s, FormKey{s.findPlugin("ModN.esp")->index, 0x802}, cell.output, &ok);
+    CHECK(ok);
+    CHECK_EQ(loadLE<uint32_t>(vis.bytes.data() + 0x150), word);
+    bool moved = false;
+    for (const auto& i : out->issues)
+        moved |= i.category == "Precombined Cell Moved" && i.message.find("ModNCell") != std::string::npos;
+    CHECK(moved);
+
+    auto result = p.exportOutputs();
+    CHECK_EQ(result.precombinedFiles, size_t(2));
+    std::string relMesh = mesh.path;
+    std::replace(relMesh.begin(), relMesh.end(), '\\', '/');
+    CHECK(std::filesystem::exists(result.directory / relMesh));
+    CHECK(std::filesystem::exists(result.directory / "Multiplexer_Precombined.tsv"));
+}
+
+// A precombined mesh's FormID renamed in its string table only, keeping its case; a mesh not naming it refused.
+TEST(precombined_mesh_rename_keeps_size_and_case)
+{
+    auto nif = nifNaming({"0001ABCD_1234ABCD_OC", "Materials\\0001abcd.bgsm"});
+    const auto size = nif.size();
+    std::string problem;
+    CHECK(renameNifCellId(nif, "0001abcd", "00000f2a", problem));
+    CHECK_EQ(nif.size(), size);
+    const auto info = preview::readNifInfo(nif);
+    CHECK(info && info->strings[0] == "00000F2A_1234ABCD_OC");
+    CHECK(info && info->strings[1] == "Materials\\00000f2a.bgsm");
+    auto other = nifNaming({"Something"});
+    CHECK(!renameNifCellId(other, "0001abcd", "00000f2a", problem));
+    CHECK(problem.find("no string") != std::string::npos);
+    std::vector<uint8_t> junk(64, 1);
+    CHECK(!renameNifCellId(junk, "0001abcd", "00000f2a", problem));
 }
 
 // "Ready to test?": not before Export, ready after; a missing crash logger is a note, not a failure.

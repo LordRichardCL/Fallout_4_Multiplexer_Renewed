@@ -11,6 +11,7 @@
 #include <string>
 #include <memory>
 #include <map>
+#include <set>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -54,6 +55,11 @@ struct CompileOptions {
     // guard still keeps out what cannot be translated), but no translated copy is written, so the game
     // reads the original file. For comparing the two in game.
     bool translatePrevis = true;
+    // Stage PC2 (opt-in, off by default until confirmed in game): a new interior cell with precombine or previs
+    // data compiles instead of keeping its plugin out, when its files can move (no "clean" precombines, every
+    // mesh installed with its root node naming the cell, its own previs file, not a light output): its meshes
+    // and previs file are copied under the output's name and the cell's new FormID. Needs translatePrevis.
+    bool movePrecombinedCells = false;
     // Cell configuration merge (off by default; PJM's "Fix only Cell Config Conflicts"): a written cell
     // keeps the winner's precombine and previs data and takes the last real change of each
     // configuration field (lighting, location, encounter zone, music, water, regions...) from the
@@ -236,6 +242,18 @@ struct PrevisRewrite {
     size_t changed = 0;         // FormIDs whose value changed
 };
 
+// Stage PC2: a new cell's precombined mesh, physics mesh or previs file, copied under the output's name and
+// the cell's new FormID (meshes with the FormID renamed in their string table, previs translated), written loose.
+struct PrecombinedCopy {
+    std::string path;           // data-relative, lowercase: meshes\precombined\<output>\<cell>_<mesh>_oc.nif, vis\...
+    std::string sourcePath;     // the original's data-relative path
+    std::string source;         // mod or archive providing the original
+    std::string output;
+    std::string kind;           // "mesh", "physics", "previs"
+    std::vector<uint8_t> bytes;
+    FormKey cell;
+};
+
 // Master Redirection: a plugin that stays, copied into the output with its compiled masters replaced by the
 // outputs and every FormID translated (Redirection.cpp). Loads after the outputs.
 struct RedirectedPlugin {
@@ -273,6 +291,8 @@ struct CompiledOutput {
     bool f4seArchiveLoader = false;
     std::vector<CompileIssue> issues;
     std::vector<PrevisRewrite> previsFiles; // translated previs files, written loose on export
+    std::set<FormKey> movedPrecombinedCells;      // new cells whose files stage PC2 moves (decided in W4)
+    std::vector<PrecombinedCopy> precombinedFiles; // their copies, written loose on export
     std::vector<RedirectedPlugin> redirected; // Master Redirection copies (failure set: not written)
     // References that cannot be written faithfully, left unwritten (brokenReferencesAsNull off): the
     // plugin that stores each is kept out and the compilation runs again (Pipeline).

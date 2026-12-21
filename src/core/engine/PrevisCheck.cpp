@@ -7,6 +7,7 @@
 #include "util/Binary.hpp"
 #include "util/Text.hpp"
 
+#include <cctype>
 #include <cstdio>
 #include <map>
 #include <set>
@@ -400,6 +401,140 @@ bool assessNewCell(Session& session, const EmittedRecord& e, std::string& text)
     else
         text += "Stays out: " + join(blockers, "; ") + ".";
     return blockers.empty();
+}
+
+bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const std::string& newId,
+                     std::string& problem)
+{
+    if (oldId.size() != 8 || newId.size() != 8) {
+        problem = "a FormID is not 8 hex digits";
+        return false;
+    }
+    const auto info = preview::readNifInfo(nif);
+    if (!info || !info->complete) {
+        problem = "the mesh could not be read";
+        return false;
+    }
+    const std::string lowOld = toLower(oldId);
+    size_t renamed = 0;
+    for (size_t i = 0; i < info->strings.size() && i < info->stringSpans.size(); ++i) {
+        const std::string low = toLower(info->strings[i]);
+        const auto [at, len] = info->stringSpans[i];
+        if (at + len > nif.size())
+            continue;
+        for (size_t pos = low.find(lowOld); pos != std::string::npos; pos = low.find(lowOld, pos + 8)) {
+            // Keep the case the mesh uses: an upper-case hex digit (A-F) in the original means upper case.
+            bool upper = false;
+            for (size_t k = 0; k < 8; ++k)
+                upper |= info->strings[i][pos + k] >= 'A' && info->strings[i][pos + k] <= 'F';
+            for (size_t k = 0; k < 8; ++k) {
+                char c = newId[k];
+                c = upper ? static_cast<char>(std::toupper(static_cast<unsigned char>(c)))
+                          : static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                nif[at + pos + k] = static_cast<uint8_t>(c);
+            }
+            ++renamed;
+        }
+    }
+    if (!renamed) {
+        problem = "no string in the mesh names the cell's FormID " + oldId;
+        return false;
+    }
+    const auto check = preview::readNifInfo(nif);
+    if (!check || !check->complete || check->strings.size() != info->strings.size()) {
+        problem = "the renamed copy does not read back";
+        return false;
+    }
+    if (lowOld != toLower(newId))
+        for (const auto& str : check->strings)
+            if (toLower(str).find(lowOld) != std::string::npos) {
+                problem = "the renamed copy still names " + oldId;
+                return false;
+            }
+    return true;
+}
+
+bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedRecord& e,
+                     std::vector<PrecombinedCopy>& files, std::string& problem)
+{
+    if (!e.isNew || e.output < 0) {
+        problem = "the cell is not a new cell written to an output";
+        return false;
+    }
+    const auto& op = out.outputs.at(static_cast<size_t>(e.output));
+    if (op.light) {
+        problem = op.name + " is a light plugin: how a light plugin's cell names these files is not established";
+        return false;
+    }
+    if (!ownsPrevisFile(e)) {
+        problem = "its previs file is another cell's";
+        return false;
+    }
+    const auto& plugin = session.plugins[e.key.origin];
+    const std::string oldId = hex8(e.key.objectId & 0xFFFFFFu);
+    const std::string newId = hex8(e.objectId & 0xFFFFFFu);
+    std::vector<PrecombinedCopy> made;
+    auto copy = [&](const std::string& from, const std::string& to, const std::string& kind,
+                    std::vector<uint8_t> bytes) {
+        PrecombinedCopy c;
+        c.path = normalizeAssetPath(to);
+        c.sourcePath = from;
+        c.source = assetSource(session, from);
+        c.output = op.name;
+        c.kind = kind;
+        c.bytes = std::move(bytes);
+        c.cell = e.key;
+        made.push_back(std::move(c));
+    };
+    if (const auto* s = subOf(e, Signature("XCRI")); s && s->bytes.size() >= 8) {
+        const uint32_t n = loadLE<uint32_t>(s->bytes.data());
+        for (uint32_t i = 0; i < n; ++i) {
+            if (8 + 4 * size_t(i) + 4 > s->bytes.size()) {
+                problem = "its XCRI mesh list is shorter than its count";
+                return false;
+            }
+            const std::string mesh = hex8(loadLE<uint32_t>(s->bytes.data() + 8 + 4 * size_t(i)));
+            const std::string from = "meshes\\precombined\\" + plugin.name + "\\" + oldId + "_" + mesh;
+            const std::string to = "meshes\\precombined\\" + op.name + "\\" + newId + "_" + mesh;
+            for (const auto& [suffix, kind] : {std::pair<const char*, const char*>{"_oc.nif", "mesh"},
+                                               std::pair<const char*, const char*>{"_physics.nif", "physics"}}) {
+                const std::string src = normalizeAssetPath(from + suffix);
+                if (!assetExists(session, src)) {
+                    if (std::string(kind) == "physics")
+                        continue; // physics meshes are optional
+                    problem = "the precombined mesh " + src + " is not installed";
+                    return false;
+                }
+                auto bytes = session.readAsset(src);
+                std::string why;
+                if (!renameNifCellId(bytes, oldId, newId, why)) {
+                    // A physics mesh may hold no name of the cell: copied as it is.
+                    if (std::string(kind) == "physics" && why.rfind("no string", 0) == 0) {
+                        bytes = session.readAsset(src);
+                    } else {
+                        problem = src + ": " + why;
+                        return false;
+                    }
+                }
+                copy(src, to + suffix, kind, std::move(bytes));
+            }
+        }
+    }
+    PrevisTranslation t = translatePrevis(session, out, e);
+    if (t.hasFile) {
+        if (!t.ok) {
+            problem = "its previs file " + t.path + " cannot be translated: " + t.problem;
+            return false;
+        }
+        copy(t.path, "vis\\" + op.name + "\\" + newId + ".uvd", "previs", std::move(t.bytes));
+    }
+    if (made.empty()) {
+        problem = "it has no precombined mesh or previs file to move";
+        return false;
+    }
+    for (auto& c : made)
+        files.push_back(std::move(c));
+    return true;
 }
 
 } // namespace fo4mx

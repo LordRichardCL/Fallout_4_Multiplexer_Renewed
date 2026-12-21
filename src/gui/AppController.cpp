@@ -366,6 +366,7 @@ void AppController::loadSettings()
     for (const auto& n : s.value("compile/noRedirect").toStringList())
         c.noRedirect.push_back(ss(n));
     c.compileNewQuestsAndNpcs = s.value("compile/newQuestsAndNpcs", false).toBool();
+    c.movePrecombinedCells = s.value("compile/movePrecombinedCells", false).toBool();
     c.buildPatch = s.value("compile/patch", false).toBool();
     c.patchOnly = s.value("compile/patchOnly", false).toBool();
     c.autoMerge = s.value("compile/autoMerge", false).toBool();
@@ -466,6 +467,7 @@ void AppController::saveSettings()
     s.setValue("compile/unusedMasterPlaceholders", c.unusedMasterPlaceholders);
     s.setValue("compile/redirectMasters", c.redirectMasters);
     s.setValue("compile/newQuestsAndNpcs", c.compileNewQuestsAndNpcs);
+    s.setValue("compile/movePrecombinedCells", c.movePrecombinedCells);
     s.setValue("compile/patch", c.buildPatch);
     s.setValue("compile/patchOnly", c.patchOnly);
     s.setValue("compile/autoMerge", c.autoMerge);

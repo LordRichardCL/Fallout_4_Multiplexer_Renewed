@@ -50,6 +50,7 @@ struct ExportResult {
     size_t faceGenFiles = 0; // FaceGen meshes and face textures of compiled new NPCs (Multiplexer_FaceGen.tsv)
     std::filesystem::path voiceManifest;
     size_t archiveWinnerFiles = 0;
+    size_t precombinedFiles = 0; // stage PC2: new cells' meshes and previs files moved (Multiplexer_Precombined.tsv)
     size_t previsFiles = 0; // previs files translated into an output's numbering (Multiplexer_Previs.tsv)
     // The optional F4SE plugins' zip, "Multiplexer DiagHelpers", when prepared (Pipeline): its folder (beside
     // the package, or in the output folder for an export into the mod manager), and which helpers it holds.

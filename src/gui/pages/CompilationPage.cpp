@@ -294,6 +294,17 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         "order, so the game reads its own data unchanged (Kept Out Automatically: Broken reference). On: such "
         "references are written as null (00000000) and the plugin compiles; each is listed under Broken in "
         "Source. The game's own reading of these references is not verified, so this can lose data.");
+    movePrecombined_ = new ToggleSwitch("Move precombined new cells (experimental)");
+    movePrecombined_->setObjectName("movePrecombinedCells");
+    movePrecombined_->setToolTip(
+        "A plugin that adds a new interior cell with precombined meshes or previs data stays in the load order "
+        "today: the game finds those files by the plugin's name and the cell's FormID, which compiling changes. "
+        "On: the cell compiles, and its meshes and previs file are copied to the output's folders under the "
+        "output's name and the cell's new FormID (the FormID inside each mesh renamed, the previs file translated; "
+        "listed in Multiplexer_Precombined.tsv). Only when it can be done exactly: no \"clean\" precombines, every "
+        "mesh installed and naming the cell, its own previs file, not a light output. Exterior cells still stay. "
+        "Needs Translate previs files. Not yet confirmed in game: walk through each moved cell (Validation lists "
+        "them under Precombined Cell Moved).");
     newQuestsNpcs_ = new ToggleSwitch("Compile new quests, dialogue and NPCs");
     newQuestsNpcs_->setToolTip(
         "On (default): plugins that add new quests, dialogue, scenes or NPCs compile like any other. Their records "
@@ -374,6 +385,9 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         body->addWidget(makeOptionRow("New quests, dialogue and NPCs", "Off keeps plugins that add them in the load order",
                                       newQuestsNpcs_->toolTip(), {newQuestsNpcs_}));
         body->addWidget(impact(questsImpact_));
+        body->addWidget(makeOptionRow("Precombined new cells", "Move their meshes and previs files to the output (interior cells; experimental)",
+                                      movePrecombined_->toolTip(), {movePrecombined_}));
+        body->addWidget(impact(precombinedImpact_));
         body->addWidget(makeOptionRow("Placeholders for unused masters",
                                       "Compile masters that plugins staying in the load order only list, without using them",
                                       masterPlaceholders_->toolTip(), {mo2Pill(), masterPlaceholders_}));
@@ -1041,7 +1055,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     connect(exportMode_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
     connect(rules_, &QPlainTextEdit::textChanged, this, [this] { storeOptions(); });
     for (auto* c : {autoOutputs_, merge_, mergeWholeTypes_, light_, translatePrevis_, mergeCellConfig_, applyPlan_, brokenAsNull_, patch_,
-                    patchOnly_, masterPlaceholders_, newQuestsNpcs_, redirectMasters_})
+                    patchOnly_, masterPlaceholders_, newQuestsNpcs_, redirectMasters_, movePrecombined_})
         connect(c, &QCheckBox::toggled, this, [this] {
             storeOptions();
             updateImpact();
@@ -1240,6 +1254,7 @@ void CompilationPage::loadOptions()
     masterPlaceholders_->setChecked(c.unusedMasterPlaceholders);
     redirectMasters_->setChecked(c.redirectMasters);
     newQuestsNpcs_->setChecked(c.compileNewQuestsAndNpcs);
+    movePrecombined_->setChecked(c.movePrecombinedCells);
     patchOnly_->setChecked(c.patchOnly);
     patch_->setChecked(c.buildPatch || c.patchOnly);
     patch_->setEnabled(!c.patchOnly);
@@ -1275,6 +1290,7 @@ void CompilationPage::storeOptions()
     c.unusedMasterPlaceholders = masterPlaceholders_->isChecked();
     c.redirectMasters = redirectMasters_->isChecked();
     c.compileNewQuestsAndNpcs = newQuestsNpcs_->isChecked();
+    c.movePrecombinedCells = movePrecombined_->isChecked();
     c.patchOnly = patchOnly_->isChecked();
     c.buildPatch = c.patchOnly || patch_->isChecked();
     app_->config().exportOptions.outputDirectory = toPath(outputDir_->text().trimmed());
@@ -1388,6 +1404,15 @@ void CompilationPage::updateImpact()
         show(questsImpact_, !newQuestsNpcs_->isChecked() && kept
                                 ? "Your load order: " + plugins(kept) + " stay in the load order because this is off."
                                 : QString());
+    }
+    // Precombined new cells (stage PC2).
+    {
+        const qint64 kept = number("SELECT COUNT(*) FROM Plugins WHERE eligibility <> 'Eligible' AND eligibility_reason "
+                                   "LIKE '%is a new cell with precombine or previs data%'");
+        show(precombinedImpact_, !movePrecombined_->isChecked() && kept
+                                     ? "Your load order: " + plugins(kept) +
+                                           " stay for a new cell's precombines; the interior ones may compile with this on."
+                                     : QString());
     }
     // Placeholders for unused masters.
     {

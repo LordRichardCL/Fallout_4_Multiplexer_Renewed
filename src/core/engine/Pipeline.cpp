@@ -1926,8 +1926,11 @@ bool Pipeline::compile(ProgressSink& progress)
                           "Summary: " + std::to_string(movableCells) + " of " + std::to_string(cells) +
                               " new cells kept out for their precombine or previs data could have their files moved "
                               "(stage PC2); " + std::to_string(plugins) + " of " + std::to_string(perPlugin.size()) +
-                              " plugins would then no longer be kept out by their cells. Nothing is moved yet. By "
-                              "plugin: " + top + (byPlugin.size() > 10 ? ", ..." : "") + ".");
+                              " plugins would then no longer be kept out by their cells. " +
+                              std::string(config_.compile.movePrecombinedCells
+                                              ? "Those that can move are moved (Precombined Cell Moved); these could not. "
+                                              : "Nothing is moved: turn on Move precombined new cells to move them. ") +
+                              "By plugin: " + top + (byPlugin.size() > 10 ? ", ..." : "") + ".");
         for (const auto& [cell, a] : session_->newCellChecks)
             validation_->fail(Severity::Info, "Precombined Cell Check", a.text, session_->pluginName(cell.origin),
                               session_->loadOrderFormId(cell));

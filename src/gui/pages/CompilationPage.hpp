@@ -86,6 +86,8 @@ private:
     QLabel* redirectImpact_ = nullptr;
     void updateImpact();
     QCheckBox* newQuestsNpcs_;
+    QCheckBox* movePrecombined_;
+    QLabel* precombinedImpact_ = nullptr;
     class PluginSelection* selection_ = nullptr;
     QCheckBox* patch_;
     QCheckBox* patchOnly_;

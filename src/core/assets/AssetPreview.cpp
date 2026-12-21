@@ -381,9 +381,12 @@ std::optional<MeshInfo> readNifInfo(const std::vector<uint8_t>& nif)
                 stringsRead = false;
                 break;
             }
+            const size_t at = r.position();
             std::string s = r.readFixedString(len);
-            if (m.strings.size() < 4096)
+            if (m.strings.size() < 4096) {
                 m.strings.push_back(std::move(s));
+                m.stringSpans.emplace_back(at, len);
+            }
         }
         m.complete = true;
         // Blocks follow the groups. A texture set holds its textures as sized strings; every other block is

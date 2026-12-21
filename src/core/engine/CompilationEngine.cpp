@@ -1699,6 +1699,19 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             if (e.isNew)
                 for (const char* data : {"PCMB", "VISI", "XCRI", "XPRI"})
                     if (subOf(e, Signature::fromString(data))) {
+                        // Stage PC2 (opt-in): the cell compiles and its files move with it, when they can.
+                        if (options.movePrecombinedCells && options.translatePrevis) {
+                            std::string text;
+                            bool movable = false;
+                            try {
+                                movable = assessNewCell(session, e, text);
+                            } catch (const std::exception&) {
+                            }
+                            if (movable) {
+                                out.movedPrecombinedCells.insert(e.key);
+                                break;
+                            }
+                        }
                         previsCells.insert(e.key);
                         addIssue(Severity::Error, "Precombined Cell",
                                  session.formLabel(e.key) + " is a new cell with precombine or previs data (" + data +
@@ -3106,6 +3119,39 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             if (out.records[i].parent.valid())
                 children[out.records[i].parent].push_back(i);
         for (const auto& e : out.records) {
+            if (e.sig == sig::CELL && e.output >= 0 && e.isNew && out.movedPrecombinedCells.count(e.key)) {
+                // Stage PC2: its precombined meshes and previs file move under the output's name and its new
+                // FormID. Anything that cannot be done exactly keeps its plugin out, as before.
+                std::string problem;
+                std::vector<PrecombinedCopy> files;
+                bool ok = false;
+                try {
+                    ok = relocateNewCell(session, out, e, files, problem);
+                } catch (const std::exception& ex) {
+                    problem = ex.what();
+                }
+                if (ok) {
+                    size_t meshes = 0, previs = 0;
+                    for (const auto& f : files)
+                        (f.kind == "previs" ? previs : meshes) += 1;
+                    addIssue(Severity::Info, "Precombined Cell Moved",
+                             session.formLabel(e.key) + " is a new cell with precombine or previs data: " +
+                                 std::to_string(meshes) + " precombined mesh file(s)" +
+                                 (previs ? " and its previs file" : "") + " copied to " + out.outputName(e.output) +
+                                 "'s folders under its new FormID " + formatFormId(e.objectId & 0xFFFFFFu).substr(2) +
+                                 " (Move precombined new cells is on). Walk through it in game.",
+                             e.key, session.pluginName(e.key.origin));
+                    for (auto& f : files)
+                        out.precombinedFiles.push_back(std::move(f));
+                } else {
+                    addIssue(Severity::Error, "Precombined Cell",
+                             session.formLabel(e.key) + " is a new cell with precombine or previs data, and its "
+                                 "files could not be moved to " + out.outputName(e.output) + ": " + problem +
+                                 "; its plugin stays",
+                             e.key, session.pluginName(e.key.origin));
+                }
+                continue;
+            }
             if (e.sig != sig::CELL || e.output < 0 || e.isNew)
                 continue; // a new cell with previs data keeps its plugin out (above)
             PrevisTranslation t;

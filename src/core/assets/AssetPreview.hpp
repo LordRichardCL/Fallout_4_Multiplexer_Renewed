@@ -38,6 +38,7 @@ struct MeshInfo {
     uint32_t blockCount = 0;
     std::map<std::string, uint32_t> blockTypes;
     std::vector<std::string> strings; // string table (node names, material paths)
+    std::vector<std::pair<size_t, size_t>> stringSpans; // each string's offset and length in the file (parallel)
     // Textures named directly in the mesh (BSShaderTextureSet blocks, used when a shape has no material file).
     std::vector<std::string> embeddedTextures;
     bool complete = false;

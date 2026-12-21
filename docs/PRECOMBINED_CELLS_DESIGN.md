@@ -1,6 +1,9 @@
 # Compiling New Cells with Precombine and Previs Data (design)
 
-Status: PC1 (the read-only check) is implemented; PC2 and PC3 are proposals. It builds on facts already established on real load orders
+Status: PC1 (the read-only check) is implemented; PC2 is implemented as an opt-in option (*Move precombined new
+cells*, off by default) and not yet confirmed in game; PC3 is a proposal. A real build's PC1 rows (28 November 2026)
+settled points 2 and 3 below as far as they reached: every mesh read named its cell's FormID in its string table,
+and none of the listed cells had a physics mesh (physics meshes are still copied, renamed when they name the cell). It builds on facts already established on real load orders
 (`RECORD_HANDLING_AUDIT.md`, stages C2, P1, P2a and P2b, and the Version Control Info findings).
 
 ## The problem

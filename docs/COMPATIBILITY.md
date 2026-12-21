@@ -31,7 +31,7 @@ What has been confirmed, and how. **Fallout 4 Multiplexer Renewed is alpha softw
 | F4SE archive loader | Build verified | 22 Nov 2026: 421 of 421 archives loaded in game (Diagnostic Recorder) |
 | LOD billboards moved with their records | Experimental | |
 | Merge NPCs and other whole records (NPC_, LVSP, LCTN, ECZN, CLAS, CSTY) | Experimental | NPC appearance taken as one piece; QUST, RACE, PACK and CELL not included |
-| New cells with precombine or previs data | Not supported | Kept in the load order; Precombined Cell Check (read only) reports what a later version could move |
+| New cells with precombine or previs data | Interior cells: experimental, opt-in. Exterior: not supported | With *Move precombined new cells* on, an interior cell whose files can move compiles and its meshes and previs file are copied under the output's name (stage PC2; not yet confirmed in game). The rest stay in the load order; Precombined Cell Check says why |
 | "Clean" precombines (`- Geometry.csg`, `.cdx`) | Not supported | Kept in the load order |
 | Plugins named by F4SE DLLs, Transfer Settlements blueprints, LooksMenu overlays | Not supported | Kept in the load order |
 
