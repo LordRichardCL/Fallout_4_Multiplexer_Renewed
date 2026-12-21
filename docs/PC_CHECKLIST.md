@@ -86,11 +86,10 @@ Off by default. Try it on a copy of a save, or a new game.
 | ☐ | In game, find that NPC (console: `prid <id>`, then look at them). | Their face matches their body colour (no dark face), and they have the items, factions or perks from both mods. | a screenshot, with the NPC's FormID |
 | ☐ | Turn it off again, **Update Build**, Export. | The build is as before; the save made with it loads. | the log |
 
-## 9. Update check and xEdit
+## 9. xEdit
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
-| ☐ | Settings → Updates, **Check Now**. | *This is 0.5.x, the newest release* (or the newer one, with a link). | the text under the button and the log |
 | ☐ | Diagnostics → xEdit. | It names your FO4Edit and how it starts (through MO2 when you use it). | a screenshot |
 | ☐ | **Start xEdit**, Check for Errors on the output plugins as the card says, close xEdit, **Read xEdit Log**. | The errors counted by kind and plugin, output errors with the mod they came from (or *No errors found*). | `FO4Edit_log.txt` and the reading |
 

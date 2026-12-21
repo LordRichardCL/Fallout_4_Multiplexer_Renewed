@@ -316,7 +316,5 @@ int main(int argc, char** argv)
     if (const QString notice = controller.takeDatabaseNotice(); !notice.isEmpty())
         QMessageBox::warning(&window, "Results database", notice);
     QTimer::singleShot(400, &controller, &gui::AppController::checkOnStartup);
-    // A newer release? Once a day, in the background, while Settings -> Updates has it on.
-    QTimer::singleShot(4000, &controller, [&controller] { controller.checkForUpdates(false); });
     return app.exec();
 }

@@ -447,19 +447,6 @@ void DashboardPage::fillAttention(bool have)
             ++count;
         }
     }
-    // A newer release of the app (the update check).
-    if (const auto rel = app_->newerRelease(); !rel.tag.isEmpty()) {
-        auto* page = makeButton("Release Page");
-        page->setObjectName("openReleasePage");
-        const QString url = rel.url;
-        connect(page, &QPushButton::clicked, this, [url] { QDesktopServices::openUrl(QUrl(url)); });
-        attention_->addWidget(makeAttentionRow(
-            "refresh", theme::kBlue, QString("A newer version is available: %1").arg(rel.name.isEmpty() ? rel.tag : rel.name),
-            QString("You have %1. The release page has what changed and the download; your builds and settings are "
-                    "kept when you update. Settings → Updates can skip this version.")
-                .arg(qs(fo4mx::update::currentVersion().text())),
-            page));
-    }
     // Rules applied to the scanned load order: masters in the wrong place, plugins that do nothing, patches
     // that overlap, large overwrites.
     if (const auto& recs = app_->recommendations(); !recs.empty()) {

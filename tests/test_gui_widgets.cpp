@@ -1288,36 +1288,6 @@ private slots:
         window_->grab().save(QDir::temp().filePath("fo4mx_diagnostics_page.png"));
     }
 
-    // A newer release found by the update check: the Dashboard says so with its release page, Settings has the
-    // check and Skip This Version, and a skipped (or older) release is not mentioned.
-    void update_check_shows_a_newer_release()
-    {
-        QSettings s;
-        s.setValue("updates/newerTag", "v99.0.0-alpha");
-        s.setValue("updates/newerUrl", "https://example.invalid/release");
-        s.setValue("updates/newerName", "99.0.0 alpha");
-        s.remove("updates/skipped");
-        QCOMPARE(app_->newerRelease().tag, QString("v99.0.0-alpha"));
-        auto* dash = window_->findChild<gui::DashboardPage*>();
-        dash->refresh();
-        QVERIFY(childWithText<QLabel>(dash, "A newer version is available: 99.0.0 alpha"));
-        QVERIFY(dash->findChild<QPushButton*>("openReleasePage"));
-        window_->showPage("Settings");
-        QVERIFY(currentPage()->findChild<QCheckBox*>("checkUpdatesAtStart"));
-        QVERIFY(currentPage()->findChild<QPushButton*>("checkUpdatesNow"));
-        auto* skip = currentPage()->findChild<QPushButton*>("skipRelease");
-        QVERIFY(skip && skip->isEnabled());
-        QTest::mouseClick(skip, Qt::LeftButton);
-        QVERIFY(app_->newerRelease().tag.isEmpty());
-        dash->refresh();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete); // the earlier rows
-        QVERIFY(!childWithText<QLabel>(dash, "A newer version is available: 99.0.0 alpha"));
-        s.setValue("updates/newerTag", "v0.0.1-alpha"); // older than this program: never shown
-        QVERIFY(app_->newerRelease().tag.isEmpty());
-        for (const char* k : {"updates/newerTag", "updates/newerUrl", "updates/newerName", "updates/skipped"})
-            s.remove(k);
-    }
-
     // Diagnostics in a small window: the tool cards go to 2 and then 1 column, the page scrolls, and every
     // card shows its whole description and button.
     void diagnostics_cards_stay_whole_in_a_small_window()

@@ -108,7 +108,7 @@ Keep the original mods installed. Only their plugins are switched off; their mes
 
 [b]Windows SmartScreen:[/b] the download is not code-signed yet, so Windows may say "Windows protected your PC". Choose [b]More info → Run anyway[/b]. Each release on GitHub lists the zip's SHA-256 and carries GitHub's signed build provenance, so you can check the download is the one built from the source.
 
-[b]Updating:[/b] unpack the new version over the old one. The app checks once a day whether a newer version is out (Settings → Updates; only the app's name and version are sent, and it can be turned off). Your settings, your choices in the Conflict Centre and the build cache are kept.
+[b]Updating:[/b] unpack the new version over the old one. Your settings, your choices in the Conflict Centre and the build cache are kept.
 
 [b]Uninstalling:[/b] use [b]Switch Back[/b] on the Compilation page (or re-enable the plugins listed in [i]Multiplexer_DisablePlugins.txt[/i]), remove the output mod, then delete the folder.
 

@@ -20,7 +20,6 @@
 #include "diagnostics/StartupRefs.hpp"
 #include "diagnostics/XEditCheck.hpp"
 #include "engine/CompilationEngine.hpp"
-#include "util/UpdateCheck.hpp"
 #include "vfs/GameInstall.hpp"
 #include "vfs/VirtualFileSystem.hpp"
 #include "assets/AssetIndex.hpp"
@@ -955,38 +954,6 @@ TEST(startup_quest_check_reads_the_console_output)
 }
 
 
-// The update check: release tags read as versions (hotfixes count), the newest published release found in
-// GitHub's list (drafts and other tags ignored), and a newer one named only when it is newer.
-TEST(update_check_compares_release_tags)
-{
-    using namespace fo4mx::update;
-    CHECK(parseTag("v0.5.3-alpha") == (Version{0, 5, 3, 0}));
-    CHECK(parseTag("v0.5.3-alpha-hotfix2") == (Version{0, 5, 3, 2}));
-    CHECK(parseTag("0.10.0") == (Version{0, 10, 0, 0}));
-    CHECK(!parseTag("nightly"));
-    CHECK(!parseTag("v1.2"));
-    CHECK((Version{0, 5, 3, 1}) > (Version{0, 5, 3, 0}));
-    CHECK((Version{0, 10, 0, 0}) > (Version{0, 9, 9, 9}));
-    CHECK_EQ((Version{0, 5, 3, 2}).text(), std::string("0.5.3 hotfix 2"));
-    const std::string list = R"([
-        {"tag_name":"v0.7.0-alpha","name":"Draft","draft":true,"prerelease":true,"html_url":"d"},
-        {"tag_name":"v0.6.0-alpha","name":"0.6.0","draft":false,"prerelease":true,
-         "html_url":"https://github.com/x/y/releases/tag/v0.6.0-alpha","published_at":"2026-12-20T10:00:00Z"},
-        {"tag_name":"v0.5.3-alpha-hotfix1","draft":false,"prerelease":true,"html_url":"h"},
-        {"tag_name":"latest-build","draft":false,"html_url":"n"}])";
-    const auto newest = newestRelease(list);
-    CHECK(newest && newest->tag == "v0.6.0-alpha");
-    CHECK(newest && newest->prerelease && newest->published == "2026-12-20T10:00:00Z");
-    auto r = compare(list, Version{0, 5, 3, 0});
-    CHECK(r.checked && r.newer && r.newer->version == (Version{0, 6, 0, 0}));
-    r = compare(list, Version{0, 6, 0, 0});
-    CHECK(r.checked && !r.newer && r.latest);
-    r = compare("{\"message\":\"Not Found\"}", Version{0, 5, 3, 0});
-    CHECK(!r.checked && !r.error.empty());
-    CHECK(parseTag(FO4MX_VERSION).has_value()); // the program's own version reads as one
-    CHECK(releasesPage().find("/releases") != std::string::npos);
-}
-
 // xEdit: found in Mod Organizer 2's executables list and beside the game, started through MO2's portable
 // instance by its title, and its Check for Errors messages read with the mod behind each output record.
 TEST(xedit_found_started_and_its_check_read)
@@ -1077,6 +1044,33 @@ TEST(xedit_found_started_and_its_check_read)
     CHECK(text.find("From Guns.esp [WEAP:000ABC] GunsRifle") != std::string::npos);
     CHECK(text.find("An override the output makes of another plugin's record.") != std::string::npos);
     CHECK(formatXEditCheck(readXEditCheck("nothing here", map)).find("No \"Check for Errors\"") != std::string::npos);
+}
+
+// The app never goes online (the mod page's rules): no networking API in the sources or the libraries linked.
+TEST(app_has_no_networking_code)
+{
+    const std::filesystem::path root(FO4MX_SOURCE_DIR);
+    std::vector<std::filesystem::path> files{root / "CMakeLists.txt", root / "tests" / "CMakeLists.txt"};
+    for (const char* dir : {"src", "cmake"})
+        for (const auto& e : std::filesystem::recursive_directory_iterator(root / dir))
+            if (e.is_regular_file())
+                files.push_back(e.path());
+    size_t read = 0;
+    for (const auto& file : files) {
+        const auto ext = file.extension();
+        if (ext != ".cpp" && ext != ".hpp" && ext != ".h" && ext != ".txt" && ext != ".cmake")
+            continue;
+        std::ifstream in(file, std::ios::binary);
+        const auto text = fo4mx::toLower(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
+        ++read;
+        for (const char* api : {"winhttp", "wininet", "urlmon", "urldownloadto", "winsock2.h", "curl/curl.h", "libcurl",
+                                "qnetwork", "qtcpsocket", "qt6::network", "sys/socket.h"})
+            if (text.find(api) != std::string::npos) {
+                std::printf("  %s uses %s\n", fo4mx::pathToUtf8(file).c_str(), api);
+                CHECK(false);
+            }
+    }
+    CHECK(read > 100);
 }
 
 // MSVC refuses a single string literal over 16,380 bytes (C2026), which the Linux build never notices: every

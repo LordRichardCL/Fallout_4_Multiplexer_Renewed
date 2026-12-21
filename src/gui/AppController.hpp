@@ -10,7 +10,6 @@
 #include "engine/Pipeline.hpp"
 #include "engine/Recommendations.hpp"
 #include "diagnostics/XEditCheck.hpp"
-#include "util/UpdateCheck.hpp"
 
 #include "engine/RedundantPlugins.hpp"
 
@@ -69,19 +68,6 @@ public:
     };
     ScanSummary scanSummary() const;
     // Whether Scan asks what to read first (saved at once).
-    // The update check (util/UpdateCheck): at start-up, at most once a day, while it is on; Check Now any time.
-    // The newer release found last is kept (shown on the Dashboard until it is skipped or installed).
-    bool checkUpdatesAtStart() const;
-    void setCheckUpdatesAtStart(bool on);
-    void checkForUpdates(bool manual); // in the background: updateChecked follows
-    bool updateCheckRunning() const { return updateRunning_; }
-    const fo4mx::update::Result& lastUpdateCheck() const { return update_; }
-    // The newer release to show: tag, page, name (empty tag: none, or the one shown was skipped).
-    struct NewerRelease {
-        QString tag, url, name;
-    };
-    NewerRelease newerRelease() const;
-    void skipRelease(const QString& tag);
     // xEdit: the path set in Settings (empty: found automatically), and every copy found.
     QString xEditPath() const;
     void setXEditPath(const QString& path);
@@ -321,8 +307,6 @@ signals:
     void logMessage(int level, const QString& text);
     // The settings state was loaded, saved or reset: pages show it again.
     void settingsChanged();
-    // An update check finished (manual: Check Now asked for it).
-    void updateChecked(bool manual);
     // Whether the settings state has changes that are not saved yet.
     void unsavedSettingsChanged(bool unsaved);
 
@@ -358,8 +342,6 @@ private:
     fo4mx::PipelineConfig config_;
     mutable std::map<std::string, quint64> buildBytes_; // finished builds never change: sized once
     mutable std::vector<fo4mx::Recommendation> recommendations_;
-    fo4mx::update::Result update_;
-    bool updateRunning_ = false;
     mutable const void* recommendationsFor_ = nullptr; // the conflict report they were worked out from
     mutable std::vector<fo4mx::RedundantPlugin> redundant_;
     mutable size_t recommendationsGroups_ = 0;

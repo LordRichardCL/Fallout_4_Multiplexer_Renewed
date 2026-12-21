@@ -11,7 +11,6 @@
 #include "engine/OverwrittenChanges.hpp"
 #include "engine/Recommendations.hpp"
 #include "diagnostics/XEditCheck.hpp"
-#include "util/UpdateCheck.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "engine/SwitchBack.hpp"
 #include "util/Version.hpp"
@@ -137,7 +136,6 @@ Usage:
   fo4mx xedit-log [FO4Edit_log.txt] [--formmap Multiplexer_FormMap.tsv]
                                             xEdit's Check for Errors messages counted by kind and plugin,
                                             with the mod behind every output record (exit code 2 on errors)
-  fo4mx update-check                        is there a newer release? (asks GitHub; exit code 2 when there is)
   fo4mx recommend <install>                 what to look at before building: masters that load late
                                             or are missing, plugins that change nothing or whose
                                             changes never win, overlapping patches, large overwrites
@@ -961,23 +959,6 @@ int cmdXEditLog(const Args& a)
     return check.errors.empty() ? 0 : 2;
 }
 
-int cmdUpdateCheck(const Args&)
-{
-    const auto r = update::check();
-    if (!r.checked) {
-        std::printf("This is %s. The check did not work: %s\n", r.current.text().c_str(), r.error.c_str());
-        return 1;
-    }
-    if (r.newer) {
-        std::printf("This is %s. %s is available: %s\n", r.current.text().c_str(), r.newer->tag.c_str(),
-                    r.newer->url.c_str());
-        return 2;
-    }
-    std::printf("This is %s, the newest release%s.\n", r.current.text().c_str(),
-                r.latest ? (" (" + r.latest->tag + ")").c_str() : "");
-    return 0;
-}
-
 // What to look at in the load order before building, from the scan and the conflict analysis.
 int cmdRecommend(const Args& a)
 {
@@ -1719,8 +1700,6 @@ int main(int argc, char** argv)
             return cmdRecommend(a);
         if (a.command == "xedit-log")
             return cmdXEditLog(a);
-        if (a.command == "update-check")
-            return cmdUpdateCheck(a);
         if (a.command == "startup-check")
             return cmdStartupCheck(a);
         if (a.command == "crash-log")

@@ -361,12 +361,6 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
         refreshAll();
         refreshBadges();
     });
-    // A newer release found: the Dashboard says so.
-    connect(app_, &AppController::updateChecked, this, [this] {
-        for (auto* p : pages_)
-            if (auto* d = qobject_cast<DashboardPage*>(p))
-                d->refresh();
-    });
     connect(app_, &AppController::logMessage, this, [this](int level, const QString& text) {
         QString prefix = level >= 4 ? "ERROR " : level == 3 ? "WARN  " : "";
         log_->appendPlainText(QDateTime::currentDateTime().toString("HH:mm:ss  ") + prefix + text);
