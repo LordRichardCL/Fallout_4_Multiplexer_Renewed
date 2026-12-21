@@ -32,6 +32,9 @@ public:
     void reviewFormIdStability(const QString& finding);
     // Every build made with the app (build history), newest first.
     void showBuildHistory();
+    void showTestSteps();
+    // The newest exported build: the one the test steps are for (a newer one starts them over). Its time, or 0.
+    qint64 syncTestBuild();
     explicit CompilationPage(AppController* app, QWidget* parent = nullptr);
     void refresh() override;
 
@@ -96,6 +99,7 @@ private:
     QPushButton* compile_;
     QPushButton* export_;
     QPushButton* ready_ = nullptr;
+    QPushButton* testSteps_ = nullptr;
     QPushButton* allowedBack_ = nullptr;
     QPushButton* history_ = nullptr;
     QPushButton* apply_;

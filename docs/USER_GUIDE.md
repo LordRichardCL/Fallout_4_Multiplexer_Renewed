@@ -54,6 +54,8 @@ Optional overrides: a different `plugins.txt`, a different INI folder, and the s
 
 **Updates.** With *Check for a newer version when the app starts* on (the default), the app asks GitHub once a day for the list of releases and compares the newest with its own version; the Dashboard then says when a newer one is out, with a button to its release page. Nothing about you, your PC or your mods is sent (only the app's name and version), and nothing is downloaded or installed. **Check Now** checks at once; **Skip This Version** stops the Dashboard mentioning that release (a later one is shown again). Windows only. Command line: `fo4mx update-check` (exit code 2 when a newer release is out).
 
+**Settings profiles.** Settings → Profiles keeps named sets of build choices: the Compilation page's options and preset, the plugins never compiled or chosen, allowed back and kept from redirecting, the output rules, and the diagnostics helpers (not the installation or folders, which belong to this PC). **Save As…** saves the current choices under a name, **Use** switches to a profile's (the settings are saved first; the next build uses them, and an Update Build notices what changed), **Export…** and **Import…** write and read a `.json` file to keep or share. An imported file is read only for those settings.
+
 **Saving settings.** The Settings page is where all settings live, but the Compilation and Auto-Merger pages have options too, and each of these pages has a **Save Settings** button. All of them save the same settings, wherever the changes were made. A change is kept as soon as you make it, while you move between pages, and the next Scan, Analyse or Compile uses it. **Save Settings** keeps it after the app is closed. While something is unsaved the button shows a dot (**Save Settings •**). Closing the app with unsaved changes asks whether to save them. A new results database path is used only once saved. Running a task never saves settings for you. Excluding a plugin on the Plugins page is saved at once, without saving anything else.
 
 ## 3. Scan
@@ -255,6 +257,8 @@ Open **Compilation**:
 Press **Compile**. Everything happens in memory and is then validated. The **Validation** page lists every finding. Errors block export. [Reading the Validation page](#reading-the-validation-page) explains its checks.
 
 ## 6. Export and switch over
+
+**Test Steps…** (beside Ready to Test?) is the testing guide as a checklist for the build you exported last: export, Ready to Test?, Apply to Game, play a session, read the Last Session Summary, then keep the build or Switch Back. The app ticks what it sees happen (Ready to Test? with nothing marked ✗, Apply, the game closing after Apply, the summary read after that, Switch Back); **Do Next Step** opens the next one, and any step can be ticked by hand. The list is kept until you export a newer build, and **Start Over** clears it.
 
 **Ready to Test?** (beside Apply to Game) checks, before you switch over, what the [testing guide](TESTING_GUIDE.md) asks for:
 - validation found no errors;
@@ -648,6 +652,8 @@ Every compile checks the outputs before anything is written. The **Validation** 
 - **Warning** is worth reading before you play.
 - **Info** only explains something.
 
+Above the list, the findings are grouped by what to do: **Fix before playing** (errors), **Check in game** (warnings, with what to look for for the most common checks, such as visiting a cell or loading your newest save) and **Nothing to do** (information). The panel under the list says the same for the row selected.
+
 The chips filter by severity; the search box matches the check, plugin, FormID and message. Select a row to read all of it, with its likely cause, in the panel underneath. **Copy** and **Save…** take the rows shown.
 
 The checks you are most likely to see:
@@ -793,6 +799,10 @@ Logs are in `Documents\My Games\Fallout4\F4SE\MultiplexerDiagnosticRecorder` (th
 **Diagnostics → Last Session Summary** reads every log the last game session left and lists what they point at on one page, each with the Diagnostics button that reads that log in full: whether it crashed (and where), Dump Diver's findings, hangs and refused saves from the Load Monitor, F4SE plugins that did not load, scripts calling functions no loaded F4SE plugin provides or filling the Papyrus log, and the Diagnostic Recorder's warnings. The session starts at the Papyrus log's first line (else the Load Monitor's *Started:* line); a crash log, Load Monitor log or Recorder log written before that belongs to an earlier session and is listed under *Left out*. Dump Diver, the Load Monitor and the Diagnostic Recorder are optional: one that is not installed is simply not mentioned. With the load order scanned it also names installed F4SE DLLs that F4SE did not see, and mods whose plugin is on while their DLL is gone. Each summary's key facts are kept (`Multiplexer Session History.tsv` beside the app's data, the newest 30 sessions), and the next summary says what changed since: a crash or not, F4SE plugins loading again or no longer, scripts calling missing functions, Papyrus errors and log size, the time to the main menu, hangs and refused saves. While the app is open, it offers the summary 30 seconds after the game closes (this replaces the Load Monitor's own offer); untick *Offer this when the game closes* in the summary, or press *Don't Ask Again*, to stop it. The support bundle includes it as `last session.txt`. Command line: `fo4mx last-session [--load-monitor-log FILE] [--history FILE|none]` (no scan needed).
 
 When a crash is in Windows, Direct3D or the graphics driver (`dxgi.dll`, `nvwgf2umx.dll`, ...) and Dump Diver is not installed, Read Crash Log, `fo4mx crash-log` and the summary suggest it: a crash logger names no mod there, and Dump Diver's every-thread stacks can. Only a suggestion; nothing else changes without it.
+
+### The same crash keeps happening: Crash Search
+
+**Diagnostics → Crash Search…** finds the plugin behind a crash you can repeat, by halves. It starts with the plugins your latest build brought in or changed (edit the list, one per line), says which half to switch off for the next session, and narrows it down from **It Crashed** or **No Crash** after each one: about five sessions find one plugin among thirty. Each step lists the plugins that need one being switched off, to switch off with it. The search is kept between app starts (`Multiplexer Crash Bisect.txt`) until **Finish**. Play these sessions on a test save or a new game, not your main save, and switch everything back on at the end.
 
 ### Load Monitor (slow loads and hangs)
 

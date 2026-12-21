@@ -1,4 +1,5 @@
 #include "AppController.hpp"
+#include "SettingsProfiles.hpp"
 #include <QFileInfo>
 #include <set>
 #include "engine/SwitchBack.hpp"
@@ -507,6 +508,26 @@ void AppController::saveSettings()
     }
     setUnsaved(false);
     emit settingsChanged();
+}
+
+bool AppController::applyProfile(const QString& name, QString* message)
+{
+    if (busy_) {
+        *message = "Wait for the task to finish first.";
+        return false;
+    }
+    saveSettings(); // what was being edited is kept; the profile then replaces the build choices
+    if (!gui::profiles::load(name)) {
+        *message = "There is no profile named " + name + ".";
+        return false;
+    }
+    loadSettings();
+    if (pipeline_)
+        ensurePipeline(false);
+    emit settingsChanged();
+    *message = "The build choices are now those of " + name + ". The next build uses them; an Update Build "
+               "notices what changed.";
+    return true;
 }
 
 QStringList AppController::excludedPlugins() const

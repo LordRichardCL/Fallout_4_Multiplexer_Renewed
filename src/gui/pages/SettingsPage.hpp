@@ -38,6 +38,7 @@ private:
     QComboBox* language_;
     QComboBox* runtime_;
     QComboBox* pluginChoice_;
+    QComboBox* profiles_ = nullptr;
     QPlainTextEdit* excluded_;
     QCheckBox* creationClub_;
     QCheckBox* allTypes_;

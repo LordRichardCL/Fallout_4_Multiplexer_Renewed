@@ -11,6 +11,18 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Crash Search: the plugin behind a crash that keeps happening, by halves.** Diagnostics → *Crash Search…* starts from the plugins the latest build brought in or changed (editable), says which half to switch off next (with the plugins that need them), and narrows the list after each session from *It Crashed* / *No Crash*; it is kept between app starts until finished.
+  *Tested:* a new check (eight plugins, the culprit found in three sessions; duplicates dropped; dependents listed; the search written, read back and removed; suspects from a build history entry) and a GUI check that the button is there. The dialog itself is not driven by a test. **Not yet used on a real crash.**
+
+- **Test Steps: the testing guide as a checklist.** Compilation → *Test Steps…* lists export, Ready to Test?, Apply, play, Last Session Summary, keep or Switch Back, ticks what the app sees happen, and remembers progress per exported build.
+  *Tested:* a new check of the steps and progress line, and a GUI check opening the list and ticking a step by hand (the steps before it ticked, the next action offered, the tick kept). The automatic ticks after Apply and the game closing are not covered by a test.
+
+- **Settings profiles.** Settings → *Profiles*: save the build choices under a name, switch between them, export and import them as `.json`. The installation and folders are not part of a profile.
+  *Tested:* a GUI check: a profile saved (name cleaned), the settings changed, the profile used and the choices back, exported and imported under another name, the installation left out, a missing profile and a missing file refused.
+
+- **Validation in plain language.** The Validation page groups findings as *Fix before playing*, *Check in game* (with what to look for) and *Nothing to do*, and the selected row says what to do.
+  *Tested:* a new check of the grouping and hints, and a GUI check of the panel and the row's line.
+
 - **Move precombined new cells (stage PC2, experimental, off by default).** A plugin adding a new interior cell with precombined meshes or previs data could only stay in the load order. With *Move precombined new cells* on (Compilation → Compile more plugins; CLI `--move-precombined-cells`), the cell compiles when its files can move exactly: each mesh is copied under the output's name and the cell's new FormID with the FormID in its string table renamed (same size, read back), the previs file is translated into the output's numbering, and the copies are written loose and listed in `Multiplexer_Precombined.tsv` (removed by a later export that no longer makes them). Validation lists each under *Precombined Cell Moved*. "Clean" precombines, exterior cells, a missing mesh, a mesh not naming the cell, another cell's previs file and light outputs keep the plugin out as before. Your build of 28 November had 142 such cells (24 of the 28 plugins kept out for their cells), mostly small interiors; TheZone and Misery Island are exterior and stay.
   *Tested:* a new pipeline check (a cell with a mesh and a previs file moved, the mesh renamed and the previs translated, exported with its manifest; a cell whose mesh is missing staying), a rename check (size and case kept, a mesh not naming the cell refused, junk refused); full core and GUI suites. **Not yet built on a real load order or walked through in game: keep it off for normal play until a moved cell has been checked in game.**
 

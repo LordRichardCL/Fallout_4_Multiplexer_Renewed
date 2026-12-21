@@ -7,6 +7,7 @@
 #include "MainWindow.hpp"
 #include "SetupDialog.hpp"
 #include "pages/SettingsPage.hpp"
+#include "SettingsProfiles.hpp"
 #include "widgets/LoadTimeline.hpp"
 #include "pages/DiagnosticsPage.hpp"
 #include "pages/ConflictsPage.hpp"
@@ -467,6 +468,25 @@ private slots:
         QVERIFY(childWithText<QPushButton>(comp, "Ready to Test?")->isEnabled());
         QVERIFY(childWithText<QPushButton>(comp, "Apply to Game…")->isEnabled());
         QVERIFY(!childWithText<QPushButton>(comp, "Export")->isEnabled());
+
+        // The test steps: ticking a later step by hand ticks the ones before it, and they are kept.
+        QSettings().remove("testSession");
+        bool seen = false;
+        whenOpen([&](QWidget* w) {
+            seen = w->objectName() == "testStepsDialog";
+            auto ticks = w->findChildren<QCheckBox*>();
+            QCOMPARE(ticks.size(), qsizetype(6));
+            ticks[3]->setChecked(true); // played
+            QApplication::processEvents();
+            for (auto* b : w->findChildren<QPushButton*>())
+                if (b->objectName() == "testStepsNext")
+                    QCOMPARE(b->text(), QString("Read Summary"));
+            static_cast<QDialog*>(w)->accept();
+        });
+        comp->findChild<QPushButton*>("testSteps")->click();
+        QVERIFY(seen);
+        QVERIFY(QSettings().value("testSession/play").toBool());
+        QSettings().remove("testSession");
         QSettings().remove("builds");
     }
 
@@ -1139,6 +1159,9 @@ private slots:
         auto* details = page->findChild<QTextBrowser*>();
         QVERIFY(details);
         QVERIFY(details->toHtml().contains("Show the cell's precombined meshes and previs file in Assets"));
+        QVERIFY(details->toPlainText().contains("Nothing to do: For your information"));
+        auto* actions = page->findChild<QLabel*>("validationActions");
+        QVERIFY(actions && actions->isVisibleTo(page) && actions->text().contains("Nothing to do: 1"));
         emit details->anchorClicked(QUrl("assets:" + QString::fromUtf8(QUrl::toPercentEncoding("ModN.esp\\00000801"))));
         auto* assets = qobject_cast<gui::AssetsPage*>(currentPage());
         QVERIFY(assets);
@@ -1186,6 +1209,7 @@ private slots:
         // The Load Monitor: its log reader, its status and its package.
         QVERIFY(currentPage()->findChild<QPushButton*>("readLoadMonitorLog"));
         QVERIFY(currentPage()->findChild<QPushButton*>("lastSessionSummary"));
+        QVERIFY(currentPage()->findChild<QPushButton*>("crashSearch"));
         QVERIFY(currentPage()->findChild<QPushButton*>("prepareLoadMonitor"));
         QVERIFY(currentPage()->findChild<QPushButton*>("compareLoadMonitorSessions"));
         QVERIFY(currentPage()->findChild<QPushButton*>("removeOldLoadMonitors"));
@@ -1309,6 +1333,38 @@ private slots:
     }
 
     // Text size: the sizes in a style sheet scale, and Settings stores the choice (shown after a restart).
+    // A settings profile keeps the build choices: using it brings them back; export and import keep them too.
+    void settings_profiles_keep_build_choices()
+    {
+        auto* settings = window_->findChild<gui::SettingsPage*>();
+        QVERIFY(settings && settings->findChild<QComboBox*>("settingsProfiles"));
+        QSettings().remove("profiles");
+        QSettings().setValue("compile/movePrecombinedCells", true);
+        QSettings().setValue("compile/rules", QStringList{"A*.esp=2"});
+        app_->loadSettings();
+        QVERIFY(gui::profiles::save(" Testing/One "));
+        QCOMPARE(gui::profiles::names(), QStringList{"Testing-One"});
+        QSettings().setValue("compile/movePrecombinedCells", false);
+        QSettings().remove("compile/rules");
+        app_->loadSettings();
+        QVERIFY(!app_->config().compile.movePrecombinedCells);
+        QString msg;
+        QVERIFY(app_->applyProfile("Testing-One", &msg));
+        QVERIFY(app_->config().compile.movePrecombinedCells);
+        QCOMPARE(app_->config().compile.rules.size(), size_t(1));
+        const QString file = dir_.filePath("profile.json");
+        QVERIFY(gui::profiles::exportTo("Testing-One", file, &msg));
+        QCOMPARE(gui::profiles::importFrom(file, &msg, "Copy"), QString("Copy"));
+        QCOMPARE(QSettings().value("profiles/Copy/compile/rules").toStringList(), QStringList{"A*.esp=2"});
+        QVERIFY(!QSettings().contains("profiles/Copy/install/gamePath"));
+        QVERIFY(!gui::profiles::load("Missing"));
+        QVERIFY(gui::profiles::importFrom(dir_.filePath("none.json"), &msg).isEmpty());
+        QSettings().remove("profiles");
+        QSettings().remove("compile/movePrecombinedCells");
+        QSettings().remove("compile/rules");
+        app_->loadSettings();
+    }
+
     void text_size_scales_the_style_sheet()
     {
         QCOMPARE(gui::theme::scaled("QWidget { font-size: 10pt; } #T { font-size:12.5pt; }", 1.3),

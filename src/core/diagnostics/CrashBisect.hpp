@@ -1,0 +1,45 @@
+#pragma once
+
+#include <filesystem>
+#include <map>
+#include <string>
+#include <vector>
+
+namespace fo4mx {
+struct BuildHistoryEntry;
+}
+
+namespace fo4mx::diagnostics {
+
+// Finding the plugin behind a crash that repeats, by halves: each test session switches off half of the
+// plugins still suspected. If the game still crashes, the culprit is in the half left on; if not, in the half
+// switched off. About log2(n) sessions find one plugin among n (5 for 30). It only says what to switch off;
+// the load order is changed by the user, in the mod manager.
+struct CrashBisect {
+    std::vector<std::string> candidates; // still suspected
+    std::vector<std::string> off;        // to switch off for the next session (a half of the candidates)
+    std::vector<std::string> history;    // one line per session recorded
+    int round = 0;
+    bool active() const { return !candidates.empty(); }
+    bool found() const { return candidates.size() == 1; }
+};
+
+// Starts with `suspects` (duplicates and empty names dropped, order kept).
+CrashBisect startCrashBisect(const std::vector<std::string>& suspects);
+// The session's result with `off` switched off: whether the game still crashed.
+void recordCrashBisect(CrashBisect& b, bool crashed);
+// What to do next, in plain words. `dependents`: plugin (lowercase) -> the plugins that list it as a master, to
+// switch off with it (a plugin cannot load without its masters).
+std::string formatCrashBisect(const CrashBisect& b,
+                              const std::map<std::string, std::vector<std::string>>& dependents = {});
+
+// The plugins the build before a crash brought in or changed (added, updated, newly compiled, returned), from
+// the build history: the usual suspects.
+std::vector<std::string> crashBisectSuspects(const BuildHistoryEntry& build);
+
+// Kept between sessions in a small text file.
+std::filesystem::path defaultCrashBisectFile(); // <app data>\Multiplexer Crash Bisect.txt
+CrashBisect readCrashBisect(const std::filesystem::path& file);
+void writeCrashBisect(const std::filesystem::path& file, const CrashBisect& b); // an empty one removes the file
+
+} // namespace fo4mx::diagnostics

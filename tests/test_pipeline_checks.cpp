@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "assets/AssetPreview.hpp"
 #include "engine/PrevisCheck.hpp"
+#include "engine/ValidationActions.hpp"
 
 using namespace fo4mx;
 using namespace fo4mx::fixtures;
@@ -1836,4 +1837,23 @@ TEST(recommendations_name_load_order_problems_and_overwrites)
     CHECK(text.find("[FIX] Later.esp loads after Needs.esp") != std::string::npos);
     CHECK(text.find("What to do: Move Later.esp above Needs.esp") != std::string::npos);
     CHECK(formatRecommendations({}).find("No recommendations") != std::string::npos);
+}
+
+TEST(validation_findings_group_by_what_to_do)
+{
+    const auto groups = fo4mx::groupValidationByAction({{"Error", "Missing Masters", 2},
+                                                        {"Warning", "Cell Configuration", 1},
+                                                        {"Warning", "Missing References", 5},
+                                                        {"Info", "Identical", 9},
+                                                        {"Error", "Missing Masters", 1}});
+    CHECK_EQ(groups.size(), size_t(3));
+    CHECK_EQ(std::string(fo4mx::validationActionName(groups[0].action)), std::string("Fix before playing"));
+    CHECK_EQ(groups[0].findings, size_t(3));
+    CHECK_EQ(groups[0].categories.size(), size_t(1));
+    CHECK_EQ(groups[1].findings, size_t(6));
+    CHECK_EQ(groups[1].categories[0].name, std::string("Missing References")); // the most findings first
+    CHECK(groups[1].categories[0].hint.find("Visit") == 0);
+    CHECK(groups[1].categories[1].hint.find("lighting") != std::string::npos);
+    CHECK_EQ(groups[2].findings, size_t(9));
+    CHECK(fo4mx::validationActionHint("Warning", "Something New").find("watch for it in game") != std::string::npos);
 }

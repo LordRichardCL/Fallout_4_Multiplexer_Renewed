@@ -33,6 +33,8 @@ add_library(fo4mx_core STATIC
     diagnostics/DiagHelpers.cpp
     diagnostics/DumpDiver.cpp
     diagnostics/LastSession.cpp
+    diagnostics/CrashBisect.cpp
+    diagnostics/TestSession.cpp
     util/Compression.cpp
     util/Zip.cpp
     util/IniFile.cpp
@@ -127,6 +129,7 @@ add_library(fo4mx_core STATIC
     engine/ReferenceScanner.cpp
     engine/Session.cpp
     engine/ValidationEngine.cpp
+    engine/ValidationActions.cpp
     engine/VortexSupport.cpp
     db/Database.cpp
     db/DatabaseWriter.cpp

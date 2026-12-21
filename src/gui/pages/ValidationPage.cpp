@@ -3,6 +3,9 @@
 #include <QUrl>
 
 #include "Format.hpp"
+#include "engine/ValidationActions.hpp"
+#include <QLabel>
+#include <QSqlQuery>
 #include "Theme.hpp"
 #include "models/SqlModel.hpp"
 #include "widgets/Widgets.hpp"
@@ -54,6 +57,13 @@ ValidationPage::ValidationPage(AppController* app, QWidget* parent) : Page(app, 
     l->addLayout(cards);
     bar_ = new StackedBar;
     l->addWidget(bar_);
+    // What to do, in plain language: the findings by action, with the most common checks in each.
+    actions_ = new QLabel;
+    actions_->setObjectName("validationActions");
+    actions_->setWordWrap(true);
+    actions_->setTextFormat(Qt::RichText);
+    actions_->hide();
+    l->addWidget(actions_);
 
     auto* filterRow = new QHBoxLayout;
     chips_ = new FilterChips({"All", "Errors", "Warnings", "Info", "Definitions"});
@@ -101,10 +111,15 @@ ValidationPage::ValidationPage(AppController* app, QWidget* parent) : Page(app, 
         if (i.row() < 0)
             return;
         auto v = [&](int c) { return model_->value(i.row(), c).toString().toHtmlEscaped(); };
-        QString html = QString("<p><b>%1 · %2</b>%3</p><p>%4</p><p><b>Likely cause:</b> %5</p>")
+        const std::string severity = model_->value(i.row(), 0).toString().toStdString();
+        const std::string category = model_->value(i.row(), 1).toString().toStdString();
+        QString html = QString("<p><b>%1 · %2</b>%3</p><p>%4</p><p><b>Likely cause:</b> %5</p><p><b>%6:</b> %7</p>")
                            .arg(v(0), v(1),
                                 v(4).isEmpty() ? QString() : " · " + v(4) + (v(5).isEmpty() ? QString() : " " + v(5)),
-                                v(2), v(3).isEmpty() ? "—" : v(3));
+                                v(2), v(3).isEmpty() ? "—" : v(3),
+                                fo4mx::validationActionName(fo4mx::validationAction(severity, category)),
+                                QString::fromStdString(fo4mx::validationActionHint(severity, category))
+                                    .toHtmlEscaped());
         // A cell's precombined meshes and previs file: vis\<plugin>\<00 + object ID>.uvd and
         // meshes\precombined\<plugin>\<00 + object ID>_<mesh>_OC.nif (no plugin folder for Fallout4.esm).
         const QString check = model_->value(i.row(), 1).toString();
@@ -148,6 +163,39 @@ void ValidationPage::refresh()
     bar_->setSegments({{"Passed", double(passed), theme::kGreen},
                        {"Warnings", double(warnings), theme::kYellow},
                        {"Errors", double(errors), theme::kRed}});
+    std::vector<fo4mx::ValidationCount> counts;
+    {
+        QSqlDatabase db = app_->readDb();
+        QSqlQuery q(db);
+        if (db.isOpen() && q.exec("SELECT severity, category, COUNT(*) FROM ValidationResults WHERE stage <> "
+                                  "'definitions' GROUP BY severity, category"))
+            while (q.next())
+                counts.push_back({q.value(0).toString().toStdString(), q.value(1).toString().toStdString(),
+                                  static_cast<size_t>(q.value(2).toLongLong())});
+    }
+    QString html;
+    const char* colours[] = {"#ff6b6b", "#f2c94c", "#8a93a6"};
+    for (const auto& g : fo4mx::groupValidationByAction(counts)) {
+        const int i = static_cast<int>(g.action);
+        html += QString("<p style='margin:2px 0'><b style='color:%1'>%2: %3</b>")
+                    .arg(colours[i], fo4mx::validationActionName(g.action), formatCount(qint64(g.findings)));
+        if (g.action == fo4mx::ValidationAction::NothingToDo || g.categories.empty()) {
+            html += "</p>";
+            continue;
+        }
+        html += "<br>";
+        QStringList lines;
+        for (size_t c = 0; c < g.categories.size() && c < 4; ++c)
+            lines << QString("%1 (%2): %3")
+                         .arg(QString::fromStdString(g.categories[c].name).toHtmlEscaped(),
+                              formatCount(qint64(g.categories[c].findings)),
+                              QString::fromStdString(g.categories[c].hint).toHtmlEscaped());
+        if (g.categories.size() > 4)
+            lines << QString("and %1 more kinds: select a row for what to do.").arg(g.categories.size() - 4);
+        html += lines.join("<br>") + "</p>";
+    }
+    actions_->setText(html);
+    actions_->setVisible(!counts.empty());
     reload();
 }
 

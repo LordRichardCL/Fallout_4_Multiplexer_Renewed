@@ -1,4 +1,6 @@
 #include "pages/CompilationPage.hpp"
+#include "TestSessionState.hpp"
+#include "diagnostics/TestSession.hpp"
 
 #include "diagnostics/LoadMonitorLog.hpp"
 #include <QSettings>
@@ -38,6 +40,8 @@
 #include <QPlainTextEdit>
 #include <QProgressBar>
 #include <QDateTime>
+#include <functional>
+#include <QGridLayout>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -674,6 +678,11 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     ready_->setIcon(lineIcon("validation", theme::kText, 15));
     ready_->setToolTip("Before Apply to Game: checks what the testing guide asks for (no validation errors, "
                        "exported, plugin slots, your newest save, F4SE and a crash logger) and says what is left.");
+    testSteps_ = makeButton("Test Steps…");
+    testSteps_->setObjectName("testSteps");
+    testSteps_->setToolTip("The testing guide as a checklist: export, Ready to Test?, Apply, play, read the Last "
+                           "Session Summary, then keep the build or Switch Back. Remembers how far you got.");
+    connect(testSteps_, &QPushButton::clicked, this, &CompilationPage::showTestSteps);
     allowedBack_ = makeButton("Allowed Back…");
     allowedBack_->setToolTip("The plugins your last build compiled that you allowed back into the load order, with "
                              "the records saves made with that build lose for each. Untick one to stop allowing it.");
@@ -683,7 +692,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     history_->setToolTip("Every build made with this app, newest first: exported or stopped, what it read and "
                          "compiled, and what changed against the build before it");
     connect(history_, &QPushButton::clicked, this, &CompilationPage::showBuildHistory);
-    for (auto* b : {saveSettings, openFolder_, history_, allowedBack_, export_, switchBack_, ready_, apply_, compile_})
+    for (auto* b : {saveSettings, openFolder_, history_, allowedBack_, export_, switchBack_, testSteps_, ready_, apply_,
+                    compile_})
         bh->addWidget(b);
     connect(ready_, &QPushButton::clicked, this, [this] {
         if (needsScanFirst(ready_, "Ready to Test?"))
@@ -692,6 +702,10 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         if (!p)
             return;
         const auto r = p->readiness(fo4mx::diagnostics::newestSave());
+        if (r.ready()) {
+            syncTestBuild();
+            test_session::mark("ready");
+        }
         using S = fo4mx::Pipeline::ReadinessItem::State;
         QString html = theme::scaled("<p style='font-size:12pt'><b>%1</b></p><table cellspacing='0' cellpadding='5'>")
                            .arg(r.ready() ? "Ready to test." : "Not ready yet: fix what is marked ✗ first.");
@@ -738,6 +752,10 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         if (QMessageBox::question(this, "Switch back", text + "\n\nSwitch back now?") != QMessageBox::Yes)
             return;
         const bool ok = app_->switchBack(&msg);
+        if (ok) {
+            test_session::mark("decide");
+            test_session::mark("kept", false);
+        }
         if (ok)
             QMessageBox::information(this, "Switch back", msg);
         else
@@ -976,6 +994,13 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                 return;
         }
         bool ok = app_->applyToProfile(choice, &msg);
+        if (ok) {
+            syncTestBuild();
+            test_session::mark("apply");
+            test_session::mark("play", false); // a session played after this Apply counts, not one before it
+            test_session::mark("summary", false);
+            test_session::mark("decide", false);
+        }
         if (ok)
             QMessageBox::information(this, "Apply to Game", msg);
         else
@@ -2221,6 +2246,139 @@ void CompilationPage::showTrace(const QModelIndex& index)
                                                                          "meshes, materials or textures.</p>")
                                                               : assets);
     trace_->setHtml(html);
+}
+
+qint64 CompilationPage::syncTestBuild()
+{
+    qint64 build = 0;
+    for (const auto& e : fo4mx::build_history::read(historyFile())) // newest first
+        if (e.outcome == "exported") {
+            build = static_cast<qint64>(e.time);
+            break;
+        }
+    test_session::useBuild(build);
+    return build;
+}
+
+void CompilationPage::showTestSteps()
+{
+    QDialog dlg(this);
+    dlg.setObjectName("testStepsDialog");
+    dlg.setWindowTitle("Test steps");
+    dlg.resize(760, 520);
+    auto* l = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel;
+    intro->setWordWrap(true);
+    intro->setTextFormat(Qt::RichText);
+    l->addWidget(intro);
+    auto* list = new QWidget;
+    auto* grid = new QGridLayout(list);
+    grid->setColumnStretch(1, 1);
+    l->addWidget(list);
+    l->addStretch();
+    auto* buttons = new QHBoxLayout;
+    auto* next = makeButton("Do Next Step", nullptr, "check");
+    next->setObjectName("testStepsNext");
+    auto* keep = makeButton("Keep This Build");
+    auto* restart = makeButton("Start Over");
+    restart->setToolTip("Forget the steps ticked for this build.");
+    auto* close = makeButton("Close");
+    buttons->addWidget(restart);
+    buttons->addStretch();
+    for (auto* b : {keep, next, close})
+        buttons->addWidget(b);
+    l->addLayout(buttons);
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+
+    std::string current;
+    std::function<void()> fill;
+    fill = [&, this] {
+        const qint64 build = syncTestBuild();
+        updateButtons();
+        fo4mx::diagnostics::TestSessionFacts f;
+        f.build = build;
+        f.exported = build != 0;
+        f.ready = test_session::done("ready");
+        f.applied = test_session::done("apply") || app_->canSwitchBack();
+        f.played = test_session::done("play");
+        f.summaryRead = test_session::done("summary");
+        f.decided = test_session::done("decide");
+        f.keptBuild = test_session::done("kept");
+        const auto steps = fo4mx::diagnostics::testSessionSteps(f);
+        while (auto* item = grid->takeAt(0)) {
+            delete item->widget();
+            delete item;
+        }
+        current.clear();
+        int row = 0;
+        for (const auto& s : steps) {
+            auto* tick = new QCheckBox;
+            tick->setChecked(s.done);
+            tick->setToolTip("Tick a step done by hand (for one done before this app was watching).");
+            const std::string id = s.id;
+            connect(tick, &QCheckBox::toggled, &dlg, [&, id](bool on) {
+                test_session::mark(id.c_str(), on);
+                if (id == "decide" && on)
+                    test_session::mark("kept");
+                QTimer::singleShot(0, &dlg, fill);
+            });
+            auto* text = new QLabel(QString("<b>%1%2</b><br>%3")
+                                        .arg(s.current ? "→ " : "", QString::fromStdString(s.title).toHtmlEscaped(),
+                                             QString::fromStdString(s.detail).toHtmlEscaped()));
+            text->setWordWrap(true);
+            text->setTextFormat(Qt::RichText);
+            if (s.done)
+                text->setStyleSheet("color:#8a93a6;");
+            grid->addWidget(tick, row, 0, Qt::AlignTop);
+            grid->addWidget(text, row++, 1);
+            if (s.current)
+                current = s.id;
+        }
+        intro->setText(
+            QString("<p>The testing guide, step by step. %1</p><p>Steps the app sees happen are ticked for you; "
+                    "the list is kept for this build and starts over with the next one you export.</p>")
+                .arg(QString::fromStdString(fo4mx::diagnostics::testSessionProgress(steps)).toHtmlEscaped() + "."));
+        const QMap<QString, QString> label = {{"export", "Compile"},          {"ready", "Ready to Test?"},
+                                              {"apply", "Apply to Game"},    {"play", "I Have Played"},
+                                              {"summary", "Read Summary"},   {"decide", "Switch Back…"}};
+        next->setVisible(!current.empty());
+        next->setText(label.value(QString::fromStdString(current), "Do Next Step"));
+        keep->setVisible(current == "decide");
+    };
+    connect(next, &QPushButton::clicked, &dlg, [&, this] {
+        const std::string step = current;
+        if (step == "export") {
+            dlg.accept();
+            (export_->isEnabled() ? export_ : compile_)->click();
+            return;
+        }
+        if (step == "ready")
+            ready_->click();
+        else if (step == "apply") {
+            dlg.accept();
+            apply_->click();
+            return;
+        } else if (step == "play")
+            test_session::mark("play");
+        else if (step == "summary") {
+            dlg.accept();
+            emit app_->lastSessionRequested();
+            return;
+        } else if (step == "decide")
+            switchBack_->click();
+        fill();
+    });
+    connect(keep, &QPushButton::clicked, &dlg, [&] {
+        test_session::mark("decide");
+        test_session::mark("kept");
+        fill();
+    });
+    connect(restart, &QPushButton::clicked, &dlg, [&] {
+        QSettings().remove("testSession");
+        fill();
+    });
+    fill();
+    dlg.exec();
 }
 
 } // namespace gui

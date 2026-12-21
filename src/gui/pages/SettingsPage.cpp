@@ -1,4 +1,5 @@
 #include "pages/SettingsPage.hpp"
+#include "SettingsProfiles.hpp"
 
 #include "Format.hpp"
 #include "SetupDialog.hpp"
@@ -233,6 +234,98 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
                                 "merged. With this on it does the same for the other types too, so you can read their "
                                 "differences.",
                                 {allTypes_}));
+
+    QVBoxLayout* pl = nullptr;
+    l->addWidget(makeSectionCard("settings", "Profiles", &pl));
+    {
+        profiles_ = new QComboBox;
+        profiles_->setObjectName("settingsProfiles");
+        profiles_->setMinimumWidth(220);
+        auto* saveAs = makeButton("Save As…");
+        saveAs->setObjectName("profileSaveAs");
+        auto* use = makeButton("Use", nullptr, "check");
+        use->setObjectName("profileUse");
+        auto* del = makeButton("Delete");
+        auto* exportBtn = makeButton("Export…");
+        auto* importBtn = makeButton("Import…");
+        pl->addWidget(makeOptionRow(
+            "Settings profiles", "Named sets of build choices, to switch between or share.",
+            "A profile keeps the build choices: the Compilation page's options and preset, the plugins never compiled "
+            "or chosen, allowed back and kept from redirecting, the rules, and the diagnostics helpers. Not the "
+            "installation or the folders, which belong to this PC. Use one to switch, for example, between a Safest "
+            "set for a new game and an Advanced one for testing; Export writes a .json file to share or keep.",
+            {profiles_, use, saveAs, del, exportBtn, importBtn}));
+        auto refill = [this](const QString& select = {}) {
+            profiles_->clear();
+            profiles_->addItems(profiles::names());
+            if (!select.isEmpty())
+                profiles_->setCurrentText(select);
+        };
+        refill();
+        auto chosen = [this] { return profiles_->currentText(); };
+        auto none = [this] {
+            QMessageBox::information(this, "Settings profiles", "Save a profile first (Save As…).");
+        };
+        connect(saveAs, &QPushButton::clicked, this, [this, refill] {
+            bool ok = false;
+            const QString name = profiles::cleanName(QInputDialog::getText(
+                this, "Save settings profile", "Name for the current build choices:", QLineEdit::Normal,
+                profiles_->currentText(), &ok));
+            if (!ok || name.isEmpty())
+                return;
+            if (profiles::names().contains(name) &&
+                QMessageBox::question(this, "Save settings profile", "Replace the profile " + name + "?") !=
+                    QMessageBox::Yes)
+                return;
+            app_->saveSettings();
+            profiles::save(name);
+            refill(name);
+        });
+        connect(use, &QPushButton::clicked, this, [this, chosen, none, refill] {
+            if (chosen().isEmpty())
+                return none();
+            const QString name = chosen();
+            QString msg;
+            if (app_->applyProfile(name, &msg)) {
+                refill(name);
+                QMessageBox::information(this, "Settings profiles", msg);
+            } else
+                QMessageBox::warning(this, "Settings profiles", msg);
+        });
+        connect(del, &QPushButton::clicked, this, [this, chosen, none, refill] {
+            if (chosen().isEmpty())
+                return none();
+            if (QMessageBox::question(this, "Settings profiles", "Delete the profile " + chosen() + "?") ==
+                QMessageBox::Yes) {
+                profiles::remove(chosen());
+                refill();
+            }
+        });
+        connect(exportBtn, &QPushButton::clicked, this, [this, chosen, none] {
+            if (chosen().isEmpty())
+                return none();
+            const QString file = QFileDialog::getSaveFileName(this, "Export settings profile",
+                                                              chosen() + ".json", "Settings profile (*.json)");
+            QString error;
+            if (!file.isEmpty() && !profiles::exportTo(chosen(), file, &error))
+                QMessageBox::warning(this, "Settings profiles", error);
+        });
+        connect(importBtn, &QPushButton::clicked, this, [this, refill] {
+            const QString file =
+                QFileDialog::getOpenFileName(this, "Import settings profile", {}, "Settings profile (*.json)");
+            if (file.isEmpty())
+                return;
+            QString error;
+            const QString name = profiles::importFrom(file, &error);
+            if (name.isEmpty())
+                QMessageBox::warning(this, "Settings profiles", error);
+            else {
+                refill(name);
+                QMessageBox::information(this, "Settings profiles",
+                                         "Imported " + name + ". Use it to switch the build choices to it.");
+            }
+        });
+    }
 
     QVBoxLayout* sl = nullptr;
     l->addWidget(makeSectionCard("scan", "Scan", &sl));

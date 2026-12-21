@@ -46,6 +46,8 @@ public:
     void loadSettings();
     // Persists the whole settings state (QSettings) and applies it to the pipeline.
     void saveSettings();
+    // Saves the settings, then switches the build choices to the named profile's (the installation is kept).
+    bool applyProfile(const QString& name, QString* message);
     // A page changed the settings state without saving it: marks it unsaved.
     void settingsEdited();
     bool hasUnsavedSettings() const { return unsaved_; }
@@ -305,6 +307,8 @@ signals:
     void applyRequested();
     // The Dashboard's Review for plugins allowed back: the Compilation page opens its list.
     void allowedBackReviewRequested();
+    // The test steps want the Last Session Summary: the Diagnostics page opens it.
+    void lastSessionRequested();
     void dataChanged();
     void logMessage(int level, const QString& text);
     // The settings state was loaded, saved or reset: pages show it again.

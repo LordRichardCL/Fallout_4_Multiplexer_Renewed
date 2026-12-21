@@ -7,6 +7,7 @@ add_library(fo4mx_gui STATIC
     AppController.cpp
     MainWindow.cpp
     ViewState.cpp
+    SettingsProfiles.cpp
     SetupDialog.cpp
     Theme.cpp
     Format.cpp

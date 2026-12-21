@@ -4,6 +4,8 @@
 #include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/CrashBisect.hpp"
+#include "TestSessionState.hpp"
 #include "diagnostics/LastSession.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/CrashLog.hpp"
@@ -59,6 +61,7 @@
 #include <QPushButton>
 #include <QTreeWidget>
 #include <QCheckBox>
+#include <QClipboard>
 #include <QLineEdit>
 #include <QTableWidget>
 #include <QTabWidget>
@@ -226,6 +229,10 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "scripts filling the Papyrus log, refused saves.",
          last);
     connect(last, &QPushButton::clicked, this, [this] { showLastSession(); });
+    connect(app_, &AppController::lastSessionRequested, this, [this] {
+        emit navigate("Diagnostics");
+        showLastSession();
+    });
     tool(0, 0, "warning", theme::kRed, "The game crashed",
          "Reads the newest Buffout 4 crash log and names the original mod behind every compiled record in it.", crash);
     tool(0, 1, "warning", theme::kYellow, "Scripts misbehave",
@@ -254,6 +261,16 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "Reads the Load Monitor's log: the stages, the longest silences and what the game was doing then, memory, "
          "and how long start-up and save loads took.",
          loadLog);
+    auto* bisect = makeButton("Crash Search…", nullptr, "conflicts");
+    bisect->setObjectName("crashSearch");
+    bisect->setToolTip("Finds the plugin behind a crash that keeps happening, by halves: each test session switches "
+                       "off half of the plugins still suspected (to start with, those the latest build brought in "
+                       "or changed). About five sessions find one plugin among thirty.");
+    tool(3, 0, "conflicts", theme::kRed, "The same crash keeps happening",
+         "Narrows it down to one plugin over a few sessions: says which half to switch off next, and remembers "
+         "the results.",
+         bisect);
+    connect(bisect, &QPushButton::clicked, this, [this] { showCrashSearch(); });
     layoutTools(1200);
     l->addLayout(tools_);
 
@@ -1360,8 +1377,105 @@ QString DiagnosticsPage::lastSessionText(bool record) const
     return qs(dg::lastSessionSummary(files, owner));
 }
 
+void DiagnosticsPage::showCrashSearch()
+{
+    const auto file = dg::defaultCrashBisectFile();
+    auto search = dg::readCrashBisect(file);
+    // Plugins that list a plugin as a master go off with it.
+    std::map<std::string, std::vector<std::string>> dependents;
+    if (auto* p = app_->pipeline(); p && p->scanned() && !app_->busy())
+        for (const auto& pl : p->session().plugins)
+            if (pl.active)
+                for (auto m : pl.masters)
+                    if (m != fo4mx::kInvalidPlugin)
+                        dependents[p->session().plugins[m].key].push_back(pl.name);
+    QDialog dlg(this);
+    dlg.setWindowTitle("Crash search");
+    dlg.resize(720, 560);
+    auto* v = new QVBoxLayout(&dlg);
+    auto* view = new QPlainTextEdit;
+    view->setObjectName("crashSearchText");
+    v->addWidget(view, 1);
+    auto* buttons = new QHBoxLayout;
+    v->addLayout(buttons);
+    auto* start = makeButton("Start Search", "Primary", "check");
+    auto* crashed = makeButton("It Crashed", nullptr, "warning");
+    auto* fine = makeButton("No Crash", nullptr, "check");
+    auto* copy = makeButton("Copy List", nullptr, "export");
+    auto* stop = makeButton("Stop Search", nullptr, "folder");
+    auto* close = makeButton("Close");
+    for (auto* b : {start, crashed, fine, copy, stop})
+        buttons->addWidget(b);
+    buttons->addStretch();
+    buttons->addWidget(close);
+    auto refresh = [&] {
+        const bool running = search.active();
+        view->setReadOnly(running);
+        if (running) {
+            view->setPlainText(qs(dg::formatCrashBisect(search, dependents)));
+        } else {
+            // Suspects to start with: the plugins the latest build brought in or changed.
+            std::vector<std::string> suspects;
+            const auto history = fo4mx::build_history::read(fo4mx::Pipeline::buildHistoryFile(
+                app_->pipeline() ? app_->pipeline()->config() : app_->config()));
+            for (auto it = history.rbegin(); it != history.rend() && suspects.empty(); ++it)
+                if (it->outcome == "exported")
+                    suspects = dg::crashBisectSuspects(*it);
+            QString text = "# One plugin per line: the plugins that could be behind the crash. Filled in with "
+                           "those the latest exported build brought in or changed; add or remove any. Lines "
+                           "starting with # are ignored.\n";
+            for (const auto& s : suspects)
+                text += qs(s) + "\n";
+            view->setPlainText(text);
+        }
+        start->setVisible(!running);
+        crashed->setVisible(running && !search.found());
+        fine->setVisible(running && !search.found());
+        copy->setVisible(running && !search.found());
+        stop->setVisible(running);
+        stop->setText(search.found() ? "Finish" : "Stop Search");
+    };
+    refresh();
+    connect(start, &QPushButton::clicked, &dlg, [&] {
+        std::vector<std::string> suspects;
+        for (const auto& line : view->toPlainText().split('\n')) {
+            const QString t = line.trimmed();
+            if (!t.isEmpty() && !t.startsWith('#'))
+                suspects.push_back(ss(t));
+        }
+        if (suspects.size() < 2) {
+            QMessageBox::information(&dlg, "Crash search", "List at least two plugins to search among.");
+            return;
+        }
+        search = dg::startCrashBisect(suspects);
+        dg::writeCrashBisect(file, search);
+        refresh();
+    });
+    auto record = [&](bool didCrash) {
+        dg::recordCrashBisect(search, didCrash);
+        dg::writeCrashBisect(file, search);
+        refresh();
+    };
+    connect(crashed, &QPushButton::clicked, &dlg, [&] { record(true); });
+    connect(fine, &QPushButton::clicked, &dlg, [&] { record(false); });
+    connect(copy, &QPushButton::clicked, &dlg, [&] {
+        QStringList names;
+        for (const auto& n : search.off)
+            names << qs(n);
+        QApplication::clipboard()->setText(names.join("\n"));
+    });
+    connect(stop, &QPushButton::clicked, &dlg, [&] {
+        search = {};
+        dg::writeCrashBisect(file, search);
+        refresh();
+    });
+    connect(close, &QPushButton::clicked, &dlg, &QDialog::accept);
+    dlg.exec();
+}
+
 void DiagnosticsPage::showLastSession()
 {
+    test_session::markAfter("summary", "play");
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const QString text = lastSessionText();
     QApplication::restoreOverrideCursor();
@@ -1548,6 +1662,7 @@ void DiagnosticsPage::checkForEndedSession()
             if (now - gameClosedAt_ >= 30000 && !QApplication::activeModalWidget()) {
                 gameRunning_ = false;
                 gameClosedAt_ = 0;
+                test_session::markAfter("play", "apply"); // the test steps: played since Apply
                 QSettings settings;
                 if (settings.value(kOfferSummaryKey, true).toBool()) {
                     offeredSeen_ = true; // the Load Monitor's own offer is not needed as well

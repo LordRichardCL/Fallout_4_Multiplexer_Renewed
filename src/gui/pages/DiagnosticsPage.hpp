@@ -36,6 +36,7 @@ protected:
     // written at the same time is read too.
     void readLoadMonitorLog(QString file);
     void showLastSession();
+    void showCrashSearch();
     QString lastSessionText(bool record = true) const;
     // Two sessions side by side ("A\nB"; empty: choose them).
     void compareLoadMonitorSessions(QString pair);

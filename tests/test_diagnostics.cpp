@@ -9,6 +9,9 @@
 
 #include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/CrashBisect.hpp"
+#include "diagnostics/TestSession.hpp"
+#include "engine/BuildHistory.hpp"
 #include "diagnostics/LastSession.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "diagnostics/PapyrusLog.hpp"
@@ -1430,4 +1433,59 @@ TEST(session_history_compares_with_the_session_before)
         recordSession(file, s);
     }
     CHECK_EQ(readSessionHistory(file).size(), size_t(30)); // the newest 30 kept
+}
+
+TEST(crash_search_finds_one_plugin_by_halves)
+{
+    // The culprit is F.esp among eight: three sessions.
+    std::vector<std::string> all = {"A.esp", "B.esp", "C.esp", "D.esp", "E.esp", "F.esp", "G.esp", "H.esp", "a.esp", ""};
+    auto b = startCrashBisect(all);
+    CHECK_EQ(b.candidates.size(), size_t(8)); // duplicates (any case) and empty names dropped
+    int sessions = 0;
+    while (!b.found() && sessions < 10) {
+        const bool crashed = std::find(b.off.begin(), b.off.end(), "F.esp") == b.off.end(); // F still on: crash
+        recordCrashBisect(b, crashed);
+        ++sessions;
+    }
+    CHECK(b.found());
+    CHECK_EQ(b.candidates[0], std::string("F.esp"));
+    CHECK_EQ(sessions, 3);
+    CHECK(formatCrashBisect(b).find("Found: F.esp") != std::string::npos);
+
+    // What to switch off, with the plugins that need it; kept in a file between sessions.
+    auto c = startCrashBisect({"Master.esm", "Other.esp", "Third.esp"});
+    CHECK_EQ(c.off.size(), size_t(1));
+    const auto text = formatCrashBisect(c, {{"master.esm", {"Needs.esp"}}});
+    CHECK(text.find("Master.esm") != std::string::npos);
+    CHECK(text.find("and the plugins that need it: Needs.esp") != std::string::npos);
+    const auto dir = tempDir("crashsearch");
+    writeCrashBisect(dir / "s.txt", c);
+    const auto back = readCrashBisect(dir / "s.txt");
+    CHECK(back.candidates == c.candidates);
+    CHECK(back.off == c.off);
+    writeCrashBisect(dir / "s.txt", {});
+    CHECK(!std::filesystem::exists(dir / "s.txt"));
+
+    fo4mx::BuildHistoryEntry e;
+    e.pluginsAdded = {"New.esp"};
+    e.pluginsUpdated = {"Upd.esp", "New.esp"};
+    e.returnedNames = {"Back.esp"};
+    CHECK(crashBisectSuspects(e) == (std::vector<std::string>{"New.esp", "Upd.esp", "Back.esp"}));
+}
+
+TEST(test_steps_follow_the_testing_guide)
+{
+    fo4mx::diagnostics::TestSessionFacts f;
+    auto steps = fo4mx::diagnostics::testSessionSteps(f);
+    CHECK_EQ(steps.size(), size_t(6));
+    CHECK(steps[0].current);
+    CHECK_EQ(fo4mx::diagnostics::testSessionProgress(steps), std::string("0 of 6 done; next: Compile and export a build"));
+    f.exported = f.applied = true; // Ready to Test? not seen: applying counts for it
+    steps = fo4mx::diagnostics::testSessionSteps(f);
+    CHECK(steps[1].done);
+    CHECK(steps[3].current);
+    f.played = f.summaryRead = f.decided = f.keptBuild = true;
+    steps = fo4mx::diagnostics::testSessionSteps(f);
+    CHECK_EQ(fo4mx::diagnostics::testSessionProgress(steps), std::string("All done"));
+    CHECK(steps[5].detail.find("Kept") == 0);
 }

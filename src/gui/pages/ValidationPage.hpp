@@ -2,6 +2,7 @@
 
 #include "pages/Page.hpp"
 
+class QLabel;
 class QLineEdit;
 class QTableView;
 class QTextBrowser;
@@ -38,6 +39,7 @@ private:
     QTableView* table_;
     SqlModel* model_;
     QTextBrowser* details_;
+    QLabel* actions_ = nullptr;
 };
 
 } // namespace gui
