@@ -8,6 +8,8 @@
 #include "SetupDialog.hpp"
 #include "pages/SettingsPage.hpp"
 #include "SettingsProfiles.hpp"
+#include <QPlainTextEdit>
+#include "diagnostics/CrashBisect.hpp"
 #include "widgets/LoadTimeline.hpp"
 #include "pages/DiagnosticsPage.hpp"
 #include "pages/ConflictsPage.hpp"
@@ -469,8 +471,17 @@ private slots:
         QVERIFY(childWithText<QPushButton>(comp, "Apply to Game…")->isEnabled());
         QVERIFY(!childWithText<QPushButton>(comp, "Export")->isEnabled());
 
-        // The test steps: ticking a later step by hand ticks the ones before it, and they are kept.
+        // The test steps: for the newest exported build; ticking a later step by hand ticks the ones before it,
+        // and they are kept.
         QSettings().remove("testSession");
+        const auto historyFile = fo4mx::Pipeline::buildHistoryFile(app_->config());
+        std::filesystem::remove(historyFile);
+        for (std::time_t t : {std::time_t(1000), std::time_t(2000)}) {
+            fo4mx::BuildHistoryEntry e;
+            e.time = t;
+            e.outcome = "exported";
+            fo4mx::build_history::append(historyFile, e);
+        }
         bool seen = false;
         whenOpen([&](QWidget* w) {
             seen = w->objectName() == "testStepsDialog";
@@ -486,6 +497,8 @@ private slots:
         comp->findChild<QPushButton*>("testSteps")->click();
         QVERIFY(seen);
         QVERIFY(QSettings().value("testSession/play").toBool());
+        QCOMPARE(QSettings().value("testSession/build").toLongLong(), qint64(2000));
+        std::filesystem::remove(historyFile);
         QSettings().remove("testSession");
         QSettings().remove("builds");
     }
@@ -1176,6 +1189,34 @@ private slots:
     }
 
     // The Dashboard's steps are its actions: Review opens the Conflict Centre, Play & check Diagnostics.
+    // The Dashboard reminds of a crash search under way and of test steps begun, each opening its window.
+    void dashboard_reminds_of_crash_search_and_test_steps()
+    {
+        const auto file = fo4mx::diagnostics::defaultCrashBisectFile();
+        if (std::filesystem::exists(file))
+            QSKIP("a crash search of this user is under way");
+        fo4mx::diagnostics::writeCrashBisect(file, fo4mx::diagnostics::startCrashBisect({"A.esp", "B.esp"}));
+        QSettings().remove("testSession");
+        QSettings().setValue("testSession/build", 1000);
+        QSettings().setValue("testSession/ready", true);
+        auto* dash = window_->findChild<gui::DashboardPage*>();
+        QVERIFY(dash);
+        dash->refresh();
+        auto* search = dash->findChild<QPushButton*>("continueCrashSearch");
+        auto* steps = dash->findChild<QPushButton*>("continueTestSteps");
+        std::filesystem::remove(file);
+        QSettings().remove("testSession");
+        QVERIFY(search);
+        QVERIFY(steps);
+        bool opened = false;
+        whenOpen([&](QWidget* w) {
+            opened = w->findChild<QPlainTextEdit*>("crashSearchText") != nullptr;
+            static_cast<QDialog*>(w)->accept();
+        });
+        search->click();
+        QVERIFY(opened);
+    }
+
     void dashboard_steps_open_their_pages()
     {
         window_->showPage("Dashboard");
@@ -1352,6 +1393,13 @@ private slots:
         QVERIFY(app_->applyProfile("Testing-One", &msg));
         QVERIFY(app_->config().compile.movePrecombinedCells);
         QCOMPARE(app_->config().compile.rules.size(), size_t(1));
+        QCOMPARE(gui::profiles::inUse(), QString("Testing-One"));
+        QVERIFY(!gui::profiles::changedSinceUse());
+        settings->refresh();
+        QCOMPARE(settings->findChild<QLabel*>("profileInUse")->text(), QString("In use: Testing-One."));
+        QSettings().setValue("compile/movePrecombinedCells", false);
+        QVERIFY(gui::profiles::changedSinceUse());
+        QSettings().setValue("compile/movePrecombinedCells", true);
         const QString file = dir_.filePath("profile.json");
         QVERIFY(gui::profiles::exportTo("Testing-One", file, &msg));
         QCOMPARE(gui::profiles::importFrom(file, &msg, "Copy"), QString("Copy"));
@@ -1359,6 +1407,8 @@ private slots:
         QVERIFY(!QSettings().contains("profiles/Copy/install/gamePath"));
         QVERIFY(!gui::profiles::load("Missing"));
         QVERIFY(gui::profiles::importFrom(dir_.filePath("none.json"), &msg).isEmpty());
+        gui::profiles::remove("Testing-One");
+        QVERIFY(gui::profiles::inUse().isEmpty());
         QSettings().remove("profiles");
         QSettings().remove("compile/movePrecombinedCells");
         QSettings().remove("compile/rules");

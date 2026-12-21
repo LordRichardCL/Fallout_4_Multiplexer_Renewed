@@ -19,6 +19,7 @@
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
 #include <set>
+#include "diagnostics/CrashBisect.hpp"
 #include "diagnostics/CrashLog.hpp"
 #include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/LastSession.hpp"
@@ -98,6 +99,10 @@ Usage:
   fo4mx verify-zip <file.zip>              reads a zip back as an extractor does and checks every
                                             entry (header, data, CRC); exit code 2 when damaged
   fo4mx last-session [--load-monitor-log FILE] [--history FILE|none]
+  fo4mx crash-search [status | start [PLUGIN...] | crashed | no-crash | stop] [--file FILE]
+                     The plugin behind a repeatable crash, by halves (start with no plugins: those the
+                     latest exported build brought in or changed). The app's Crash Search also switches off
+                     the plugins that need them.
                                             what the last game session's logs point at, on one page:
                                             the crash log, Papyrus.0.log, f4se.log and, when installed,
                                             the Load Monitor, Diagnostic Recorder and Dump Diver logs;
@@ -794,6 +799,47 @@ int cmdLastSession(const Args& a)
     return 0;
 }
 
+// The crash search, kept in the same file as the app's.
+int cmdCrashSearch(const Args& a)
+{
+    const auto file = a.has("--file") ? utf8ToPath(a.get("--file")) : diagnostics::defaultCrashBisectFile();
+    auto search = diagnostics::readCrashBisect(file);
+    const std::string step = a.positional.empty() ? "status" : a.positional[0];
+    if (step == "start") {
+        std::vector<std::string> suspects(a.positional.begin() + 1, a.positional.end());
+        if (suspects.empty()) {
+            std::vector<BuildHistoryEntry> history;
+            try {
+                history = build_history::read(Pipeline::buildHistoryFile(makeConfig(a)));
+            } catch (const std::exception&) {
+            }
+            for (auto it = history.rbegin(); it != history.rend() && suspects.empty(); ++it)
+                if (it->outcome == "exported")
+                    suspects = diagnostics::crashBisectSuspects(*it);
+        }
+        search = diagnostics::startCrashBisect(suspects);
+        if (search.candidates.size() < 2) {
+            std::fprintf(stderr, "Name at least two plugins to search among.\n");
+            return 1;
+        }
+    } else if (step == "crashed" || step == "no-crash") {
+        if (!search.active() || search.found()) {
+            std::fprintf(stderr, "No crash search to record a session for: start one first.\n");
+            return 1;
+        }
+        diagnostics::recordCrashBisect(search, step == "crashed");
+    } else if (step == "stop")
+        search = {};
+    else if (step != "status") {
+        std::fprintf(stderr, "Unknown crash-search step %s.\n", step.c_str());
+        return 1;
+    }
+    if (step != "status")
+        diagnostics::writeCrashBisect(file, search);
+    std::printf("%s", diagnostics::formatCrashBisect(search).c_str());
+    return 0;
+}
+
 // "Ready to test?" before Apply to Game: the latest export when it still fits, else a fresh compile.
 int cmdReady(const Args& a)
 {
@@ -1207,6 +1253,8 @@ int cmdSupportBundle(const Args& a)
         files.recordHistory = false; // a bundle reads the history, it does not add to it
         in.readings.push_back({"last session.txt", diagnostics::lastSessionSummary(files)});
     }
+    if (const auto search = diagnostics::readCrashBisect(diagnostics::defaultCrashBisectFile()); search.active())
+        in.readings.push_back({"crash search.txt", diagnostics::formatCrashBisect(search)});
     in.recorderSession = diagnostics::newestSession(diagnostics::defaultRecorderFolder());
     if (const auto papyrus = diagnostics::defaultPapyrusLog(); std::filesystem::exists(papyrus, ec))
         in.extraFiles.push_back({papyrus, "papyrus/" + pathToUtf8(papyrus.filename())});
@@ -1652,6 +1700,8 @@ int main(int argc, char** argv)
             return cmdLoadLog(a);
         if (a.command == "last-session")
             return cmdLastSession(a);
+        if (a.command == "crash-search")
+            return cmdCrashSearch(a);
         if (a.command == "verify-zip")
             return cmdVerifyZip(a);
         if (a.command == "ready")

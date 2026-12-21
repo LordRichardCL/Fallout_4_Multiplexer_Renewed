@@ -14,16 +14,59 @@ namespace fs = std::filesystem;
 
 namespace {
 
-void nextHalf(CrashBisect& b)
+// `seed` and everything needing it, through any depth (names as given, each once).
+std::vector<std::string> withDependents(const std::vector<std::string>& seed, const PluginDependents& dependents)
+{
+    std::vector<std::string> out;
+    std::set<std::string> seen;
+    for (const auto& p : seed)
+        if (seen.insert(toLower(p)).second)
+            out.push_back(p);
+    for (size_t i = 0; i < out.size(); ++i)
+        if (const auto it = dependents.find(toLower(out[i])); it != dependents.end())
+            for (const auto& d : it->second)
+                if (seen.insert(toLower(d)).second)
+                    out.push_back(d);
+    return out;
+}
+
+// The candidates switched off along with `half` (it and the candidates needing it).
+std::vector<std::string> candidatesOff(const CrashBisect& b, const std::vector<std::string>& half,
+                                       const PluginDependents& dependents)
+{
+    std::set<std::string> off;
+    for (const auto& p : withDependents(half, dependents))
+        off.insert(toLower(p));
+    std::vector<std::string> out;
+    for (const auto& c : b.candidates)
+        if (off.count(toLower(c)))
+            out.push_back(c);
+    return out;
+}
+
+void nextHalf(CrashBisect& b, const PluginDependents& dependents)
 {
     b.off.clear();
-    if (b.candidates.size() > 1)
-        b.off.assign(b.candidates.begin(), b.candidates.begin() + static_cast<long>(b.candidates.size() / 2));
+    const size_t n = b.candidates.size();
+    if (n < 2)
+        return;
+    // The first half; if what needs it takes every candidate with it, the second half; if that too, half of
+    // them without their dependents (the text then lists those to switch off as well).
+    const std::vector<std::string> first(b.candidates.begin(), b.candidates.begin() + static_cast<long>(n / 2));
+    const std::vector<std::string> second(b.candidates.begin() + static_cast<long>(n / 2), b.candidates.end());
+    for (const auto* half : {&first, &second}) {
+        auto off = candidatesOff(b, *half, dependents);
+        if (off.size() < n) {
+            b.off = std::move(off);
+            return;
+        }
+    }
+    b.off = first;
 }
 
 } // namespace
 
-CrashBisect startCrashBisect(const std::vector<std::string>& suspects)
+CrashBisect startCrashBisect(const std::vector<std::string>& suspects, const PluginDependents& dependents)
 {
     CrashBisect b;
     std::set<std::string> seen;
@@ -32,27 +75,39 @@ CrashBisect startCrashBisect(const std::vector<std::string>& suspects)
         if (!t.empty() && seen.insert(toLower(t)).second)
             b.candidates.push_back(t);
     }
-    nextHalf(b);
+    nextHalf(b, dependents);
     return b;
 }
 
-void recordCrashBisect(CrashBisect& b, bool crashed)
+void recordCrashBisect(CrashBisect& b, bool crashed, const PluginDependents& dependents)
 {
     if (b.candidates.size() < 2)
         return;
     ++b.round;
-    std::vector<std::string> on;
+    std::set<std::string> offKeys;
+    for (const auto& p : b.off)
+        offKeys.insert(toLower(p));
+    std::vector<std::string> on, off;
     for (const auto& c : b.candidates)
-        if (std::find(b.off.begin(), b.off.end(), c) == b.off.end())
-            on.push_back(c);
+        (offKeys.count(toLower(c)) ? off : on).push_back(c);
     b.history.push_back("Session " + std::to_string(b.round) + ": " + std::to_string(b.off.size()) +
                         " switched off, " + (crashed ? "still crashed" : "no crash") + ".");
     // Still crashing without the half switched off: it is in the half left on. Otherwise in the half switched off.
-    b.candidates = crashed ? on : b.off;
-    nextHalf(b);
+    auto next = crashed ? on : off;
+    if (next.empty()) { // every candidate was on (or off): this session tells nothing; keep them
+        b.history.back() += " Nothing ruled out.";
+        next = b.candidates;
+    }
+    b.candidates = std::move(next);
+    nextHalf(b, dependents);
 }
 
-std::string formatCrashBisect(const CrashBisect& b, const std::map<std::string, std::vector<std::string>>& dependents)
+std::vector<std::string> crashBisectSwitchOff(const CrashBisect& b, const PluginDependents& dependents)
+{
+    return withDependents(b.off, dependents);
+}
+
+std::string formatCrashBisect(const CrashBisect& b, const PluginDependents& dependents)
 {
     if (!b.active())
         return "No crash search running.\n";
@@ -66,29 +121,18 @@ std::string formatCrashBisect(const CrashBisect& b, const std::map<std::string, 
                "update, replace or remove this plugin (and check its requirements and load order position).\n";
         return out;
     }
-    out += std::to_string(b.candidates.size()) + " plugins still suspected (about " +
-           std::to_string([n = b.candidates.size()] {
-               int k = 0;
-               for (size_t v = 1; v < n; v *= 2)
-                   ++k;
-               return k;
-           }()) +
-           " more sessions).\n\nFor the next session, switch these off in your mod manager (" +
-           std::to_string(b.off.size()) + "):\n";
-    std::set<std::string> listed;
+    int sessions = 0;
+    for (size_t v = 1; v < b.candidates.size(); v *= 2)
+        ++sessions;
+    out += std::to_string(b.candidates.size()) + " plugins still suspected (about " + std::to_string(sessions) +
+           (sessions == 1 ? " more session" : " more sessions") + ").\n\nFor the next session, switch these off in your mod manager (" +
+           std::to_string(crashBisectSwitchOff(b, dependents).size()) + "):\n";
     for (const auto& p : b.off)
-        listed.insert(toLower(p));
-    for (const auto& p : b.off) {
         out += "  " + p + "\n";
-        if (const auto it = dependents.find(toLower(p)); it != dependents.end()) {
-            std::vector<std::string> extra;
-            for (const auto& d : it->second)
-                if (listed.insert(toLower(d)).second)
-                    extra.push_back(d);
-            if (!extra.empty())
-                out += "    and the plugins that need it: " + join(extra, ", ") + "\n";
-        }
-    }
+    const auto all = crashBisectSwitchOff(b, dependents);
+    if (all.size() > b.off.size())
+        out += "    and the plugins that need them: " +
+               join(std::vector<std::string>(all.begin() + static_cast<long>(b.off.size()), all.end()), ", ") + "\n";
     out += "\nKeep the rest on. Play the way that crashed, then record whether it crashed again. Switch the "
            "plugins back on once the search is over. A save made in a session with plugins switched off can lose "
            "their data: test on a copy, or a new game.\n";

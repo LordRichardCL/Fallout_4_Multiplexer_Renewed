@@ -1015,6 +1015,10 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(last))); // before a scan: the last export
     });
     connect(app_, &AppController::allowedBackReviewRequested, this, &CompilationPage::reviewAllowedBack);
+    connect(app_, &AppController::testStepsRequested, this, [this] {
+        emit navigate("Compilation");
+        showTestSteps();
+    });
     // Update and Apply: the build finished, Apply to Game's review is next.
     connect(app_, &AppController::applyRequested, this, [this] {
         emit navigate("Compilation");
@@ -2251,9 +2255,10 @@ void CompilationPage::showTrace(const QModelIndex& index)
 qint64 CompilationPage::syncTestBuild()
 {
     qint64 build = 0;
-    for (const auto& e : fo4mx::build_history::read(historyFile())) // newest first
-        if (e.outcome == "exported") {
-            build = static_cast<qint64>(e.time);
+    const auto history = fo4mx::build_history::read(historyFile()); // newest last
+    for (auto it = history.rbegin(); it != history.rend(); ++it)
+        if (it->outcome == "exported") {
+            build = static_cast<qint64>(it->time);
             break;
         }
     test_session::useBuild(build);
@@ -2293,17 +2298,9 @@ void CompilationPage::showTestSteps()
     std::string current;
     std::function<void()> fill;
     fill = [&, this] {
-        const qint64 build = syncTestBuild();
+        syncTestBuild();
         updateButtons();
-        fo4mx::diagnostics::TestSessionFacts f;
-        f.build = build;
-        f.exported = build != 0;
-        f.ready = test_session::done("ready");
-        f.applied = test_session::done("apply") || app_->canSwitchBack();
-        f.played = test_session::done("play");
-        f.summaryRead = test_session::done("summary");
-        f.decided = test_session::done("decide");
-        f.keptBuild = test_session::done("kept");
+        const auto f = test_session::facts(app_->canSwitchBack());
         const auto steps = fo4mx::diagnostics::testSessionSteps(f);
         while (auto* item = grid->takeAt(0)) {
             delete item->widget();

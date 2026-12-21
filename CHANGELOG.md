@@ -11,6 +11,15 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Fixed: Test Steps followed the oldest exported build** instead of the newest, so a new export did not start the steps over. *Tested:* the Test Steps GUI check now writes two exported builds and checks the newest is used (it failed before the fix).
+
+- **Fixed: Crash Search could rule out the culprit** when it was switched off only because it needs a plugin in the half switched off (a patch for that mod) and the session did not crash. Such plugins now count in the half switched off, and Copy List includes every plugin to switch off. *Tested:* new checks: a patch switched off with its master and still suspected after a session without a crash, a half needing every other suspect replaced by the other half, dependents of dependents listed.
+
+- **Dashboard, support bundle and command line for Crash Search and Test Steps.** The Dashboard shows a crash search under way and test steps begun but not finished, each with a button opening it; the support bundle adds `crash search.txt` (while one runs) and `test steps.txt`; `fo4mx crash-search start|crashed|no-crash|status|stop` runs the search without the app.
+  *Tested:* a GUI check of both Dashboard reminders and the crash search opening from it; the command run here through a four-plugin search to the end, stop and a refused record. The bundle files are not covered by a test.
+
+- **Settings profiles: the one in use.** Settings shows the profile last saved or used, and says when the saved settings have changed since. *Tested:* added to the profiles GUI check (in use after Use, a change noticed, deleting it clears it).
+
 - **Crash Search: the plugin behind a crash that keeps happening, by halves.** Diagnostics → *Crash Search…* starts from the plugins the latest build brought in or changed (editable), says which half to switch off next (with the plugins that need them), and narrows the list after each session from *It Crashed* / *No Crash*; it is kept between app starts until finished.
   *Tested:* a new check (eight plugins, the culprit found in three sessions; duplicates dropped; dependents listed; the search written, read back and removed; suspects from a build history entry) and a GUI check that the button is there. The dialog itself is not driven by a test. **Not yet used on a real crash.**
 

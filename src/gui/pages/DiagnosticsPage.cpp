@@ -229,6 +229,10 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
          "scripts filling the Papyrus log, refused saves.",
          last);
     connect(last, &QPushButton::clicked, this, [this] { showLastSession(); });
+    connect(app_, &AppController::crashSearchRequested, this, [this] {
+        emit navigate("Diagnostics");
+        showCrashSearch();
+    });
     connect(app_, &AppController::lastSessionRequested, this, [this] {
         emit navigate("Diagnostics");
         showLastSession();
@@ -1120,6 +1124,16 @@ void DiagnosticsPage::makeSupportBundle()
                                dg::formatDumpDiverReport(dg::readDumpDiverFile(dd))});
     }
     in.readings.push_back({"last session.txt", ss(lastSessionText(false))});
+    if (const auto search = dg::readCrashBisect(dg::defaultCrashBisectFile()); search.active())
+        in.readings.push_back({"crash search.txt", dg::formatCrashBisect(search)});
+    {
+        // Where the test steps are for the latest build.
+        const auto steps = fo4mx::diagnostics::testSessionSteps(test_session::facts(app_->canSwitchBack()));
+        std::string text = fo4mx::diagnostics::testSessionProgress(steps) + "\n\n";
+        for (const auto& s : steps)
+            text += std::string(s.done ? "[x] " : "[ ] ") + s.title + "\n";
+        in.readings.push_back({"test steps.txt", text});
+    }
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
     {
         const auto sources = dg::outputSourcesOf(in.packageRoot);
@@ -1382,7 +1396,7 @@ void DiagnosticsPage::showCrashSearch()
     const auto file = dg::defaultCrashBisectFile();
     auto search = dg::readCrashBisect(file);
     // Plugins that list a plugin as a master go off with it.
-    std::map<std::string, std::vector<std::string>> dependents;
+    dg::PluginDependents dependents;
     if (auto* p = app_->pipeline(); p && p->scanned() && !app_->busy())
         for (const auto& pl : p->session().plugins)
             if (pl.active)
@@ -1447,12 +1461,12 @@ void DiagnosticsPage::showCrashSearch()
             QMessageBox::information(&dlg, "Crash search", "List at least two plugins to search among.");
             return;
         }
-        search = dg::startCrashBisect(suspects);
+        search = dg::startCrashBisect(suspects, dependents);
         dg::writeCrashBisect(file, search);
         refresh();
     });
     auto record = [&](bool didCrash) {
-        dg::recordCrashBisect(search, didCrash);
+        dg::recordCrashBisect(search, didCrash, dependents);
         dg::writeCrashBisect(file, search);
         refresh();
     };
@@ -1460,7 +1474,7 @@ void DiagnosticsPage::showCrashSearch()
     connect(fine, &QPushButton::clicked, &dlg, [&] { record(false); });
     connect(copy, &QPushButton::clicked, &dlg, [&] {
         QStringList names;
-        for (const auto& n : search.off)
+        for (const auto& n : dg::crashBisectSwitchOff(search, dependents))
             names << qs(n);
         QApplication::clipboard()->setText(names.join("\n"));
     });
@@ -1662,7 +1676,8 @@ void DiagnosticsPage::checkForEndedSession()
             if (now - gameClosedAt_ >= 30000 && !QApplication::activeModalWidget()) {
                 gameRunning_ = false;
                 gameClosedAt_ = 0;
-                test_session::markAfter("play", "apply"); // the test steps: played since Apply
+                if (test_session::done("apply") || app_->canSwitchBack()) // the test steps: played since Apply
+                    test_session::mark("play");
                 QSettings settings;
                 if (settings.value(kOfferSummaryKey, true).toBool()) {
                     offeredSeen_ = true; // the Load Monitor's own offer is not needed as well

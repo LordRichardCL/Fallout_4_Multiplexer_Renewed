@@ -255,12 +255,20 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
             "installation or the folders, which belong to this PC. Use one to switch, for example, between a Safest "
             "set for a new game and an Advanced one for testing; Export writes a .json file to share or keep.",
             {profiles_, use, saveAs, del, exportBtn, importBtn}));
+        profileNote_ = new QLabel;
+        profileNote_->setObjectName("profileInUse");
+        profileNote_->setWordWrap(true);
+        pl->addWidget(profileNote_);
         auto refill = [this](const QString& select = {}) {
             profiles_->clear();
             profiles_->addItems(profiles::names());
             if (!select.isEmpty())
                 profiles_->setCurrentText(select);
+            else if (!profiles::inUse().isEmpty())
+                profiles_->setCurrentText(profiles::inUse());
+            updateProfileNote();
         };
+        connect(app_, &AppController::settingsChanged, this, [this] { updateProfileNote(); });
         refill();
         auto chosen = [this] { return profiles_->currentText(); };
         auto none = [this] {
@@ -667,6 +675,7 @@ void SettingsPage::refresh()
 {
     load();
     refreshStorage();
+    updateProfileNote();
 }
 
 void SettingsPage::refreshStorage()
@@ -823,6 +832,18 @@ void SettingsPage::store()
         c.databasePath = toPath(database_->text().trimmed());
     c.reportDirectory = toPath(reports_->text().trimmed());
     app_->settingsEdited();
+}
+
+void SettingsPage::updateProfileNote()
+{
+    if (!profileNote_)
+        return;
+    const QString name = profiles::inUse();
+    profileNote_->setText(name.isEmpty() ? QString()
+                          : profiles::changedSinceUse()
+                              ? "In use: " + name + ", with changes saved since (Save As… to keep them in it)."
+                              : "In use: " + name + ".");
+    profileNote_->setVisible(!name.isEmpty());
 }
 
 } // namespace gui

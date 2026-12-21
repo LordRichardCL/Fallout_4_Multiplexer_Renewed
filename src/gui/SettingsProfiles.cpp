@@ -11,6 +11,7 @@ namespace gui::profiles {
 
 namespace {
 constexpr const char* kFormat = "Fallout 4 Multiplexer settings profile";
+constexpr const char* kInUse = "profileInUse";
 
 QString group(const QString& name) { return "profiles/" + name + "/"; }
 } // namespace
@@ -64,6 +65,7 @@ bool save(const QString& rawName)
         if (s.contains(k))
             s.setValue(group(name) + k, s.value(k));
     s.setValue(group(name) + "saved", true); // a profile of all defaults still has a group
+    s.setValue(kInUse, name);
     s.sync();
     return true;
 }
@@ -79,14 +81,43 @@ bool load(const QString& name)
         else
             s.remove(k); // not set when the profile was saved: back to its default
     }
+    s.setValue(kInUse, name);
     s.sync();
     return true;
 }
 
 void remove(const QString& name)
 {
-    if (!cleanName(name).isEmpty())
-        QSettings().remove("profiles/" + cleanName(name));
+    if (cleanName(name).isEmpty())
+        return;
+    QSettings s;
+    s.remove("profiles/" + cleanName(name));
+    if (s.value(kInUse).toString() == cleanName(name))
+        s.remove(kInUse);
+}
+
+QString inUse()
+{
+    QSettings s;
+    const QString name = s.value(kInUse).toString();
+    return !name.isEmpty() && s.contains(group(name) + "saved") ? name : QString();
+}
+
+bool changedSinceUse()
+{
+    const QString name = inUse();
+    if (name.isEmpty())
+        return false;
+    QSettings s;
+    for (const auto& k : keys()) {
+        const bool here = s.contains(k), there = s.contains(group(name) + k);
+        if (here != there)
+            return true;
+        const QVariant now = s.value(k), then = s.value(group(name) + k);
+        if (here && (now.toString() != then.toString() || now.toStringList() != then.toStringList()))
+            return true;
+    }
+    return false;
 }
 
 bool exportTo(const QString& name, const QString& file, QString* error)

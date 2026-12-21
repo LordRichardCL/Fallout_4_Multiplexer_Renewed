@@ -1,4 +1,6 @@
 #include "pages/DashboardPage.hpp"
+#include "TestSessionState.hpp"
+#include "diagnostics/CrashBisect.hpp"
 
 #include "Format.hpp"
 #include "Theme.hpp"
@@ -501,6 +503,36 @@ void DashboardPage::fillAttention(bool have)
             attention_->addWidget(makeAttentionRow("warning", theme::kYellow, "Loading got slower with a recent build",
                                                    QString::fromStdString(note), history));
         }
+    // A crash search under way: what to switch off next.
+    if (const auto search = fo4mx::diagnostics::readCrashBisect(fo4mx::diagnostics::defaultCrashBisectFile());
+        search.active()) {
+        auto* go = makeButton(search.found() ? "Read Result" : "Continue");
+        go->setObjectName("continueCrashSearch");
+        connect(go, &QPushButton::clicked, this, [this] { emit app_->crashSearchRequested(); });
+        attention_->addWidget(makeAttentionRow(
+            "conflicts", theme::kYellow, "Crash search under way",
+            search.found() ? QString("Found: %1. Switch everything back on, then deal with that plugin.")
+                                 .arg(QString::fromStdString(search.candidates.front()))
+                           : QString("%1 plugins still suspected after %2 session%3. Continue says what to switch "
+                                     "off next.")
+                                 .arg(search.candidates.size())
+                                 .arg(search.round)
+                                 .arg(search.round == 1 ? "" : "s"),
+            go));
+    }
+    // Test steps begun for the latest build (past exporting) and not finished: where they are.
+    {
+        const auto f = test_session::facts(app_->canSwitchBack());
+        const auto steps = fo4mx::diagnostics::testSessionSteps(f);
+        if (f.exported && (f.ready || f.applied) && !f.decided) {
+            auto* go = makeButton("Test Steps");
+            go->setObjectName("continueTestSteps");
+            connect(go, &QPushButton::clicked, this, [this] { emit app_->testStepsRequested(); });
+            attention_->addWidget(makeAttentionRow(
+                "validation", theme::kBlue, "Testing this build",
+                QString::fromStdString(fo4mx::diagnostics::testSessionProgress(steps)) + ".", go));
+        }
+    }
     // After playing: the game's own logs, read by Diagnostics.
     auto* d = makeButton("Diagnostics");
     connect(d, &QPushButton::clicked, this, [this] { emit navigate("Diagnostics"); });

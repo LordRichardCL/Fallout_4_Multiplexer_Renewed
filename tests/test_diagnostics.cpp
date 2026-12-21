@@ -1457,7 +1457,18 @@ TEST(crash_search_finds_one_plugin_by_halves)
     CHECK_EQ(c.off.size(), size_t(1));
     const auto text = formatCrashBisect(c, {{"master.esm", {"Needs.esp"}}});
     CHECK(text.find("Master.esm") != std::string::npos);
-    CHECK(text.find("and the plugins that need it: Needs.esp") != std::string::npos);
+    CHECK(text.find("and the plugins that need them: Needs.esp") != std::string::npos);
+
+    // A suspect needing one switched off goes off with it: a session without a crash then still finds it.
+    const fo4mx::diagnostics::PluginDependents deps = {{"a.esp", {"Patch.esp"}}, {"patch.esp", {"Deep.esp"}}};
+    auto d = startCrashBisect({"A.esp", "B.esp", "Patch.esp", "C.esp"}, deps);
+    CHECK(d.off == (std::vector<std::string>{"A.esp", "B.esp", "Patch.esp"}));
+    CHECK(crashBisectSwitchOff(d, deps) == (std::vector<std::string>{"A.esp", "B.esp", "Patch.esp", "Deep.esp"}));
+    recordCrashBisect(d, false, deps); // Patch.esp is the culprit: no crash with it off
+    CHECK(std::find(d.candidates.begin(), d.candidates.end(), "Patch.esp") != d.candidates.end());
+    // Everything needing the first half: the second half goes off instead.
+    auto e2 = startCrashBisect({"Base.esm", "X.esp"}, {{"base.esm", {"X.esp"}}});
+    CHECK(e2.off == (std::vector<std::string>{"X.esp"}));
     const auto dir = tempDir("crashsearch");
     writeCrashBisect(dir / "s.txt", c);
     const auto back = readCrashBisect(dir / "s.txt");

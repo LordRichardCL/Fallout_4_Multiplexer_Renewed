@@ -19,6 +19,10 @@ bool save(const QString& name);
 // Copies the profile into the settings; false when there is no such profile.
 bool load(const QString& name);
 void remove(const QString& name);
+// The profile last saved or used (empty when none, or it was deleted), and whether the saved settings have
+// changed from it since.
+QString inUse();
+bool changedSinceUse();
 bool exportTo(const QString& name, const QString& file, QString* error);
 // Reads a profile file and saves it under its name (or `rename`); returns the name, empty on failure.
 QString importFrom(const QString& file, QString* error, const QString& rename = {});

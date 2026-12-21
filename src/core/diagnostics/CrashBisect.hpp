@@ -24,14 +24,19 @@ struct CrashBisect {
     bool found() const { return candidates.size() == 1; }
 };
 
-// Starts with `suspects` (duplicates and empty names dropped, order kept).
-CrashBisect startCrashBisect(const std::vector<std::string>& suspects);
+// plugin (lowercase) -> the plugins that list it as a master: they go off with it (a plugin cannot load without
+// its masters).
+using PluginDependents = std::map<std::string, std::vector<std::string>>;
+
+// Starts with `suspects` (duplicates and empty names dropped, order kept). A suspect that needs one switched off
+// goes off with it, so `off` holds those too: a session then says something about every plugin it switched off.
+CrashBisect startCrashBisect(const std::vector<std::string>& suspects, const PluginDependents& dependents = {});
 // The session's result with `off` switched off: whether the game still crashed.
-void recordCrashBisect(CrashBisect& b, bool crashed);
-// What to do next, in plain words. `dependents`: plugin (lowercase) -> the plugins that list it as a master, to
-// switch off with it (a plugin cannot load without its masters).
-std::string formatCrashBisect(const CrashBisect& b,
-                              const std::map<std::string, std::vector<std::string>>& dependents = {});
+void recordCrashBisect(CrashBisect& b, bool crashed, const PluginDependents& dependents = {});
+// Every plugin to switch off for the next session: `off` and, through any depth, the plugins that need them.
+std::vector<std::string> crashBisectSwitchOff(const CrashBisect& b, const PluginDependents& dependents = {});
+// What to do next, in plain words.
+std::string formatCrashBisect(const CrashBisect& b, const PluginDependents& dependents = {});
 
 // The plugins the build before a crash brought in or changed (added, updated, newly compiled, returned), from
 // the build history: the usual suspects.

@@ -309,6 +309,9 @@ signals:
     void allowedBackReviewRequested();
     // The test steps want the Last Session Summary: the Diagnostics page opens it.
     void lastSessionRequested();
+    // The Dashboard's reminders: the Compilation page opens the test steps, Diagnostics the crash search.
+    void testStepsRequested();
+    void crashSearchRequested();
     void dataChanged();
     void logMessage(int level, const QString& text);
     // The settings state was loaded, saved or reset: pages show it again.
