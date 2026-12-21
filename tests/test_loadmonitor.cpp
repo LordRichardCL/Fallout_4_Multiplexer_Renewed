@@ -1019,3 +1019,40 @@ TEST(diaghelpers_package_holds_the_helpers_asked_for)
     CHECK(!none.written);
     CHECK(!std::filesystem::exists(out / dg::kDiagHelpersFolderName));
 }
+
+// 0.9.3: the log's date, a log from another day or an older monitor, and a save the game refused then loaded.
+TEST(load_monitor_reading_dates_the_log_and_lists_refused_saves)
+{
+    namespace dg = fo4mx::diagnostics;
+    const std::string log =
+        "[22:11:09.374 +   0.005s] Fallout 4 Multiplexer Load Monitor 0.9.0 loaded (F4SE 0.6.23, Fallout 4 1.10.163, thread 1). Observation only: nothing is changed.\n"
+        "[22:11:09.375 +   0.006s] Started: 2001-02-03 22:11:09 (local time)\n"
+        "[22:18:43.732 + 454.364s] Stage: Loading a save | F4SE message PreLoadGame: Save2_Commonwealth (thread 16600)\n"
+        "[22:18:44.013 + 454.644s] Stage: Save load failed | F4SE message PostLoadGame: the game reports failure (thread 16600)\n"
+        "[22:18:44.040 + 454.671s] Opened loose file E:\\Fallout 4\\DATA\\INTERFACE\\MessageBoxMenu.swf (0.1 MB, thread 2)\n"
+        "[22:18:52.296 + 462.928s] Stage: Loading a save | F4SE message PreLoadGame: Save2_Commonwealth (thread 16508)\n"
+        "[22:21:49.870 + 640.502s] Stage: Save loaded | F4SE message PostLoadGame: loaded (thread 16508)\n";
+    const auto r = dg::readLoadMonitorLog(log);
+    CHECK_EQ(r.started, std::string("2001-02-03 22:11:09"));
+    CHECK_EQ(r.failedLoads.size(), size_t(1));
+    const auto& f = r.failedLoads[0];
+    CHECK_EQ(f.save, std::string("Save2_Commonwealth"));
+    CHECK(f.seconds > 0.2 && f.seconds < 0.4);
+    CHECK(f.messageBox);
+    CHECK(f.loadedAfter);
+    const auto text = dg::formatLoadMonitorReading(r);
+    CHECK(text.find("Session started 2001-02-03 22:11:09") != std::string::npos);
+    CHECK(text.find("This log is from 2001-02-03, not today") != std::string::npos);
+    CHECK(text.find("Written by Load Monitor 0.9.0; this app ships " + std::string(kMonitorVersionText)) !=
+          std::string::npos);
+    CHECK(text.find("Save2_Commonwealth, refused after 0.2 s; a message box opened; the same save loaded") !=
+          std::string::npos);
+    CHECK(text.find("no longer present") != std::string::npos);
+    // The current version is not flagged; versions compare by number.
+    auto current = r;
+    current.version = kMonitorVersionText;
+    CHECK(dg::formatLoadMonitorReading(current).find("this app ships") == std::string::npos);
+    CHECK(compareVersions("0.10.0", "0.9.3") > 0);
+    CHECK(compareVersions("0.9", "0.9.0") == 0);
+    CHECK(compareVersions("0.5.0", "0.9.3") < 0);
+}

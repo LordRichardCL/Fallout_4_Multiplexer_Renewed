@@ -72,8 +72,8 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 2);
-constexpr const char* kVersionText = "0.9.2";
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 3); // kMonitorVersionText in MonitorCore.hpp
+constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
 // know this one, which has the old standard edition's name) and this one stays off: two would observe and
@@ -1700,6 +1700,15 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
         log(std::string("Fallout 4 Multiplexer Load Monitor ") + kVersionText + " loaded (" + v + ", thread " +
                 std::to_string(GetCurrentThreadId()) + "). Observation only: nothing is changed.",
             true);
+        {
+            // The date: the lines carry only the time of day, and a log from another day looks the same.
+            SYSTEMTIME st{};
+            GetLocalTime(&st);
+            char when[64];
+            std::snprintf(when, sizeof(when), "Started: %04u-%02u-%02u %02u:%02u:%02u (local time)", st.wYear, st.wMonth,
+                          st.wDay, st.wHour, st.wMinute, st.wSecond);
+            log(when);
+        }
         log(std::string("Note: ") + kNotACause + ". Times after the clock are seconds since this line.");
         readSourceNames();
         log(std::string("Settings: overlay ") + (g_cfg.overlay < 0 ? "auto" : g_cfg.overlay ? "on" : "off") +

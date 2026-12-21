@@ -104,6 +104,43 @@ ScriptOwner scriptOwnerOf(const Session& session)
     };
 }
 
+long long papyrusLineTime(std::string_view line)
+{
+    // [MM/DD/YYYY - HH:MM:SSAM]
+    if (line.size() < 25 || line[0] != '[' || line[3] != '/' || line[6] != '/' || line[11] != ' ' || line[12] != '-')
+        return -1;
+    auto num = [&](size_t at, size_t n) {
+        long long v = 0;
+        for (size_t i = at; i < at + n; ++i) {
+            if (!std::isdigit(static_cast<unsigned char>(line[i])))
+                return -1LL;
+            v = v * 10 + (line[i] - '0');
+        }
+        return v;
+    };
+    const long long mo = num(1, 2), d = num(4, 2), y = num(7, 4);
+    size_t at = 14;
+    const size_t colon = line.find(':', at);
+    if (mo < 1 || d < 1 || y < 0 || colon == std::string_view::npos || colon > at + 2)
+        return -1;
+    long long h = num(at, colon - at);
+    const long long mi = num(colon + 1, 2), sec = num(colon + 4, 2);
+    if (h < 0 || mi < 0 || sec < 0 || colon + 8 > line.size())
+        return -1;
+    const char ap = static_cast<char>(std::toupper(static_cast<unsigned char>(line[colon + 6])));
+    if (ap == 'P' && h < 12)
+        h += 12;
+    else if (ap == 'A' && h == 12)
+        h = 0;
+    // Days from a civil date (Howard Hinnant's algorithm).
+    const long long yy = y - (mo <= 2);
+    const long long era = (yy >= 0 ? yy : yy - 399) / 400;
+    const long long yoe = yy - era * 400;
+    const long long doy = (153 * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
+    const long long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    return days * 86400 + h * 3600 + mi * 60 + sec;
+}
+
 PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder& lo,
                                   const std::vector<FormMapping>& formMap, const std::set<std::string>& redirectedIn,
                                   const ScriptOwner& scriptOwner)
@@ -121,6 +158,39 @@ PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder&
     std::map<std::string, size_t> refIndex;
     std::map<std::string, size_t> messageIndex;
     bool inStack = false; // the "stack:" lines under an error belong to it
+    // The error being read: its lines, the native function it names when unbound, and its stack's first script.
+    struct Block {
+        size_t lines = 0;
+        bool stack = false; // its "stack:" line was read
+        std::string unbound, script;
+        long long when = -1;
+    } block;
+    struct Unbound {
+        std::map<std::string, size_t> functions;
+        size_t calls = 0;
+        long long first = -1, last = -1;
+    };
+    std::map<std::string, Unbound> unbound; // by caller script (lower case)
+    std::map<std::string, size_t> blockLines; // by script (lower case)
+    std::map<std::string, std::string> scriptName; // lower case -> as written
+    auto endBlock = [&] {
+        if (block.lines == 0)
+            return;
+        const std::string key = toLower(block.script);
+        if (!block.script.empty())
+            blockLines[key] += block.lines;
+        if (!block.unbound.empty()) {
+            auto& u = unbound[key];
+            ++u.functions[block.unbound];
+            ++u.calls;
+            if (block.when >= 0) {
+                if (u.first < 0 || block.when < u.first)
+                    u.first = block.when;
+                u.last = std::max(u.last, block.when);
+            }
+        }
+        block = Block{};
+    };
     for (const auto& raw : split(std::string(text), '\n', false)) {
         const std::string line = raw;
         if (line.empty())
@@ -129,10 +199,19 @@ PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder&
         const std::string lower = toLower(line);
         bool isError = false;
         if (auto at = lower.find("] error: "); at != std::string::npos) {
+            endBlock();
             ++r.errors;
             isError = true;
             inStack = true;
             const std::string msg = messageOf(line, at + 9);
+            block.lines = 1;
+            block.when = papyrusLineTime(line);
+            constexpr std::string_view kUnbound = "Unbound native function \"";
+            if (msg.rfind(kUnbound, 0) == 0) {
+                const size_t q = msg.find('"', kUnbound.size());
+                if (q != std::string::npos)
+                    block.unbound = msg.substr(kUnbound.size(), q - kUnbound.size());
+            }
             // Count by message without its FormIDs and numbers, so one error on many objects is one row.
             std::string key;
             for (char ch : msg)
@@ -143,13 +222,25 @@ PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder&
             ++r.topErrors[it->second].count;
         } else if (lower.find("] warning: ") != std::string::npos) {
             ++r.warnings;
-            inStack = false;
+            if (block.lines && !block.stack) {
+                // Between an error and its stack (the game writes "error", "warning", then "stack:"): the
+                // stack that follows is the error's too.
+                ++block.lines;
+            } else {
+                endBlock();
+                inStack = false;
+            }
         } else if (lower.find("papyrus log opened") != std::string::npos ||
                    lower.find("virtual machine") != std::string::npos) {
+            endBlock();
             r.recognised = true;
             inStack = false;
         } else if (!line.empty() && line[0] == '[') {
+            endBlock();
             inStack = false;
+        } else if (inStack) {
+            ++block.lines; // "stack:" and the call stack's lines
+            block.stack |= lower.rfind("stack:", 0) == 0;
         }
         if (isError || r.errors || r.warnings)
             r.recognised = true;
@@ -169,6 +260,10 @@ PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder&
                         sc.mod = scriptOwner(path);
                     }
                     r.scripts.push_back(std::move(sc));
+                }
+                if (inStack && !isError && block.script.empty() && !missing) {
+                    block.script = name;
+                    scriptName.emplace(key, name);
                 }
                 auto& sc = r.scripts[it->second];
                 ++sc.mentions;
@@ -247,9 +342,35 @@ PapyrusReport translatePapyrusLog(std::string_view text, const RuntimeLoadOrder&
                 ++ref.inErrors;
         }
     }
+    endBlock();
     for (const auto& ref : r.refs)
         if (ref.inOutput)
             ++(ref.source.empty() ? r.untranslated : r.translated);
+    auto modOf = [&](const std::string& key) {
+        if (auto it = scriptIndex.find(key); it != scriptIndex.end())
+            return r.scripts[it->second].mod;
+        return std::string();
+    };
+    for (const auto& [key, u] : unbound) {
+        PapyrusUnboundNatives n;
+        n.script = key.empty() ? std::string() : scriptName[key];
+        n.mod = modOf(key);
+        n.calls = u.calls;
+        std::vector<std::pair<std::string, size_t>> fs(u.functions.begin(), u.functions.end());
+        std::stable_sort(fs.begin(), fs.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        for (const auto& f : fs)
+            n.functions.push_back(f.first);
+        if (u.last > u.first && u.first >= 0)
+            n.perSecond = static_cast<double>(u.calls) / static_cast<double>(u.last - u.first);
+        r.unbound.push_back(std::move(n));
+    }
+    std::stable_sort(r.unbound.begin(), r.unbound.end(),
+                     [](const PapyrusUnboundNatives& a, const PapyrusUnboundNatives& b) { return a.calls > b.calls; });
+    for (const auto& [key, lines] : blockLines)
+        if (r.lines && lines * 10 >= r.lines)
+            r.noisy.push_back({scriptName[key], modOf(key), lines});
+    std::stable_sort(r.noisy.begin(), r.noisy.end(),
+                     [](const PapyrusNoisyScript& a, const PapyrusNoisyScript& b) { return a.lines > b.lines; });
     std::stable_sort(r.scripts.begin(), r.scripts.end(), [](const PapyrusScript& a, const PapyrusScript& b) {
         if (a.inErrors != b.inErrors)
             return a.inErrors > b.inErrors;
@@ -280,6 +401,32 @@ std::string formatPapyrusReport(const PapyrusReport& r, size_t limit)
                                           " in an output but not in this build's map: another build?)"
                                     : std::string()) +
                     ".\n";
+    auto modText = [](const std::string& mod) { return mod.empty() ? std::string() : " (" + mod + ")"; };
+    if (!r.unbound.empty()) {
+        o += "\nScripts calling functions no loaded F4SE plugin provides (\"Unbound native function\"):\n"
+             "Their mod's F4SE plugin (DLL) is missing, did not load, or is for another game version, so every "
+             "such call fails.\n";
+        for (const auto& u : r.unbound) {
+            std::string fns;
+            for (size_t i = 0; i < u.functions.size() && i < 5; ++i)
+                fns += (i ? ", " : "") + u.functions[i];
+            if (u.functions.size() > 5)
+                fns += " and " + std::to_string(u.functions.size() - 5) + " more";
+            char rate[64] = "";
+            if (u.perSecond >= 0.1)
+                std::snprintf(rate, sizeof rate, ", about %.1f a second", u.perSecond);
+            o += "  " + (u.script.empty() ? std::string("(no call stack written)") : u.script) + modText(u.mod) + ": " +
+                 std::to_string(u.calls) + " failed call(s)" + rate + "; " + fns + "\n";
+        }
+        o += "  Reinstall the mod's DLL (Data\\F4SE\\Plugins) for your game version, or, when you removed the "
+             "DLL on purpose, disable the mod's plugin too: its scripts keep running without it.\n";
+    }
+    if (!r.noisy.empty()) {
+        o += "\nScripts filling the log (their errors and call stacks):\n";
+        for (const auto& n : r.noisy)
+            o += "  " + n.script + modText(n.mod) + ": " + std::to_string(n.lines) + " lines, " +
+                 std::to_string(n.lines * 100 / std::max<size_t>(r.lines, 1)) + "% of the log\n";
+    }
     if (!r.topErrors.empty()) {
         o += "\nMost frequent errors:\n";
         for (size_t i = 0; i < r.topErrors.size() && i < 20; ++i)

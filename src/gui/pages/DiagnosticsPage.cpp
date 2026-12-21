@@ -2,6 +2,7 @@
 #include "widgets/FlowLayout.hpp"
 
 #include "diagnostics/DiagHelpers.hpp"
+#include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/CrashLog.hpp"
@@ -178,7 +179,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                         "behind the output plugins it names.");
     auto* crash = makeButton("Read Crash Log", nullptr, "warning");
     crash->setToolTip("Read the newest Buffout 4 crash log (Documents\\My Games\\Fallout4\\F4SE\\Crash-*.log) and "
-                      "name the original mod behind every output plugin FormID it mentions");
+                      "name the original mod behind every output plugin FormID it mentions. With Dump Diver installed, its "
+                      "report of the same crash is read too (or open one on its own): it names a mod's DLL creating a "
+                      "Direct3D device at the time.");
     l->addWidget(makePageHeader("Diagnostics",
                                 "Something went wrong in the game? Find the mod behind it, or check a save first.",
                                 {}, "diagnostics"));
@@ -447,13 +450,19 @@ std::filesystem::path DiagnosticsPage::packageRoot() const
     return loc.root;
 }
 
+namespace {
+const char* const kCrashFilter = "Crash logs (*.log);;Dump Diver reports (DumpDiver_*.json DumpDiver_*.txt)";
+}
+
 void DiagnosticsPage::readCrashLog(QString file)
 {
     if (file.isEmpty()) {
-        const auto newest = dg::newestCrashLog();
+        auto newest = dg::newestCrashLog();
+        if (newest.empty()) // no Buffout 4 log: Dump Diver's newest report
+            newest = dg::dumpDiverReportNear(dg::defaultDumpDiverFolder(), 0);
         file = newest.empty() ? QFileDialog::getOpenFileName(this, "Open a Buffout 4 crash log",
                                                              toQString(fo4mx::platform::fallout4DocumentsDir() / "F4SE"),
-                                                             "Crash logs (*.log)")
+                                                             kCrashFilter)
                               : toQString(newest);
         if (file.isEmpty())
             return;
@@ -471,6 +480,10 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
     QFile in(file);
     if (!in.open(QIODevice::ReadOnly))
         return false;
+    if (dg::isDumpDiverReport(toPath(file))) {
+        *text = QFileInfo(file).fileName() + "\n" + qs(dg::formatDumpDiverReport(dg::readDumpDiverFile(toPath(file))));
+        return true;
+    }
     const QByteArray bytes = in.readAll();
     // The latest build's FormID map and redirected copies (its Data folder, or the folder itself).
     std::vector<fo4mx::FormMapping> map;
@@ -507,6 +520,18 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
     }
     *text = toQString(std::filesystem::path(ss(file)).filename()) + "\n" + qs(buildNote) + "\n\n" +
             qs(dg::formatCrashReport(report));
+    // Dump Diver's report of the same crash (within 5 minutes): every thread's stack, which a Buffout 4 log
+    // does not have.
+    {
+        std::error_code ec;
+        const auto when = std::filesystem::last_write_time(toPath(file), ec);
+        if (!ec)
+            if (const auto dd = dg::dumpDiverReportNear(dg::defaultDumpDiverFolder(),
+                                                        std::time_t(fo4mx::toUnixTime(when)));
+                !dd.empty())
+                *text += "\nDump Diver's report of this crash (" + toQString(dd.filename()) + "):\n" +
+                         qs(dg::formatDumpDiverReport(dg::readDumpDiverFile(dd)));
+    }
     // The cells the crash names, against Check Cells (when it ran in this session).
     if (auto* p = app_->pipeline(); p && p->scanned()) {
         // A crash in a cell's precombined meshes: the cell, who wins it, and the mod the mesh comes from.
@@ -525,7 +550,7 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
 
 void DiagnosticsPage::showCrashReading(const QString& file, const QString& text)
 {
-    showReading("Crash log", file, text, "Crash logs (*.log)", [this](const QString& f) { readCrashLog(f); });
+    showReading("Crash log", file, text, kCrashFilter, [this](const QString& f) { readCrashLog(f); });
 }
 
 void DiagnosticsPage::showReading(const QString& title, const QString& file, const QString& text,

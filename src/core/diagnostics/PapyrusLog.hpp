@@ -59,6 +59,23 @@ struct PapyrusScript {
     bool missing = false; // "Cannot open store for class": the game did not find it
 };
 
+// A script calling native functions that no loaded F4SE plugin provides ("Unbound native function"): its
+// mod's DLL is missing, did not load, or is for another game version. Each call fails, and when the script
+// polls on a timer it fills the log and keeps the script engine busy.
+struct PapyrusUnboundNatives {
+    std::string script;                 // the caller: the first script in the error's stack; "" when none
+    std::string mod;                    // the mod providing its .pex, when known
+    std::vector<std::string> functions; // the functions, most called first
+    size_t calls = 0;
+    double perSecond = 0;               // calls over the time between its first and last call (0: one moment)
+};
+
+// A script whose errors (with their call stacks) fill much of the log.
+struct PapyrusNoisyScript {
+    std::string script, mod;
+    size_t lines = 0; // error and stack lines it accounts for
+};
+
 struct PapyrusReport {
     bool recognised = false; // has Papyrus log lines
     size_t lines = 0, errors = 0, warnings = 0;
@@ -66,7 +83,13 @@ struct PapyrusReport {
     std::vector<PapyrusFormRef> refs;        // translated first, then most mentioned
     size_t translated = 0, untranslated = 0; // in an output: found in the map or not
     std::vector<PapyrusScript> scripts;      // most in errors first
+    std::vector<PapyrusUnboundNatives> unbound; // most calls first
+    std::vector<PapyrusNoisyScript> noisy;      // scripts behind at least 10% of the lines, most first
 };
+
+// Seconds of a Papyrus line's time stamp "[12/20/2026 - 10:24:25PM]" (on a running day count); -1 when the
+// line has none.
+long long papyrusLineTime(std::string_view line);
 
 // `scriptOwner`: the mod providing a script file ("scripts\\ns\\name.pex"), "" when none does; optional.
 using ScriptOwner = std::function<std::string(const std::string& pexPath)>;

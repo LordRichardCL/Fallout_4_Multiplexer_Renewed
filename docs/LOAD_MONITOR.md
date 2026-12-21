@@ -177,7 +177,8 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 
 ## Reading the log
 
-- `Stage: …` lines are milestones, each with the event that caused it.
+- `Started: …` (0.9.3) is the date and time the session started; the other lines carry only the time of day. The app says when a log is from an earlier day (with the file's date for older logs) or written by an older monitor than the one it ships, so an old log left beside an old DLL is not taken for the latest session's.
+- `Stage: …` lines are milestones, each with the event that caused it. `Stage: Save load failed` is a save the game refused: the app lists each one, how soon it was refused, whether a message box opened right after (usually *This save relies on content that is no longer present*) and whether the same save then loaded.
 - `Observing the game's imports: …` and `F4SE interfaces: …` show which sources are active. A `NO` means that source sees nothing in this game version or setup.
 - `At game data ready: …` gives the totals: archives and plugin files opened, the reads seen on them, loose-file opens and failed opens. These read counts show how much of plugin loading is visible as reads.
 - `Reads in the last 5 s: …` lists the files the game was reading from.

@@ -27,6 +27,30 @@
 
 namespace fo4mx::loadmon {
 
+// This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
+constexpr const char* kMonitorVersionText = "0.9.3";
+
+// Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
+inline int compareVersions(std::string_view a, std::string_view b)
+{
+    for (int part = 0; part < 3; ++part) {
+        auto take = [](std::string_view& s) {
+            int v = 0;
+            while (!s.empty() && s.front() >= '0' && s.front() <= '9') {
+                v = v * 10 + (s.front() - '0');
+                s.remove_prefix(1);
+            }
+            if (!s.empty() && s.front() == '.')
+                s.remove_prefix(1);
+            return v;
+        };
+        const int x = take(a), y = take(b);
+        if (x != y)
+            return x < y ? -1 : 1;
+    }
+    return 0;
+}
+
 constexpr const char* kNotACause =
     "LAST OBSERVED OPERATION != CONFIRMED CAUSE OF HANG: the game may be working inside the engine, where "
     "this monitor sees nothing";

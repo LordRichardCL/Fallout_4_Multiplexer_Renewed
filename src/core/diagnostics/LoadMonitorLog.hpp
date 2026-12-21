@@ -63,6 +63,8 @@ LoadMonitorFiles findLoadMonitorFiles(const std::vector<std::filesystem::path>& 
 
 struct LoadMonitorReading {
     std::string version;      // "0.8.0"
+    std::string started;      // 0.9.3: "2026-12-21 22:11:09", the date the session started
+    std::string fileWritten;  // when the log file was last written (set by loadMonitorReadingOf), "" unknown
     std::string game;         // "F4SE 0.6.23, Fallout 4 1.10.163"
     bool stayedOff = false;   // an older edition ran instead (its own line says which)
     std::string stayedOffLine;
@@ -130,6 +132,16 @@ struct LoadMonitorReading {
         std::string stage, lastObserved, verdict;
     };
     std::vector<Hang> hangs;
+    // Save loads the game refused (F4SE PostLoadGame reporting failure), and whether the same save then loaded.
+    struct FailedLoad {
+        double at = 0;
+        std::string save;
+        double seconds = -1;     // from asking to load it to the refusal
+        bool messageBox = false; // a message box opened right after (the game's "missing content" question)
+        bool loadedAfter = false;
+        double loadedAt = 0;
+    };
+    std::vector<FailedLoad> failedLoads;
     std::vector<std::string> loadTimes;      // "Load time: ..." lines
     std::vector<std::string> warnings;       // memory warnings
     std::vector<std::string> notes;          // other editions, imports not observed, ...

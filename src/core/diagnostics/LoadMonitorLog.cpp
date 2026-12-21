@@ -13,6 +13,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <chrono>
 #include <iterator>
 #include <map>
 #include <set>
@@ -618,6 +619,8 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                 r.stayedOff = true;
                 r.stayedOffLine = std::string(t);
             }
+        } else if (t.rfind("Started: ", 0) == 0) {
+            r.started = std::string(t.substr(9, 19));
         } else if (t.rfind("Stage: ", 0) == 0) {
             settleSamples();
             if (inSilence && !r.silences.empty())
@@ -628,8 +631,31 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                                 at, bar == std::string_view::npos ? std::string() : std::string(t.substr(bar + 3))});
             if (r.stages.back().name == "Main menu reached")
                 r.mainMenu = true;
-            if (r.stages.back().name == "Save loaded")
+            if (r.stages.back().name == "Save loaded") {
                 r.saveLoaded = true;
+                // The save loaded now: the one being loaded (its PreLoadGame stage, just before).
+                std::string save;
+                for (size_t i = r.stages.size() - 1; i-- > 0;)
+                    if (r.stages[i].name == "Loading a save") {
+                        save = field(r.stages[i].what, "PreLoadGame: ", " (thread");
+                        break;
+                    }
+                for (auto& f : r.failedLoads)
+                    if (!f.loadedAfter && f.save == save) {
+                        f.loadedAfter = true;
+                        f.loadedAt = at;
+                    }
+            } else if (r.stages.back().name == "Save load failed") {
+                LoadMonitorReading::FailedLoad f;
+                f.at = at;
+                for (size_t i = r.stages.size() - 1; i-- > 0;)
+                    if (r.stages[i].name == "Loading a save") {
+                        f.save = field(r.stages[i].what, "PreLoadGame: ", " (thread");
+                        f.seconds = at - r.stages[i].at;
+                        break;
+                    }
+                r.failedLoads.push_back(std::move(f));
+            }
         } else if (t.rfind("No observed activity for ", 0) == 0) {
             settleSamples();
             const long long ms = parseDuration(t.substr(25));
@@ -724,6 +750,9 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
         } else if (t.rfind("Monitor unloading", 0) == 0) {
             r.unloaded = true;
         } else if (t.rfind("Opened loose file ", 0) == 0) {
+            if (!r.failedLoads.empty() && at - r.failedLoads.back().at < 3.0 &&
+                toLower(std::string(t)).find("messageboxmenu.swf") != std::string::npos)
+                r.failedLoads.back().messageBox = true;
             std::string path(t.substr(18));
             if (const size_t cut = path.rfind(" ("); cut != std::string::npos)
                 path.resize(cut);
@@ -905,7 +934,27 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
     o << "Load Monitor " << (r.version.empty() ? std::string("(version not found)") : r.version);
     if (!r.game.empty())
         o << " (" << r.game << ")";
-    o << "\n\nHow it ended: " << loadMonitorEnding(r) << "\n";
+    if (!r.started.empty())
+        o << "\nSession started " << r.started;
+    else if (!r.fileWritten.empty())
+        o << "\nThe log has no date (monitors before 0.9.3 do not write one); its file was last written "
+          << r.fileWritten;
+    o << "\n";
+    // A log from another day, or by an older monitor, is easily taken for the latest session's.
+    {
+        const std::string day = (r.started.empty() ? r.fileWritten : r.started).substr(0, 10);
+        char today[16] = "";
+        const std::time_t now = std::time(nullptr);
+        if (const std::tm* tm = std::localtime(&now))
+            std::strftime(today, sizeof today, "%Y-%m-%d", tm);
+        if (day.size() == 10 && today[0] && day < today)
+            o << "This log is from " << day << ", not today: if you played since, the monitor did not write a "
+                 "newer log here (not installed, an older edition ran instead, or it writes to another folder).\n";
+    }
+    if (!r.version.empty() && loadmon::compareVersions(r.version, loadmon::kMonitorVersionText) < 0)
+        o << "Written by Load Monitor " << r.version << "; this app ships " << loadmon::kMonitorVersionText
+          << ". Install the newer one (Diagnostics > Load Monitor > Prepare Install Package: Multiplexer "
+             "DiagHelpers) and remove the older one (Remove Old Editions).\n";
     if (r.stayedOff) {
         o << "\n" << r.stayedOffLine << "\n";
         return o.str();
@@ -998,6 +1047,20 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
             if (!h.verdict.empty())
                 o << "     Threads: " << h.verdict << "\n";
         }
+    }
+    if (!r.failedLoads.empty()) {
+        o << "\nSave loads the game refused:\n";
+        for (const auto& f : r.failedLoads) {
+            o << "  at " << seconds(f.at) << ": " << (f.save.empty() ? std::string("(save not named)") : f.save);
+            if (f.seconds >= 0)
+                o << ", refused after " << loadmon::duration(static_cast<long long>(f.seconds * 1000));
+            o << (f.messageBox ? "; a message box opened" : "")
+              << (f.loadedAfter ? "; the same save loaded at " + seconds(f.loadedAt) : std::string()) << "\n";
+        }
+        o << "  Refused at once with a message box is usually the game's \"This save relies on content that is no "
+             "longer present\": plugins it was made with are missing or switched off. Loaded on the next try, the "
+             "save goes on without what those plugins added. Check a Save (Diagnostics) lists the plugins it "
+             "names that your load order does not have, and what moved to another plugin with this build.\n";
     }
     if (!r.cellFiles.empty()) {
         // By plugin, most cells first; the cells of the last one opened are what the game was loading last.
@@ -1643,7 +1706,19 @@ std::string loadMonitorReadingOf(const fs::path& log, const OutputSources* sourc
     if (!in)
         return {};
     const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
-    std::string out = pathToUtf8(log.filename()) + "\n" + formatLoadMonitorReadingWith(readLoadMonitorLog(text), sources, assets);
+    auto reading = readLoadMonitorLog(text);
+    {
+        std::error_code ec;
+        const auto t = fs::last_write_time(log, ec);
+        if (!ec) {
+            const std::time_t tt =
+                std::chrono::system_clock::to_time_t(std::chrono::clock_cast<std::chrono::system_clock>(t));
+            char buf[32];
+            if (const std::tm* tm = std::localtime(&tt); tm && std::strftime(buf, sizeof buf, "%Y-%m-%d %H:%M:%S", tm))
+                reading.fileWritten = buf;
+        }
+    }
+    std::string out = pathToUtf8(log.filename()) + "\n" + formatLoadMonitorReadingWith(reading, sources, assets);
     if (!loadTimes.empty())
         out += "\nLoad times recorded (" + pathToUtf8(loadTimes.filename()) + "), newest first:\n" +
                formatLoadTimes(readLoadTimes(loadTimes), 20);

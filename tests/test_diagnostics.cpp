@@ -7,6 +7,7 @@
 #include <algorithm>
 #include <chrono>
 
+#include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/RecorderLog.hpp"
@@ -1117,4 +1118,115 @@ TEST(game_version_matched_with_the_runtime_chosen)
     CHECK(fo4mx::runtimeMismatch(RuntimeProfile::NextGen, "1.10.163.0").find("choose Old Gen") != std::string::npos);
     CHECK(fo4mx::runtimeMismatch(RuntimeProfile::OldGen_1_10_163, "1.10.138.0").find("targets 1.10.163") !=
           std::string::npos);
+}
+
+// "Unbound native function": a mod's scripts calling a DLL that is not loaded. Grouped by the calling script
+// (the first in the stack, also when a warning comes between the error and its stack), with the rate; and a
+// script whose errors fill the log is named.
+TEST(papyrus_log_names_scripts_whose_dll_is_missing)
+{
+    std::string log = "[12/20/2026 - 10:12:42PM] Papyrus log opened (PC-64)\n";
+    for (int i = 0; i < 20; ++i) {
+        const std::string t = "[12/20/2026 - 10:24:" + std::string(i < 10 ? "0" : "") + std::to_string(i) + "PM] ";
+        log += t + "error: Unbound native function \"" + (i % 4 ? "ConsumeKeyPresses" : "PopStrike") + "\" called\n";
+        log += t + "warning: Assigning None to a non-object variable named \"::temp1\"\n";
+        log += "stack:\n\t[VBC_ControllerQuest (FE217800)].vbc_controllerquestscript.PollButtons() - "
+               "\"D:/src/VBC_ControllerQuestScript.psc\" Line 10\n"
+               "\t[VBC_ControllerQuest (FE217800)].vbc_controllerquestscript.OnTimer() - "
+               "\"D:/src/VBC_ControllerQuestScript.psc\" Line 20\n";
+    }
+    log += "[12/20/2026 - 10:25:00PM] error: Cannot call Value() on a None object, aborting function call\n"
+           "stack:\n\t[Other (01000800)].OtherScript.Run() - \"OtherScript.psc\" Line 1\n";
+    const auto r = translatePapyrusLog(log, RuntimeLoadOrder{}, {}, {},
+                                       [](const std::string& pex) {
+                                           return pex == "scripts\\vbc_controllerquestscript.pex"
+                                                      ? std::string("Vertibird Combat")
+                                                      : std::string();
+                                       });
+    CHECK_EQ(r.unbound.size(), size_t(1));
+    CHECK_EQ(r.unbound[0].script, std::string("vbc_controllerquestscript"));
+    CHECK_EQ(r.unbound[0].mod, std::string("Vertibird Combat"));
+    CHECK_EQ(r.unbound[0].calls, size_t(20));
+    CHECK_EQ(r.unbound[0].functions.front(), std::string("ConsumeKeyPresses")); // most called first
+    CHECK(r.unbound[0].perSecond > 1.0 && r.unbound[0].perSecond < 1.2);        // 20 calls over 19 s
+    CHECK_EQ(r.noisy.size(), size_t(1));
+    CHECK_EQ(r.noisy[0].lines, size_t(100)); // error, warning, stack: and two stack lines, 20 times
+    const auto text = formatPapyrusReport(r);
+    CHECK(text.find("no loaded F4SE plugin provides") != std::string::npos);
+    CHECK(text.find("vbc_controllerquestscript (Vertibird Combat): 20 failed call(s), about 1.1 a second") !=
+          std::string::npos);
+    CHECK(text.find("% of the log") != std::string::npos);
+    CHECK_EQ(papyrusLineTime("[12/20/2026 - 10:24:25PM] x") - papyrusLineTime("[12/20/2026 - 10:24:25AM] x"),
+             12LL * 3600);
+    CHECK_EQ(papyrusLineTime("[12/21/2026 - 12:00:00AM] x") - papyrusLineTime("[12/20/2026 - 11:59:59PM] x"), 1LL);
+    CHECK_EQ(papyrusLineTime("stack:"), -1LL);
+}
+
+// Dump Diver's report: a mod's DLL creating a Direct3D device on another thread is named (from the .json's
+// every-thread stacks, or the threads the .txt lists), with its mod, the F4SE message it came from and the
+// exceptions on it; the report beside a crash log is found by time.
+TEST(dump_diver_report_names_a_dll_creating_a_device)
+{
+    const std::string json =
+        "\xEF\xBB\xBF{\"tool\": \"Dump Diver\", \"version\": \"1.0.2\", \"captured\": \"2026-12-20 21:32:18\", "
+        "\"reason\": \"crash\", \"crash\": {\"thread\": 30012, \"where\": \"ntdll.dll!RtlRaiseException+0x37d\"}, "
+        "\"verdict\": {\"title\": \"The game crashed: access violation\", \"summary\": \"In the graphics driver.\"}, "
+        "\"threads\": [{\"tid\": 30012, \"stack\": [\"ntdll.dll!RtlEnterCriticalSection+0xf2\", \"dxgi.dll+0x38251\", "
+        "\"Fallout4.exe+0x1d0b47d\"]}, {\"tid\": 17160, \"stack\": [\"ntdll.dll!NtCreateFile+0x14\", "
+        "\"d3d11.dll+0x37e9\", \"d3d11.dll!D3D11CreateDeviceAndSwapChain+0x342\", \"VertibirdCombat.dll+0x134e2\", "
+        "\"DumpDiver.dll!ListenerWrapper+0xe9\", \"f4se_1_10_163.dll+0xa91e\", \"Fallout4.exe+0x1b1cfed\"]}], "
+        "\"recent_exceptions\": [{\"thread\": 17160}, {\"thread\": 17160}, {\"thread\": 1}], "
+        "\"modules\": [{\"name\": \"VertibirdCombat.dll\", \"mod\": \"FCOMiC 109692\"}, {\"name\": \"d3d11.dll\", \"mod\": \"\"}]}";
+    const auto r = readDumpDiverJson(json);
+    CHECK(r.recognised);
+    CHECK_EQ(r.crashThread, uint32_t(30012));
+    CHECK_EQ(r.deviceCreators.size(), size_t(1));
+    const auto& c = r.deviceCreators[0];
+    CHECK_EQ(c.module, std::string("VertibirdCombat.dll")); // not d3d11.dll, nor Dump Diver's own wrapper
+    CHECK_EQ(c.mod, std::string("FCOMiC 109692"));
+    CHECK_EQ(c.call, std::string("D3D11CreateDeviceAndSwapChain"));
+    CHECK(c.fromF4seMessage);
+    CHECK_EQ(c.exceptions, size_t(2));
+    const auto text = formatDumpDiverReport(r);
+    CHECK(text.find("VertibirdCombat.dll (FCOMiC 109692): D3D11CreateDeviceAndSwapChain on thread 17160, from an "
+                    "F4SE message, 2 exception(s)") != std::string::npos);
+
+    const std::string txt = "\xEF\xBB\xBF" "Dump Diver 1.0.2 - Fallout 4 crash report\r\n"
+                            "Captured 2026-12-20 20:53:07 (crash)\r\n"
+                            "VERDICT: The game crashed: stack overflow   [confidence: Low]\r\n"
+                            "  exception 0xC00000FD at gameoverlayrenderer64.dll+0xafad5 on thread 38488\r\n"
+                            "Other busy threads\r\n"
+                            "  Thread 8564\r\n"
+                            "      #09 d3d11.dll+0x2107d\r\n"
+                            "      #10 d3d11.dll!D3D11CreateDeviceAndSwapChain+0x342\r\n"
+                            "      #11 VertibirdCombat.dll+0x134e2\r\n"
+                            "  Thread 29264\r\n"
+                            "      #00 Fallout4.exe+0x355eb1  [main loop]\r\n"
+                            "All threads\r\n"
+                            "      #00 d3d11.dll!D3D11CreateDevice+0x1\r\n";
+    const auto t = readDumpDiverText(txt);
+    CHECK(t.recognised);
+    CHECK_EQ(t.captured, std::string("2026-12-20 20:53:07"));
+    CHECK_EQ(t.reason, std::string("crash"));
+    CHECK_EQ(t.verdictTitle, std::string("The game crashed: stack overflow"));
+    CHECK_EQ(t.crashThread, uint32_t(38488));
+    CHECK_EQ(t.deviceCreators.size(), size_t(1));
+    CHECK_EQ(t.deviceCreators[0].thread, uint32_t(8564));
+    CHECK_EQ(t.deviceCreators[0].module, std::string("VertibirdCombat.dll"));
+    CHECK(!readDumpDiverJson("{\"tool\": \"Other\"}").recognised);
+    CHECK(formatDumpDiverReport(readDumpDiverText("Dump Diver 1.0.2 - x\n")).find("No mod's DLL") != std::string::npos);
+
+    // The report beside a crash log: by time, the .json before the .txt.
+    const auto dir = tempDir("dumpdiver");
+    writeFile(dir / "DumpDiver_Fallout4_20261220_213218_Crash.json", json);
+    writeFile(dir / "DumpDiver_Fallout4_20261220_213218_Crash.txt", txt);
+    writeFile(dir / "other.json", "{}");
+    CHECK(isDumpDiverReport(dir / "DumpDiver_Fallout4_20261220_213218_Crash.txt"));
+    CHECK(!isDumpDiverReport(dir / "DumpDiver_Fallout4_20261220_213218_Crash.dmp"));
+    const auto found = dumpDiverReportNear(dir, 0);
+    CHECK_EQ(found.filename(), std::filesystem::path("DumpDiver_Fallout4_20261220_213218_Crash.json"));
+    const auto now = std::time(nullptr);
+    CHECK_EQ(dumpDiverReportNear(dir, now), found);           // written just now
+    CHECK(dumpDiverReportNear(dir, now - 3600, 300).empty()); // a crash an hour earlier: not this report
+    CHECK_EQ(readDumpDiverFile(found).deviceCreators.size(), size_t(1));
 }
