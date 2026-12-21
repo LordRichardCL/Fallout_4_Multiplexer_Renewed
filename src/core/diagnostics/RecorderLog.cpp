@@ -280,15 +280,15 @@ std::string recentMessages(const RecorderSession& s, size_t n = 4)
 }
 
 // What an F4SE plugin load line says went wrong.
-std::pair<std::string, std::vector<std::string>> pluginLoadCause(const std::string& line, const RecorderSession& s)
+std::pair<std::string, std::vector<std::string>> pluginLoadCause(const std::string& line, const std::string& runtime)
 {
     const std::string l = toLower(line);
     if (l.find("incompatible with current version of the game") != std::string::npos)
-        return {"the plugin was built for another version of Fallout 4 (this session ran " + s.runtimeVersion + ")",
-                {"Install the plugin's version for Fallout 4 " + s.runtimeVersion + ", or remove it."}};
+        return {"the plugin was built for another version of Fallout 4 (this session ran " + runtime + ")",
+                {"Install the plugin's version for Fallout 4 " + runtime + ", or remove it."}};
     if (l.find("address library") != std::string::npos)
         return {"the Address Library data for this game version is missing",
-                {"Install \"Address Library for F4SE Plugins\" for Fallout 4 " + s.runtimeVersion + "."}};
+                {"Install \"Address Library for F4SE Plugins\" for Fallout 4 " + runtime + "."}};
     if (l.find("no version data") != std::string::npos)
         return {"the plugin is for an older F4SE (Old Gen) and this F4SE (Next Gen) cannot load it",
                 {"Install the plugin's Next Gen version, or remove it."}};
@@ -320,6 +320,51 @@ std::string dllOfLine(const std::string& line)
 }
 
 } // namespace
+
+std::vector<F4sePluginProblem> f4sePluginProblems(std::string_view f4seLogText, const std::string& runtimeVersion)
+{
+    const std::string runtime = runtimeVersion.empty() ? std::string("this game") : runtimeVersion;
+    std::vector<F4sePluginProblem> out;
+    std::map<std::string, size_t> index; // a DLL's last line decides
+    std::istringstream in{std::string(f4seLogText)};
+    for (std::string line; std::getline(in, line);) {
+        if (!line.empty() && line.back() == '\r')
+            line.pop_back();
+        const std::string t = trim(line);
+        const std::string l = toLower(t);
+        // Results are "plugin <path>.dll (...) <result>"; "checking plugin ..." and "plugin 2 allocated ..." are not.
+        if (l.rfind("plugin ", 0) != 0)
+            continue;
+        const size_t dllEnd = l.find(".dll");
+        if (dllEnd == std::string::npos)
+            continue;
+        std::string path = t.substr(7, dllEnd + 4 - 7);
+        const size_t slash = path.find_last_of("\\/");
+        const std::string dll = slash == std::string::npos ? path : path.substr(slash + 1);
+        const std::string key = toLower(dll);
+        if (l.find("loaded correctly") != std::string::npos) {
+            if (const auto it = index.find(key); it != index.end())
+                out[it->second].dll.clear(); // loaded on a later line: dropped below
+            continue;
+        }
+        const bool problem = l.find("disabled") != std::string::npos || l.find("couldn't load") != std::string::npos ||
+                             l.find("incompatible") != std::string::npos || l.find("fatal error") != std::string::npos ||
+                             l.find("does not appear to be an f4se plugin") != std::string::npos;
+        if (!problem)
+            continue;
+        auto [cause, fixes] = pluginLoadCause(t, runtime);
+        F4sePluginProblem p{dll, t, cause, fixes,
+                            l.find("does not appear to be an f4se plugin") != std::string::npos};
+        if (const auto it = index.find(key); it != index.end())
+            out[it->second] = std::move(p);
+        else {
+            index[key] = out.size();
+            out.push_back(std::move(p));
+        }
+    }
+    std::erase_if(out, [](const F4sePluginProblem& p) { return p.dll.empty(); });
+    return out;
+}
 
 // Quitting to the desktop: the game writes an exit save, deletes the previous exit save, and ends the
 // process without the normal shutdown, so no session_end is written. The last F4SE messages are then a
@@ -432,7 +477,7 @@ std::vector<Finding> analyse(const RecorderSession& s, const PackageContext* pac
         // Only lines about a DLL are load results ("plugin 2 allocated 32 bytes from branch pool" is not).
         if (l.find(".dll") == std::string::npos)
             continue;
-        const auto [cause, checks] = pluginLoadCause(line, s);
+        const auto [cause, checks] = pluginLoadCause(line, s.runtimeVersion);
         const std::string dll = dllOfLine(line);
         explained.insert(dll);
         const bool notPlugin = l.find("does not appear to be an f4se plugin") != std::string::npos;

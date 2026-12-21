@@ -73,5 +73,8 @@ std::string formatSaveLoss(const SaveGameInfo& save, const SaveCheck& check, siz
 
 // The newest .fos in `folder` (default: Documents\My Games\Fallout4\Saves).
 std::filesystem::path newestSave(const std::filesystem::path& folder = {});
+// A save by the name the game logs it under ("Save2_Commonwealth", with or without ".fos") in `folder`
+// (default: Documents\My Games\Fallout4\Saves); empty when it is not there.
+std::filesystem::path findSave(const std::string& name, const std::filesystem::path& folder = {});
 
 } // namespace fo4mx::diagnostics

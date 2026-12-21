@@ -139,6 +139,18 @@ struct ArchiveLimitFix {
 };
 ArchiveLimitFix detectArchiveLimitFix(const std::filesystem::path& gamePath);
 
+// The F4SE plugins f4se.log says were not loaded ("disabled, incompatible ...", "couldn't load plugin ..."),
+// with the cause and what to do. A DLL's last line decides, so one loaded on a later line is left out.
+// `runtimeVersion`: the game's version, for the advice ("1.10.163.0"); empty when unknown.
+struct F4sePluginProblem {
+    std::string dll;   // file name, "Name.dll"
+    std::string line;  // f4se.log's line
+    std::string cause;
+    std::vector<std::string> fixes;
+    bool notPlugin = false; // "does not appear to be an F4SE plugin": a library, usually harmless
+};
+std::vector<F4sePluginProblem> f4sePluginProblems(std::string_view f4seLogText, const std::string& runtimeVersion);
+
 // The newest session file in the recorder's folder (empty when there is none).
 std::filesystem::path newestSession(const std::filesystem::path& folder);
 // Where the recorder writes: Documents\My Games\Fallout4\F4SE\MultiplexerDiagnosticRecorder.

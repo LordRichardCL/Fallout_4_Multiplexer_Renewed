@@ -27,6 +27,9 @@
 #include "engine/WholeTypeMerge.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/MemoryCheck.hpp"
+#include "diagnostics/PapyrusLog.hpp"
+#include "diagnostics/RecorderLog.hpp"
+#include "diagnostics/StartupCheck.hpp"
 
 #include "db/DatabaseWriter.hpp"
 #include "engine/CleaningEngine.hpp"
@@ -2973,6 +2976,43 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
             exported_->diagHelpersMonitor
                 ? "Ready to install, in " + pathToUtf8(exported_->diagHelpersFolder / diagnostics::kDiagHelpersZipName) + "."
                 : "Not prepared: " + exported_->loadMonitorProblem);
+    // The last game start: F4SE plugins it did not load (f4se.log), and a Papyrus log filled by one script.
+    // Both files are optional; nothing is said when they are missing.
+    if (std::ifstream in{diagnostics::defaultF4seLog(), std::ios::binary}) {
+        const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        std::vector<std::string> failed;
+        for (const auto& p : diagnostics::f4sePluginProblems(text, install.gameVersion))
+            if (!p.notPlugin)
+                failed.push_back(p.dll + " (" + p.cause + ")");
+        if (!failed.empty())
+            add(S::Warn, "F4SE plugins",
+                "At the last game start F4SE did not load " + std::to_string(failed.size()) + " plugin" +
+                    (failed.size() == 1 ? "" : "s") + ": " + join(failed, "; ") +
+                    ". Their mods' scripts then call functions that do not exist (f4se.log, in Documents\\My Games\\Fallout4\\F4SE, "
+                    "has the lines).");
+    }
+    if (const auto papyrus = diagnostics::defaultPapyrusLog(); std::filesystem::is_regular_file(papyrus, ec)) {
+        constexpr uint64_t kLarge = 25ull << 20;
+        const uint64_t size = std::filesystem::file_size(papyrus, ec);
+        const auto report = diagnostics::translatePapyrusLog(diagnostics::readLogPart(papyrus, true, 8ull << 20),
+                                                             {}, {}, {}, diagnostics::scriptOwnerOf(*session_));
+        std::vector<std::string> named;
+        for (const auto& u : report.unbound)
+            if (!u.script.empty() && named.size() < 3)
+                named.push_back(u.script + (u.mod.empty() ? "" : " (" + u.mod + ")") +
+                                " calls functions no loaded F4SE plugin provides");
+        for (const auto& n : report.noisy)
+            if (named.size() < 3 && std::none_of(named.begin(), named.end(), [&](const std::string& x) {
+                    return x.rfind(n.script + " ", 0) == 0;
+                }))
+                named.push_back(n.script + (n.mod.empty() ? "" : " (" + n.mod + ")") + " fills much of it");
+        if (!ec && (size >= kLarge || !report.unbound.empty()))
+            add(S::Warn, "Papyrus log",
+                "The last session's Papyrus log is " + std::to_string(size >> 20) + " MB" +
+                    (named.empty() ? std::string(".") : ": " + join(named, "; ") + ".") +
+                    " A script erroring all the time slows the game's scripts; Diagnostics > Read Papyrus Log has "
+                    "the details.");
+    }
     bool buffout = false;
     for (const char* dll : {"f4se\\plugins\\buffout4.dll", "f4se\\plugins\\crashlogger.dll"})
         buffout |= session_->vfs.find(dll) != nullptr || session_->assets.find(dll) != nullptr;

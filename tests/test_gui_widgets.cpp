@@ -1185,6 +1185,7 @@ private slots:
         QVERIFY(mod->toolTip().contains("later plugins"));
         // The Load Monitor: its log reader, its status and its package.
         QVERIFY(currentPage()->findChild<QPushButton*>("readLoadMonitorLog"));
+        QVERIFY(currentPage()->findChild<QPushButton*>("lastSessionSummary"));
         QVERIFY(currentPage()->findChild<QPushButton*>("prepareLoadMonitor"));
         QVERIFY(currentPage()->findChild<QPushButton*>("compareLoadMonitorSessions"));
         QVERIFY(currentPage()->findChild<QPushButton*>("removeOldLoadMonitors"));

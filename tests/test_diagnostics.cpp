@@ -9,6 +9,8 @@
 
 #include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/LastSession.hpp"
+#include "diagnostics/SaveGame.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/RecorderLog.hpp"
 #include "diagnostics/StartupCheck.hpp"
@@ -1229,4 +1231,98 @@ TEST(dump_diver_report_names_a_dll_creating_a_device)
     CHECK_EQ(dumpDiverReportNear(dir, now), found);           // written just now
     CHECK(dumpDiverReportNear(dir, now - 3600, 300).empty()); // a crash an hour earlier: not this report
     CHECK_EQ(readDumpDiverFile(found).deviceCreators.size(), size_t(1));
+}
+
+TEST(f4se_log_lists_the_plugins_it_did_not_load)
+{
+    const std::string log =
+        "checking plugin E:\\Games\\Fallout 4\\Data\\F4SE\\Plugins\\\\Broken.dll\r\n"
+        "plugin E:\\Games\\Fallout 4\\Data\\F4SE\\Plugins\\\\Broken.dll (00000001 Broken 00000001) disabled, "
+        "incompatible with current version of the game 0 (handle 0)\r\n"
+        "plugin E:\\Games\\Fallout 4\\Data\\F4SE\\Plugins\\\\Fine.dll (00000001 Fine 00000001) loaded correctly (handle 2)\n"
+        "plugin E:\\Data\\F4SE\\Plugins\\\\Lib.dll (00000000  00000000) does not appear to be an F4SE plugin\n"
+        "plugin E:\\Data\\F4SE\\Plugins\\\\Needs.dll (00000001 Needs 01010000) disabled, couldn't load plugin 126 (handle 0)\n"
+        "plugin E:\\Data\\F4SE\\Plugins\\\\Later.dll (00000001 Later 01010000) disabled, couldn't load plugin\n"
+        "plugin E:\\Data\\F4SE\\Plugins\\\\Later.dll (00000001 Later 01010000) loaded correctly (handle 4)\n"
+        "plugin 2 allocated 32 bytes from branch pool\n";
+    const auto p = f4sePluginProblems(log, "1.10.163.0");
+    CHECK_EQ(p.size(), size_t(3));
+    CHECK_EQ(p[0].dll, std::string("Broken.dll"));
+    CHECK(p[0].cause.find("1.10.163.0") != std::string::npos);
+    CHECK(!p[0].notPlugin);
+    CHECK_EQ(p[1].dll, std::string("Lib.dll"));
+    CHECK(p[1].notPlugin);
+    CHECK_EQ(p[2].dll, std::string("Needs.dll"));
+    CHECK(p[2].cause.find("error 126") != std::string::npos);
+    CHECK(f4sePluginProblems("", "").empty());
+}
+
+TEST(refused_save_is_found_by_the_name_the_game_logs)
+{
+    const auto dir = tempDir("findsave");
+    writeFile(dir / "Save2_Commonwealth.fos", "FO4_SAVEGAME");
+    CHECK_EQ(findSave("Save2_Commonwealth", dir).filename(), std::filesystem::path("Save2_Commonwealth.fos"));
+    CHECK_EQ(findSave("Save2_Commonwealth.fos", dir).filename(), std::filesystem::path("Save2_Commonwealth.fos"));
+    CHECK(findSave("Save3", dir).empty());
+    CHECK(findSave("..\\Save2_Commonwealth", dir).empty());
+    CHECK(findSave("", dir).empty());
+}
+
+TEST(last_session_summary_reads_the_logs_of_the_last_game_start)
+{
+    namespace fs = std::filesystem;
+    const auto dir = tempDir("lastsession");
+    // The game started an hour ago (Papyrus writes local time).
+    const std::time_t started = std::time(nullptr) - 3600;
+    std::tm tm{};
+#ifdef _WIN32
+    localtime_s(&tm, &started);
+#else
+    localtime_r(&started, &tm);
+#endif
+    char stamp[64];
+    std::strftime(stamp, sizeof stamp, "[%m/%d/%Y - %I:%M:%S%p]", &tm);
+    std::string papyrus = std::string(stamp) + " Papyrus log opened (PC-64)\n";
+    for (int i = 0; i < 30; ++i)
+        papyrus += std::string(stamp) + " error: Unbound native function \"Poll\" called\n"
+                   "stack:\n\t[VBC (FE217800)].VBC:Main.Poll() - \"D:/src/Main.psc\" Line 10\n";
+    fs::create_directories(dir / "Logs");
+    writeFile(dir / "Logs" / "Papyrus.0.log", papyrus);
+    fs::create_directories(dir / "F4SE");
+    writeFile(dir / "F4SE" / "f4se.log",
+              "plugin E:\\Data\\F4SE\\Plugins\\\\Broken.dll (00000001 Broken 00000001) disabled, couldn't load plugin\n");
+    writeFile(dir / "F4SE" / "Crash-2026-12-21-22-00-00.log",
+              "Fallout 4 v1.10.163\nBuffout 4 v1.28.6\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at "
+              "0x7FF6A1B2C3D4 Fallout4.exe+1B2C3D4\n");
+    // A Load Monitor log from two days ago: an earlier session.
+    writeFile(dir / "MultiplexerLoadMonitor.log", "Multiplexer Load Monitor 0.9.3 loaded\n");
+    fs::last_write_time(dir / "MultiplexerLoadMonitor.log", fs::file_time_type::clock::now() - std::chrono::hours(48));
+
+    LastSessionFiles files;
+    files.f4seLog = dir / "F4SE" / "f4se.log";
+    files.papyrusLog = dir / "Logs" / "Papyrus.0.log";
+    files.crashFolder = dir / "F4SE";
+    files.dumpDiverFolder = dir / "F4SE" / "DumpDiver"; // Dump Diver is not installed: nothing is said about it
+    files.loadMonitorLog = dir / "MultiplexerLoadMonitor.log";
+    const auto text = lastSessionSummary(files);
+    CHECK(text.find("It crashed at") != std::string::npos);
+    CHECK(text.find("Broken.dll") != std::string::npos);
+    CHECK(text.find("VBC:Main") != std::string::npos);
+    CHECK(text.find("Load Monitor's newest log") != std::string::npos); // left out: an earlier session
+    CHECK(text.find("Dump Diver") == std::string::npos);
+    CHECK(text.find("Read Crash Log") != std::string::npos);
+
+    // With Dump Diver installed and a report of this session, its finding is listed.
+    fs::create_directories(files.dumpDiverFolder);
+    writeFile(files.dumpDiverFolder / "DumpDiver_Fallout4_20261221_220000_Crash.txt",
+              "Dump Diver 1.0.2 - Fallout 4 crash report\nCaptured 2026-12-21 22:00:00 (crash)\n"
+              "VERDICT: The game crashed: access violation   [confidence: Low]\nOther busy threads\n  Thread 8564\n"
+              "      #10 d3d11.dll!D3D11CreateDeviceAndSwapChain+0x342\n      #11 VertibirdCombat.dll+0x134e2\n");
+    const auto withDd = lastSessionSummary(files);
+    CHECK(withDd.find("Dump Diver: VertibirdCombat.dll called D3D11CreateDeviceAndSwapChain") != std::string::npos);
+
+    // Nothing found at all: says so, without failing.
+    LastSessionFiles none;
+    none.f4seLog = dir / "missing.log";
+    CHECK(lastSessionSummary(none).find("No log says when") != std::string::npos);
 }

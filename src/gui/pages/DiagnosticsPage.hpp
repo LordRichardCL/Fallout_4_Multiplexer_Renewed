@@ -35,6 +35,7 @@ protected:
     // The Load Monitor's log read in plain words (empty: the newest one); with a crash ending, the crash log
     // written at the same time is read too.
     void readLoadMonitorLog(QString file);
+    void showLastSession();
     // Two sessions side by side ("A\nB"; empty: choose them).
     void compareLoadMonitorSessions(QString pair);
     // After the game closes: a new log that ends in a hang or a crash is offered for reading.

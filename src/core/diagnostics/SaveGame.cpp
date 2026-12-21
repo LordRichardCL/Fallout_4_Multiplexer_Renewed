@@ -271,6 +271,19 @@ std::string formatSaveLoss(const SaveGameInfo& s, const SaveCheck& c, size_t sho
     return o;
 }
 
+fs::path findSave(const std::string& nameIn, const fs::path& folderIn)
+{
+    const std::string name = trim(nameIn);
+    if (name.empty() || name.find_first_of("/\\") != std::string::npos)
+        return {};
+    const fs::path folder = folderIn.empty() ? platform::fallout4DocumentsDir() / "Saves" : folderIn;
+    std::error_code ec;
+    for (const std::string& n : {name, name + ".fos"})
+        if (iendsWith(n, ".fos") && fs::is_regular_file(folder / utf8ToPath(n), ec))
+            return folder / utf8ToPath(n);
+    return {};
+}
+
 fs::path newestSave(const fs::path& folderIn)
 {
     const fs::path folder = folderIn.empty() ? platform::fallout4DocumentsDir() / "Saves" : folderIn;

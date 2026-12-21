@@ -263,6 +263,8 @@ Press **Compile**. Everything happens in memory and is then validated. The **Val
 - whether your newest save would lose anything, and when it loses records, which plugins they come from (*Nora, level 45 uses 9 plugins that lose 12,400 records: TheSewers.esm (8,100), …*; only the outputs the save lists count);
 - **memory**: RAM, how much commit (RAM plus page file) is already in use before the game starts, the page file setting (none, system managed, or fixed and how large) and the load order's textures (total, and how many are 4K and up). A note, never a failure: no page file, a fixed one under 16 GB, less than 16 GB free commit (close other programs first), less than 16 GB of RAM, or thousands of 4K textures with under 24 GB of RAM. A large load order can use over 20 GB, and when RAM and the page file run out the game crashes or hangs wherever it is. Windows only; nothing is changed;
 - F4SE when the archive loader or the Diagnostic Recorder needs it;
+- **F4SE plugins** the last game start did not load (from `f4se.log`), each with the cause: built for another game version, Address Library missing, a DLL it needs missing (error 126), and so on. A DLL that is not an F4SE plugin (a library) is left out. Nothing is said when there is no `f4se.log`;
+- **the Papyrus log**, when the last session's is 25 MB or more or has scripts calling functions no loaded F4SE plugin provides: the scripts behind it and their mods (a mod whose DLL was removed but whose plugin is still on);
 - a crash logger (Buffout 4).
 
 Each line is OK, NOTE or FAIL. FAIL means fix that first. Command line: `fo4mx ready <install> [--save save.fos]`, which exits with code 2 when not ready.
@@ -780,6 +782,10 @@ Start a new game when using it, and keep backups of your mod setup.
 
 Logs are in `Documents\My Games\Fallout4\F4SE\MultiplexerDiagnosticRecorder` (the newest 10 sessions). Paths in your user folder are written as `%USERPROFILE%`, and saves by name only, so a log can be shared. `fo4mx diagnose` does the same from the command line. [Diagnostic Recorder](DIAGNOSTIC_RECORDER.md) has the details.
 
+### After a test session: Last Session Summary
+
+**Diagnostics → Last Session Summary** reads every log the last game session left and lists what they point at on one page, each with the Diagnostics button that reads that log in full: whether it crashed (and where), Dump Diver's findings, hangs and refused saves from the Load Monitor, F4SE plugins that did not load, scripts calling functions no loaded F4SE plugin provides or filling the Papyrus log, and the Diagnostic Recorder's warnings. The session starts at the Papyrus log's first line (else the Load Monitor's *Started:* line); a crash log, Load Monitor log or Recorder log written before that belongs to an earlier session and is listed under *Left out*. Dump Diver, the Load Monitor and the Diagnostic Recorder are optional: one that is not installed is simply not mentioned.
+
 ### Load Monitor (slow loads and hangs)
 
 The Load Monitor is a second, optional F4SE plugin that watches the game start and load a save: which stage it is in, which file it was last seen reading, what the threads are doing when loading goes quiet, and the memory in use. **Diagnostics → Load Monitor → Prepare Install Package** puts it, ready to install as a mod, in the output folder's `Load Monitor` folder (or turn on *Prepare the Load Monitor with each export* in Settings → Diagnostics). The card also says whether your mods install it, names 0.7 editions left installed (**Remove Old Editions…**), and whether its overlay will be a window or drawn in the game's picture (exclusive full screen).
@@ -867,6 +873,7 @@ It compares plugin lists only and does not read what the save holds of each plug
 - this app's logs and your load order (`plugins.txt`, `loadorder.txt`, `modlist.txt`);
 - the newest crash log with its reading against the build;
 - the newest Diagnostic Recorder log;
+- with [Dump Diver](https://www.nexusmods.com/fallout4/mods/112592) installed (it is optional), its newest report (`.json` and `.txt`) and its reading; never the `.dmp` memory dump;
 - `Papyrus.0.log` and its reading, a check of your newest save against the build, this build compared with the previous one, and the Precombined Cell Check, Previs Check and Kept Out Automatically rows (the app only; the command line adds the Papyrus log itself);
 - the settings.
 

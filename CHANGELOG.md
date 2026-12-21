@@ -11,6 +11,18 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Last Session Summary.** A new Diagnostics card reads every log the last game session left (the crash log, `Papyrus.0.log`, `f4se.log`, and the Load Monitor, Diagnostic Recorder and Dump Diver logs when those are installed) and lists what they point at on one page, with the button that reads each in full. Logs from an earlier session are listed as left out, by their time against the session's start (the Papyrus log's first line). Dump Diver stays optional: without it the summary says nothing about it.
+  *Tested:* a new check with temporary logs: a crash, an F4SE plugin not loaded, a script calling missing functions, an old Load Monitor log left out, no Dump Diver folder (not mentioned), then a Dump Diver report (its DLL named), and no logs at all; a GUI check that the button is there; full core and GUI suites, ASan. **Not yet run on a real session's logs.**
+
+- **Ready to Test?: F4SE plugins that did not load, and a Papyrus log filled by one script.** From the last game start's `f4se.log`, each plugin F4SE refused (another game version, missing Address Library, a missing DLL it needs, ...) with the cause. From the last `Papyrus.0.log`, when it is 25 MB or more or has `Unbound native function` errors, the scripts behind it and their mods. Both are notes, never failures, and nothing is said when the file is not there.
+  *Tested:* a new check of the f4se.log reading (refused plugins, a library left out, a plugin loaded on a later line dropped, other lines ignored); the Papyrus part reuses the reading tested before. The Ready to Test? items themselves are not covered by a test (they read the real Documents folder).
+
+- **Check Refused Save.** When the Load Monitor's reading lists a save the game refused to load and that save is still in the saves folder (the MO2 profile's own when it keeps its saves), the reading has **Check Refused Save**, which runs Check a Save on it.
+  *Tested:* a new check that finds a save by the name the Load Monitor logs (with or without `.fos`, never outside the folder); the button is not covered by a GUI test (it is in a modal window).
+
+- **Support bundle: Dump Diver's report.** With Dump Diver installed, the bundle includes its newest report (`.json` and `.txt`, under `crash/dumpdiver/`) and the reading; never the `.dmp`. Without it, nothing changes.
+  *Tested:* built and the full suites run; the bundle's Dump Diver part is not covered by a test.
+
 - **Papyrus log: scripts whose mod's DLL is missing.** *Read Papyrus Log* now lists scripts calling functions that no loaded F4SE plugin provides (`Unbound native function "X" called`), by the calling script, with the functions, how many calls failed and how often, and what to do (reinstall the DLL, or disable the mod's plugin too when the DLL was removed on purpose). It also names scripts whose errors fill at least a tenth of the log. On a real 38 MB log after VertibirdCombat.dll was removed but its plugin kept: `vbc_controllerquestscript`, 65,792 failed calls at about 23.5 a second, 89% of the log. An error followed by a warning before its call stack (as the game writes them) is now read with that stack.
   *Tested:* a new check with lines in the real log's shape (the caller, its mod, the rate, the share of the log, and time stamps across noon and midnight); the real log read in a temporary run (not committed); full core and GUI suites, ASan.
 

@@ -32,6 +32,7 @@ add_library(fo4mx_core STATIC
     diagnostics/RecorderPackage.cpp
     diagnostics/DiagHelpers.cpp
     diagnostics/DumpDiver.cpp
+    diagnostics/LastSession.cpp
     util/Compression.cpp
     util/Zip.cpp
     util/IniFile.cpp

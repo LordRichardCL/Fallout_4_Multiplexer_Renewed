@@ -4,6 +4,7 @@
 #include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
+#include "diagnostics/LastSession.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/CrashLog.hpp"
 #include <functional>
@@ -16,6 +17,7 @@
 #include "engine/BuildHistory.hpp"
 #include "vfs/VirtualFileSystem.hpp"
 #include "engine/SupportBundle.hpp"
+#include "engine/SaveBackup.hpp"
 #include "engine/OverwrittenChanges.hpp"
 #include <QComboBox>
 #include <QDialogButtonBox>
@@ -214,6 +216,16 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         v->addWidget(button, 0, Qt::AlignLeft);
         toolCards_.push_back(f);
     };
+    auto* last = makeButton("Last Session Summary", nullptr, "diagnostics");
+    last->setObjectName("lastSessionSummary");
+    last->setToolTip("Reads every log the last game session left (crash log, Papyrus log, f4se.log, and the Load "
+                     "Monitor, Diagnostic Recorder and Dump Diver logs when those are installed) and lists what "
+                     "they point at, with the button that reads each in full.");
+    tool(0, 0, "diagnostics", theme::kBlue, "After a test session",
+         "What the last game session's logs point at, all in one page: how it ended, plugins F4SE did not load, "
+         "scripts filling the Papyrus log, refused saves.",
+         last);
+    connect(last, &QPushButton::clicked, this, [this] { showLastSession(); });
     tool(0, 0, "warning", theme::kRed, "The game crashed",
          "Reads the newest Buffout 4 crash log and names the original mod behind every compiled record in it.", crash);
     tool(0, 1, "warning", theme::kYellow, "Scripts misbehave",
@@ -1065,6 +1077,19 @@ void DiagnosticsPage::makeSupportBundle()
         if (crashReading(toQString(in.crashLog), &text))
             in.crashReading = ss(text);
     }
+    // Dump Diver (optional, a separate mod): its newest report, .json and .txt, and the reading. Never the .dmp:
+    // a memory dump is large and holds what was in the game's memory.
+    if (const auto dd = dg::dumpDiverReportNear(dg::defaultDumpDiverFolder(), 0); !dd.empty()) {
+        for (const char* ext : {".json", ".txt"}) {
+            auto f = dd;
+            f.replace_extension(ext);
+            std::error_code fec;
+            if (std::filesystem::is_regular_file(f, fec))
+                in.extraFiles.push_back({f, "crash/dumpdiver/" + fo4mx::pathToUtf8(f.filename())});
+        }
+        in.readings.push_back({"crash/dumpdiver/" + fo4mx::pathToUtf8(dd.stem()) + ".reading.txt",
+                               dg::formatDumpDiverReport(dg::readDumpDiverFile(dd))});
+    }
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
     {
         const auto sources = dg::outputSourcesOf(in.packageRoot);
@@ -1304,6 +1329,32 @@ void DiagnosticsPage::readXEditLog(QString file)
                 [this](const QString& f) { readXEditLog(f); });
 }
 
+void DiagnosticsPage::showLastSession()
+{
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    auto files = dg::defaultLastSessionFiles();
+    files.loadMonitorLog = dg::findLoadMonitorFiles(app_->loadMonitorFolders()).log;
+    dg::ScriptOwner owner;
+    if (auto* p = app_->pipeline(); p && p->scanned() && !app_->busy()) {
+        files.gameVersion = p->session().install.gameVersion;
+        owner = dg::scriptOwnerOf(p->session());
+    }
+    const QString text = qs(dg::lastSessionSummary(files, owner));
+    QApplication::restoreOverrideCursor();
+    showReading("Last session", toQString(fo4mx::platform::fallout4DocumentsDir() / "Last session"), text, {}, {}, {},
+                [this](QDialog* dlg, QVBoxLayout*, QHBoxLayout* buttons) {
+                    if (auto* other = buttons->itemAt(0)->widget())
+                        other->hide(); // one summary: nothing else to open
+                    auto* again = makeButton("Read Again", nullptr, "check");
+                    again->setObjectName("lastSessionAgain");
+                    buttons->insertWidget(1, again);
+                    QObject::connect(again, &QPushButton::clicked, dlg, [this, dlg] {
+                        dlg->accept();
+                        QTimer::singleShot(0, this, [this] { showLastSession(); });
+                    });
+                });
+}
+
 void DiagnosticsPage::readLoadMonitorLog(QString file)
 {
     const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
@@ -1336,12 +1387,35 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
     }
     QApplication::restoreOverrideCursor();
     // The session on a time line above the reading, and the two together as a one-file HTML report.
-    const auto timeline = dg::loadMonitorTimeline(dg::readLoadMonitorFile(toPath(file)));
+    const auto parsed = dg::readLoadMonitorFile(toPath(file));
+    const auto timeline = dg::loadMonitorTimeline(parsed);
+    // A save the game refused to load: the newest such save that is still in the saves folder, to check.
+    std::filesystem::path refused;
+    {
+        std::filesystem::path folder;
+        if (auto* p = app_->pipeline(); p && p->scanned())
+            folder = fo4mx::save_backup::savesFolder(p->session().install);
+        for (auto it = parsed.failedLoads.rbegin(); it != parsed.failedLoads.rend() && refused.empty(); ++it) {
+            refused = dg::findSave(it->save, folder);
+            if (refused.empty() && !folder.empty())
+                refused = dg::findSave(it->save);
+        }
+    }
     showReading("Load Monitor log", file, text, "Load Monitor logs (*.log)",
                 [this](const QString& f) { readLoadMonitorLog(f); }, {},
-                [timeline, file, text](QDialog* dlg, QVBoxLayout* v, QHBoxLayout* buttons) {
+                [this, timeline, file, text, refused](QDialog* dlg, QVBoxLayout* v, QHBoxLayout* buttons) {
                     if (!timeline.empty())
                         v->insertWidget(0, new LoadTimeline(timeline));
+                    if (!refused.empty()) {
+                        auto* check = makeButton("Check Refused Save", nullptr, "check");
+                        check->setObjectName("checkRefusedSave");
+                        check->setToolTip("The game refused to load " + toQString(refused.filename()) +
+                                          ". Check it against your load order: the plugins it needs that are "
+                                          "missing, and what it loses with this build.");
+                        buttons->insertWidget(1, check);
+                        QObject::connect(check, &QPushButton::clicked, dlg,
+                                         [this, refused] { checkSaveGame(toQString(refused)); });
+                    }
                     auto* html = makeButton("Save Report (HTML)…", nullptr, "export");
                     html->setObjectName("saveLoadReport");
                     html->setToolTip("One file with the time line and the reading, to share on a forum or Discord. "
