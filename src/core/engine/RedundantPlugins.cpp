@@ -28,9 +28,14 @@ std::vector<RedundantPlugin> redundantPlugins(const Session& session, const Conf
     const size_t n = session.plugins.size();
     std::vector<RedundantPlugin> found(n);
     std::vector<char> candidate(n, 0);
+    std::set<std::string> enabled; // in the load order the game reads
+    for (const auto& e : session.install.plugins)
+        if (e.active)
+            enabled.insert(toLower(e.name));
     for (const auto& p : session.plugins) {
         found[p.index].plugin = p.index;
-        candidate[p.index] = p.active && !p.baseGame && !p.creationClub && !p.generated && p.scanned &&
+        // One read as a source though it is switched off (compiled by the build in use) takes no slot now.
+        candidate[p.index] = p.active && !p.reactivated && !p.includedOff && !p.baseGame && !p.creationClub && !p.generated && p.scanned &&
                              p.error.empty() && p.newRecords == 0 && p.injected == 0;
     }
 
@@ -82,11 +87,17 @@ std::vector<RedundantPlugin> redundantPlugins(const Session& session, const Conf
         if (r.plugin < n && candidate[r.plugin] && r.cls != ReferenceClass::Safe)
             files[r.plugin].insert(r.assetPath);
     std::vector<std::vector<PluginIndex>> dependents(n);
-    for (const auto& p : session.plugins)
+    for (const auto& p : session.plugins) {
         if (p.active)
             for (auto m : p.masters)
                 if (m < n && candidate[m] && m != p.index)
                     dependents[m].push_back(p.index);
+        // This app's outputs are never sources, but the build in the game needs its masters.
+        if (p.generated && !p.active && enabled.count(p.key))
+            for (const auto& name : p.header.masters)
+                if (const auto* m = session.findPlugin(name.name); m && candidate[m->index])
+                    dependents[m->index].push_back(p.index);
+    }
     for (const auto& p : session.plugins) {
         if (!candidate[p.index])
             continue;

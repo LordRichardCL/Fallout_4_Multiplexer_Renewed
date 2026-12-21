@@ -20,6 +20,15 @@ target_compile_definitions(fo4mx_tests PRIVATE FO4MX_SOURCE_DIR="${PROJECT_SOURC
 fo4mx_set_warnings(fo4mx_tests)
 add_test(NAME fo4mx_tests COMMAND fo4mx_tests)
 
+# The command line reads the file it is given, not the default one.
+if (TARGET fo4mx)
+    foreach (command papyrus-log check-save)
+        add_test(NAME cli_${command}_reads_the_file_given
+                 COMMAND fo4mx ${command} no-such-file-here --game "${CMAKE_CURRENT_BINARY_DIR}")
+        set_tests_properties(cli_${command}_reads_the_file_given PROPERTIES PASS_REGULAR_EXPRESSION "no-such-file-here")
+    endforeach ()
+endif ()
+
 # GUI: settings state across pages (offscreen, no display needed).
 if(FO4MX_BUILD_GUI)
     # Gui, Widgets and Sql too: their plug-in targets (a static Qt links them in) are only visible in the
@@ -43,9 +52,16 @@ if(FO4MX_BUILD_GUI)
     fo4mx_set_warnings(fo4mx_gui_widget_tests)
     add_test(NAME fo4mx_gui_widget_tests COMMAND fo4mx_gui_widget_tests)
     set_tests_properties(fo4mx_gui_widget_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=${FO4MX_TEST_QPA}")
+    # The app's own steps end to end on a small install: scan to Apply, Switch Off, Crash Search, the bundle.
+    add_executable(fo4mx_gui_flow_tests test_gui_flow.cpp)
+    target_link_libraries(fo4mx_gui_flow_tests PRIVATE fo4mx_gui Qt6::Test)
+    fo4mx_set_warnings(fo4mx_gui_flow_tests)
+    add_test(NAME fo4mx_gui_flow_tests COMMAND fo4mx_gui_flow_tests)
+    set_tests_properties(fo4mx_gui_flow_tests PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=${FO4MX_TEST_QPA}")
     # A static Qt: the plug-ins linked in, with the offscreen platform the tests run on.
     if(COMMAND fo4mx_import_qt_plugins)
         fo4mx_import_qt_plugins(fo4mx_gui_tests Qt6::QOffscreenIntegrationPlugin)
         fo4mx_import_qt_plugins(fo4mx_gui_widget_tests Qt6::QOffscreenIntegrationPlugin)
+        fo4mx_import_qt_plugins(fo4mx_gui_flow_tests Qt6::QOffscreenIntegrationPlugin)
     endif()
 endif()

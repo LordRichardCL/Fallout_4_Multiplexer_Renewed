@@ -55,6 +55,7 @@ Every file these write is now flushed to disk, written through, retried for a mo
 |---|---|---|---|
 | ☐ | **Apply to Game…** with your mod manager and antivirus running as usual. | It finishes as before. No error mentions replacing or reading back a file. | the error text and the log |
 | ☐ | Start the game and load your save made with this build. | It loads as before. | the crash log (Diagnostics > Read Crash Log) |
+| ☐ | Optional: Plugins → *Redundant* → **Switch Off…** for one plugin, mod manager closed. Open the mod manager, look, close it, then **Switch Back On…**. | The mod manager shows the plugin off, and on again afterwards; nothing else in its list moved. | the log |
 | ☐ | Optional: **Switch Back…**, then **Apply to Game…** again. | Both finish; the game starts after each. | the log |
 
 ## 6. Export straight into the mod manager (no zip)

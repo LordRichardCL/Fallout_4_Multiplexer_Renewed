@@ -7,6 +7,11 @@
 
 #include "engine/PluginSummary.hpp"
 
+#include <QScrollArea>
+#include <QMessageBox>
+#include <QDialog>
+#include <QClipboard>
+#include <QApplication>
 #include <QEvent>
 #include <QFile>
 #include <QFrame>
@@ -144,6 +149,20 @@ PluginsPage::PluginsPage(AppController* app, QWidget* parent) : Page(app, parent
         "Update Build.");
     keepOff_->setVisible(false);
     sl->addWidget(keepOff_);
+    switchOff_ = makeButton("Switch Off…", nullptr, "block");
+    switchOff_->setObjectName("switchOffRedundant");
+    switchOff_->setToolTip("Choose which of these plugins to switch off in your load order. Your newest saves and the "
+                           "load order file are backed up first, and Switch Back On undoes it.");
+    switchOff_->hide();
+    connect(switchOff_, &QPushButton::clicked, this, [this] { chooseSwitch(false); });
+    sl->addWidget(switchOff_);
+    switchOn_ = makeButton("Switch Back On…", nullptr, "refresh");
+    switchOn_->setObjectName("switchBackOn");
+    switchOn_->setToolTip("The plugins switched off here that are still off: choose which to switch on again.");
+    switchOn_->hide();
+    connect(switchOn_, &QPushButton::clicked, this, [this] { chooseSwitch(true); });
+    connect(app_, &AppController::busyChanged, this, [this] { updateSwitchButtons(); }); // not during a task
+    sl->addWidget(switchOn_);
     split->addWidget(side);
     split->setStretchFactor(0, 3);
     split->setStretchFactor(1, 2);
@@ -476,11 +495,166 @@ void PluginsPage::reload()
         keepOff_->setVisible(false);
         return;
     }
+    updateSwitchButtons();
     details_->setHtml(chip == "Redundant" ? redundantHtml()
                                           : "<p style='color:#8aa196'>Select a plugin to see its details.</p>");
     exclude_->setEnabled(false);
     redirect_->setEnabled(false);
     keepOff_->setVisible(false);
+}
+
+void PluginsPage::updateSwitchButtons()
+{
+    const bool shown = chips_->current() == "Redundant" && !app_->busy();
+    const QStringList off = shown ? app_->pluginsSwitchedOff() : QStringList();
+    size_t can = 0;
+    if (shown)
+        for (const auto& r : app_->redundantPlugins())
+            can += r.canSwitchOff() &&
+                   !off.contains(QString::fromStdString(app_->pipeline()->session().pluginName(r.plugin)), Qt::CaseInsensitive);
+    switchOff_->setVisible(can > 0);
+    switchOff_->setText(QString("Switch Off… (%1 can be)").arg(can));
+    switchOn_->setVisible(!off.isEmpty());
+    switchOn_->setText(QString("Switch Back On… (%1)").arg(off.size()));
+}
+
+void PluginsPage::chooseSwitch(bool on)
+{
+    auto* p = app_->pipeline();
+    if (!p || !p->scanned() || app_->busy())
+        return;
+    const auto& session = p->session();
+    const QStringList already = app_->pluginsSwitchedOff();
+    struct Row {
+        QString name, about;
+        QStringList together; // off with it, as they need it
+        bool light = false;
+        QCheckBox* box = nullptr;
+    };
+    std::vector<Row> rows;
+    if (on) {
+        for (const auto& n : already)
+            rows.push_back({n, {}, {}, false, nullptr});
+    } else {
+        for (const auto& r : app_->redundantPlugins()) {
+            const QString name = QString::fromStdString(session.pluginName(r.plugin));
+            if (!r.canSwitchOff() || already.contains(name, Qt::CaseInsensitive))
+                continue;
+            const auto& info = session.plugins[r.plugin];
+            Row row{name, QString::fromStdString(fo4mx::describeRedundant(r)), {}, info.isLight(), nullptr};
+            if (r.undoes)
+                row.about += " Off, other mods' changes it undoes return.";
+            if (info.eligibility == fo4mx::Eligibility::Eligible)
+                row.about += " Will compile, so its slot goes with your next build anyway.";
+            for (auto d : r.together)
+                row.together << QString::fromStdString(session.pluginName(d));
+            rows.push_back(std::move(row));
+        }
+    }
+    if (rows.empty())
+        return;
+    const QString title = on ? "Switch back on" : "Switch off redundant plugins";
+    QDialog dlg(this);
+    dlg.setObjectName("switchPluginsDialog");
+    dlg.setWindowTitle(title);
+    dlg.resize(720, 560);
+    auto* v = new QVBoxLayout(&dlg);
+    auto* intro = new QLabel(
+        on ? "Tick the plugins to switch on again in your load order. Close your mod manager first."
+           : "Tick the plugins to switch off in your load order. None of their records reach the game, but a mod can "
+             "matter in ways no file shows, so check its page if you are not sure. Close your mod manager first; your "
+             "newest saves and the load order file are backed up.");
+    intro->setWordWrap(true);
+    v->addWidget(intro);
+    auto* scroll = new QScrollArea;
+    scroll->setWidgetResizable(true);
+    auto* list = new QWidget;
+    auto* lv = new QVBoxLayout(list);
+    for (auto& r : rows) {
+        r.box = new QCheckBox(r.name);
+        r.box->setChecked(r.name.compare(selectedPlugin_, Qt::CaseInsensitive) == 0);
+        lv->addWidget(r.box);
+        if (!r.about.isEmpty()) {
+            auto* about = new QLabel(r.about);
+            about->setObjectName("OptionDescription");
+            about->setWordWrap(true);
+            about->setContentsMargins(26, 0, 0, 4);
+            lv->addWidget(about);
+        }
+    }
+    lv->addStretch();
+    scroll->setWidget(list);
+    v->addWidget(scroll, 1);
+    auto* note = new QLabel;
+    note->setObjectName("switchPluginsNote");
+    note->setWordWrap(true);
+    note->setAlignment(Qt::AlignLeft | Qt::AlignTop);
+    note->setMinimumHeight(on ? 0 : note->fontMetrics().lineSpacing() * 5); // room for the save's part at any time
+    v->addWidget(note);
+    auto* buttons = new QHBoxLayout;
+    auto* all = makeButton("Select All");
+    auto* copy = makeButton("Copy List", nullptr, "export");
+    copy->setToolTip("The ticked plugins' names, one per line, to do it in your mod manager yourself.");
+    auto* go = makeButton(on ? "Switch On" : "Switch Off", "Primary");
+    go->setObjectName("switchPluginsGo");
+    auto* cancel = makeButton("Cancel");
+    buttons->addWidget(all);
+    buttons->addWidget(copy);
+    buttons->addStretch();
+    buttons->addWidget(cancel);
+    buttons->addWidget(go);
+    v->addLayout(buttons);
+    auto ticked = [&] {
+        QStringList names;
+        for (const auto& r : rows)
+            if (r.box->isChecked())
+                names << r.name;
+        return names;
+    };
+    auto update = [&] {
+        const QStringList names = ticked();
+        size_t full = 0, light = 0;
+        for (const auto& r : rows)
+            if (r.box->isChecked())
+                (r.light ? light : full)++;
+        go->setEnabled(!names.isEmpty());
+        copy->setEnabled(!names.isEmpty());
+        if (on || names.isEmpty())
+            note->setText(on ? QString() : QString("Nothing ticked."));
+        else
+            note->setText(QString("%1 ticked: frees %2 full and %3 light plugin slots. ").arg(names.size()).arg(full).arg(light) +
+                          app_->newestSaveNote(names));
+    };
+    // One that is needed by another goes off only with it.
+    for (auto& r : rows)
+        connect(r.box, &QCheckBox::toggled, &dlg, [&, name = r.name, together = r.together](bool checked) {
+            for (auto& other : rows)
+                if (checked ? together.contains(other.name) : other.together.contains(name))
+                    other.box->setChecked(checked);
+            update();
+        });
+    for (auto& r : rows) // the plugin selected in the table, with what goes along
+        if (r.box->isChecked())
+            for (auto& other : rows)
+                if (r.together.contains(other.name))
+                    other.box->setChecked(true);
+    connect(all, &QPushButton::clicked, &dlg, [&] {
+        for (auto& r : rows)
+            r.box->setChecked(true);
+    });
+    connect(copy, &QPushButton::clicked, &dlg, [&] { QApplication::clipboard()->setText(ticked().join("\n")); });
+    connect(cancel, &QPushButton::clicked, &dlg, &QDialog::reject);
+    connect(go, &QPushButton::clicked, &dlg, &QDialog::accept);
+    update();
+    if (dlg.exec() != QDialog::Accepted)
+        return;
+    QString message;
+    const bool ok = on ? app_->switchPluginsBackOn(ticked(), &message) : app_->switchPluginsOff(ticked(), &message);
+    if (ok)
+        QMessageBox::information(this, title, message);
+    else
+        QMessageBox::warning(this, title, message);
+    updateSwitchButtons();
 }
 
 // What the Redundant list is and what it adds up to; `plugin` given: that plugin's own line (empty when it is
@@ -509,7 +683,7 @@ QString PluginsPage::redundantHtml(const QString& plugin) const
            "</b></p><p>None of these plugins' records reach the game: they are copies of the original, or later "
            "plugins replace them. Select one to see why, and what still needs it (a master, its archives, scripts "
            "or settings files naming it). A plugin can matter in ways no file shows, so check its mod page, and "
-           "switch it off in your mod manager; then Scan again.</p><p>Plugins marked <b>Will compile</b> give up "
+           "use <b>Switch Off…</b> below, or your mod manager; then Scan again.</p><p>Plugins marked <b>Will compile</b> give up "
            "their slot with your next build anyway; the ones that stay in the load order gain you the most.</p>";
 }
 

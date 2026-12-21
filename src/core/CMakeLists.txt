@@ -89,6 +89,7 @@ add_library(fo4mx_core STATIC
     engine/PluginIni.cpp
     engine/Recommendations.cpp
     engine/RedundantPlugins.cpp
+    engine/PluginSwitch.cpp
     engine/Redirection.cpp
     engine/SwitchBack.cpp
     engine/SupportBundle.cpp

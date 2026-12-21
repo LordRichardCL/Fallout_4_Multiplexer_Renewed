@@ -12,6 +12,7 @@
 #include "engine/Recommendations.hpp"
 #include "diagnostics/XEditCheck.hpp"
 #include "diagnostics/HandleLimit.hpp"
+#include "engine/SaveBackup.hpp"
 #include "engine/SwitchBack.hpp"
 #include "util/Version.hpp"
 #include "util/Zip.hpp"
@@ -354,6 +355,13 @@ private:
     }
     int last_ = -1;
 };
+
+// The file or plugin given after a command that also takes the install, which comes as options (or as the word
+// "none"); empty when there is none.
+std::string argumentAfterInstall(const Args& a)
+{
+    return a.positional.empty() || a.positional.back() == "none" ? std::string() : a.positional.back();
+}
 
 PipelineConfig makeConfig(const Args& a)
 {
@@ -849,7 +857,7 @@ int cmdReady(const Args& a)
         p.analyse();
         p.compile();
     }
-    const auto save = a.has("--save") ? utf8ToPath(a.get("--save")) : diagnostics::newestSave();
+    const auto save = a.has("--save") ? utf8ToPath(a.get("--save")) : diagnostics::newestSave(save_backup::savesFolder(p.session().install));
     const auto r = p.readiness(save);
     std::fputs(r.format().c_str(), stdout);
     return r.ready() ? 0 : 2;
@@ -859,9 +867,11 @@ int cmdReady(const Args& a)
 int cmdCheckSave(const Args& a)
 {
     auto cfg = makeConfig(a);
-    const auto file = a.positional.size() > 1 ? utf8ToPath(a.positional[1]) : diagnostics::newestSave();
+    const auto given = argumentAfterInstall(a);
+    const auto folder = given.empty() ? save_backup::savesFolder(resolveInstall(cfg.install)) : std::filesystem::path();
+    const auto file = given.empty() ? diagnostics::newestSave(folder) : utf8ToPath(given);
     if (file.empty())
-        throw std::runtime_error("check-save: no save given, and none in Documents\\My Games\\Fallout4\\Saves");
+        throw std::runtime_error("check-save: no save given, and none in " + pathToUtf8(folder));
     const auto save = diagnostics::readSaveGame(file);
     Pipeline p(cfg);
     p.scan();
@@ -879,7 +889,8 @@ int cmdCheckSave(const Args& a)
 int cmdPapyrusLog(const Args& a)
 {
     auto cfg = makeConfig(a);
-    const auto file = a.positional.size() > 1 ? utf8ToPath(a.positional[1]) : diagnostics::defaultPapyrusLog();
+    const auto given = argumentAfterInstall(a);
+    const auto file = given.empty() ? diagnostics::defaultPapyrusLog() : utf8ToPath(given);
     if (!std::ifstream(file, std::ios::binary))
         throw std::runtime_error("papyrus-log: cannot read " + pathToUtf8(file));
     bool clipped = false; // a log of many gigabytes: its last 64 MB
@@ -917,7 +928,8 @@ int cmdPapyrusLog(const Args& a)
 // "A mod doesn't seem to work": the later plugins that overwrite a plugin's changes, from the conflict analysis.
 int cmdOverwritten(const Args& a)
 {
-    if (a.positional.size() < 2)
+    const auto plugin = argumentAfterInstall(a);
+    if (plugin.empty())
         throw std::runtime_error("overwritten: <plugin> required (with the install options)");
     auto cfg = makeConfig(a);
     Pipeline p(cfg);
@@ -927,8 +939,8 @@ int cmdOverwritten(const Args& a)
     if (cfg.compile.applyPatchPlan && !p.compiledOutput()) // scan() reopens the latest export when it fits
         p.compile();
     const auto carried = changesCarriedByBuild(p.patchPlan(), p.compiledOutput(), cfg.compile.applyPatchPlan);
-    const auto r = findOverwrittenChanges(p.session(), p.conflicts(), a.positional[1], true, &carried);
-    std::fputs(formatOverwrittenChanges(p.session(), r, a.positional[1],
+    const auto r = findOverwrittenChanges(p.session(), p.conflicts(), plugin, true, &carried);
+    std::fputs(formatOverwrittenChanges(p.session(), r, plugin,
                                         a.has("--examples") ? std::stoul(a.get("--examples")) : 3)
                    .c_str(),
                stdout);
@@ -981,7 +993,8 @@ int cmdStartupCheck(const Args& a)
         return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
     };
     diagnostics::StartupCheckInputs in;
-    const auto papyrus = a.positional.size() > 1 ? utf8ToPath(a.positional[1]) : diagnostics::defaultPapyrusLog();
+    const auto given = argumentAfterInstall(a);
+    const auto papyrus = given.empty() ? diagnostics::defaultPapyrusLog() : utf8ToPath(given);
     in.papyrusLog = diagnostics::readLogPart(papyrus, false); // the start of the session
     in.mcmLog = slurp(a.has("--mcm-log") ? utf8ToPath(a.get("--mcm-log")) : diagnostics::defaultMcmLog());
     if (a.has("--build"))

@@ -1097,8 +1097,8 @@ void DiagnosticsPage::checkSaveGame(QString file)
         return;
     }
     if (file.isEmpty()) {
-        const auto newest = dg::newestSave();
-        const auto folder = fo4mx::platform::fallout4DocumentsDir() / "Saves";
+        const auto newest = app_->newestSave();
+        const auto folder = app_->savesFolder();
         file = QFileDialog::getOpenFileName(this, "Choose a save to check",
                                             toQString(newest.empty() ? folder : newest), "Fallout 4 saves (*.fos)");
         if (file.isEmpty())
@@ -1108,14 +1108,8 @@ void DiagnosticsPage::checkSaveGame(QString file)
     showReading("Save check", file, text, "Fallout 4 saves (*.fos)", [this](const QString& f) { checkSaveGame(f); });
 }
 
-void DiagnosticsPage::makeSupportBundle()
+fo4mx::SupportBundleInputs DiagnosticsPage::supportBundleInputs()
 {
-    const QString name = "Multiplexer Support " + QDate::currentDate().toString("ddMMyy") + ".zip";
-    const QString where = QFileDialog::getSaveFileName(
-        this, "Save the support bundle", QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) + "/" + name,
-        "Zip (*.zip)");
-    if (where.isEmpty())
-        return;
     fo4mx::SupportBundleInputs in;
     in.packageRoot = packageRoot();
     in.reportDirectory = app_->config().reportDirectory;
@@ -1213,7 +1207,7 @@ void DiagnosticsPage::makeSupportBundle()
         in.latestCompileBlocked = p->validation() && p->validation()->critical();
     }
     if (auto* p = app_->pipeline(); p && p->scanned()) {
-        if (const auto save = dg::newestSave(); !save.empty())
+        if (const auto save = app_->newestSave(); !save.empty())
             in.readings.push_back({"save check.txt", ss(saveCheckReading(toQString(save)))});
         if (const auto* cmp = p->comparison())
             in.readings.push_back({"build comparison.txt", fo4mx::formatBuildComparison(*cmp, 2000)});
@@ -1243,6 +1237,18 @@ void DiagnosticsPage::makeSupportBundle()
         in.settings.push_back({ss(k), ss(settings.value(k).toStringList().join(", ").isEmpty()
                                             ? settings.value(k).toString()
                                             : settings.value(k).toStringList().join(", "))});
+    return in;
+}
+
+void DiagnosticsPage::makeSupportBundle()
+{
+    const QString name = "Multiplexer Support " + QDate::currentDate().toString("ddMMyy") + ".zip";
+    const QString where = QFileDialog::getSaveFileName(
+        this, "Save the support bundle", QStandardPaths::writableLocation(QStandardPaths::DesktopLocation) + "/" + name,
+        "Zip (*.zip)");
+    if (where.isEmpty())
+        return;
+    const auto in = supportBundleInputs();
     try {
         const auto r = fo4mx::writeSupportBundle(in, toPath(where));
         QMessageBox::information(this, "Support bundle",
@@ -1698,13 +1704,12 @@ void DiagnosticsPage::compareLoadMonitorSessions(QString pair)
                 [this](QWidget* parent) { return pickLoadMonitorSessions(parent); });
 }
 
-void DiagnosticsPage::checkForEndedSession()
+bool DiagnosticsPage::followGame(bool running, qint64 now)
 {
     // Every session: once the game has been closed for 30 s (its logs written), offer the Last Session Summary.
     // It covers the Load Monitor's hang or crash too, so that offer is then skipped.
     {
-        const qint64 now = QDateTime::currentMSecsSinceEpoch();
-        if (fo4mx::platform::isProcessRunning("Fallout4.exe")) {
+        if (running) {
             gameRunning_ = true;
             gameClosedAt_ = 0;
         } else if (gameRunning_) {
@@ -1734,11 +1739,18 @@ void DiagnosticsPage::checkForEndedSession()
                         emit navigate("Diagnostics");
                         showLastSession();
                     }
-                    return;
+                    return true;
                 }
             }
         }
     }
+    return false;
+}
+
+void DiagnosticsPage::checkForEndedSession()
+{
+    if (followGame(fo4mx::platform::isProcessRunning("Fallout4.exe"), QDateTime::currentMSecsSinceEpoch()))
+        return;
     // The folders are worked out again now and then (they need the install), not on every check.
     if (monitorFolders_.empty() || ++monitorPolls_ % 15 == 0)
         monitorFolders_ = app_->loadMonitorFolders();

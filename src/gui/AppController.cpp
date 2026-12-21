@@ -3,6 +3,7 @@
 #include <QFileInfo>
 #include <set>
 #include "engine/SwitchBack.hpp"
+#include "engine/PluginSwitch.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
 #include "diagnostics/DiagHelpers.hpp"
@@ -40,6 +41,8 @@
 #include <QDateTime>
 #include <QLocale>
 #include <QSet>
+#include <QCryptographicHash>
+#include <QFile>
 #include <QSettings>
 #include <QSqlError>
 #include <QThread>
@@ -884,6 +887,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
             QSettings().setValue("results/build", appBuild_); // the results now come from this build
         if (*ok && pipeline_ && (name == "Scan" || isBuildTask(name)))
             dropUninstalledAllowedBack();
+        if (*ok && name == "Scan")
+            forgetPluginsSwitchedOn();
         reopenDatabase();
         emit busyChanged(false);
         const bool applyNext = applyAfterBuild_ && isBuildTask(name) && *ok;
@@ -2177,6 +2182,170 @@ void AppController::deleteOlderBuilds(int keep)
     });
 }
 
+QString AppController::switchedOffKey() const
+{
+    if (!pipeline_ || !pipeline_->scanned())
+        return {};
+    const QByteArray file = toQString(pipeline_->session().install.pluginsFile).toLower().toUtf8();
+    return "switchedOff/" + QString::fromLatin1(QCryptographicHash::hash(file, QCryptographicHash::Sha1).toHex().left(16));
+}
+
+QStringList AppController::pluginsSwitchedOff() const
+{
+    const QString key = switchedOffKey();
+    if (key.isEmpty())
+        return {};
+    QStringList off = QSettings().value(key + "/plugins").toStringList();
+    if (off.isEmpty())
+        return off;
+    QFile file(toQString(pipeline_->session().install.pluginsFile));
+    if (!file.open(QIODevice::ReadOnly))
+        return {};
+    for (const auto& on : fo4mx::enabledPlugins(file.readAll().toStdString()))
+        off.removeIf([&](const QString& n) { return toLower(ss(n)) == on; });
+    return off;
+}
+
+void AppController::forgetPluginsSwitchedOn()
+{
+    const QString key = switchedOffKey();
+    if (key.isEmpty())
+        return;
+    QSettings s;
+    const QStringList still = pluginsSwitchedOff();
+    QStringList kept = s.value(key + "/keptOff").toStringList(), allow;
+    for (const auto& n : s.value(key + "/plugins").toStringList())
+        if (!still.contains(n, Qt::CaseInsensitive) && kept.removeAll(n))
+            allow << n;
+    s.setValue(key + "/plugins", still);
+    s.setValue(key + "/keptOff", kept);
+    for (const auto& n : allow)
+        setKeepSwitchedOff(n, false); // on again: nothing should hold it back
+}
+
+std::filesystem::path AppController::savesFolder() const
+{
+    const auto install = currentInstall();
+    return install ? fo4mx::save_backup::savesFolder(*install) : fo4mx::platform::fallout4DocumentsDir() / "Saves";
+}
+
+std::filesystem::path AppController::newestSave() const
+{
+    return fo4mx::diagnostics::newestSave(savesFolder());
+}
+
+QString AppController::newestSaveNote(const QStringList& names) const
+{
+    if (!pipeline_ || !pipeline_->scanned() || names.isEmpty())
+        return {};
+    try {
+        const auto file = newestSave();
+        if (file.empty())
+            return {};
+        std::vector<std::string> list;
+        for (const auto& n : names)
+            list.push_back(ss(n));
+        return qs(fo4mx::saveSwitchNote(fo4mx::diagnostics::readSaveGame(file), list));
+    } catch (const std::exception& e) {
+        return "Your newest save could not be read, so it was not checked: " + QString::fromUtf8(e.what());
+    }
+}
+
+bool AppController::switchPluginsOff(const QStringList& names, QString* message)
+{
+    return switchPlugins(names, false, message);
+}
+
+bool AppController::switchPluginsBackOn(const QStringList& names, QString* message)
+{
+    return switchPlugins(names, true, message);
+}
+
+bool AppController::switchPlugins(const QStringList& names, bool on, QString* message)
+{
+    if (busy_ || !pipeline_ || !pipeline_->scanned()) {
+        *message = "Scan first, so your load order is known.";
+        return false;
+    }
+    const auto& install = pipeline_->session().install;
+    if (managerIsRunning(pipeline_->session())) {
+        *message = "Close your mod manager first: it writes its own files when it exits and would undo the change.";
+        return false;
+    }
+    try {
+        std::vector<std::string> list;
+        for (const auto& n : names)
+            list.push_back(ss(n));
+        fo4mx::FileTransaction tx(on ? "Switch plugins back on" : "Switch plugins off");
+        const auto plan = fo4mx::planPluginSwitch(tx, pipeline_->session(), list, on);
+        if (!plan.problems.empty()) {
+            *message = "Nothing was changed:\n" + bullet(plan.problems, 20);
+            return false;
+        }
+        if (plan.changed.empty()) {
+            *message = on ? "They are on already." : "They are switched off already.";
+            return false;
+        }
+        fo4mx::save_backup::Result saves;
+        if (!on) {
+            try {
+                const auto root = fo4mx::save_backup::backupRoot(install);
+                saves = fo4mx::save_backup::run(fo4mx::save_backup::plan(fo4mx::save_backup::savesFolder(install), root),
+                                                root, fo4mx::save_backup::kKept, std::time(nullptr), "Switch Off");
+            } catch (const std::exception& e) {
+                *message = "Nothing was changed: " + QString::fromUtf8(e.what()) + "\n\nFree some space and try again.";
+                return false;
+            }
+        }
+        try {
+            tx.apply();
+        } catch (...) {
+            noteOwnWrites();
+            throw;
+        }
+        noteOwnWrites();
+        const QString key = switchedOffKey();
+        QSettings s;
+        QStringList recorded = s.value(key + "/plugins").toStringList();
+        QStringList kept = s.value(key + "/keptOff").toStringList();
+        QStringList changeKept;
+        for (const auto& c : plan.changed) {
+            const QString n = qs(c);
+            recorded.removeIf([&](const QString& r) { return r.compare(n, Qt::CaseInsensitive) == 0; });
+            if (on) {
+                if (kept.removeIf([&](const QString& r) { return r.compare(n, Qt::CaseInsensitive) == 0; }))
+                    changeKept << n;
+            } else {
+                recorded << n;
+                if (!keepSwitchedOff().contains(n, Qt::CaseInsensitive)) {
+                    kept << n; // only what this set is taken off again
+                    changeKept << n;
+                }
+            }
+        }
+        s.setValue(key + "/plugins", recorded);
+        s.setValue(key + "/keptOff", kept);
+        for (const auto& n : changeKept)
+            setKeepSwitchedOff(n, !on);
+        *message = QString("%1 %2 switched %3 in %4 (the file was backed up beside it).")
+                       .arg(plan.changed.size())
+                       .arg(plan.changed.size() == 1 ? "plugin" : "plugins")
+                       .arg(on ? "back on" : "off", toQString(install.pluginsFile));
+        if (!saves.folder.empty())
+            *message += QString("\n\nYour %1 newest save(s) were backed up first to %2.")
+                            .arg(saves.saves)
+                            .arg(toQString(saves.folder));
+        *message += on ? "\n\nScan again before the next build."
+                       : "\n\nScan again, then run an Update Build before you Apply. Switch Back On on this page undoes "
+                         "this.";
+        emit dataChanged();
+        return true;
+    } catch (const std::exception& e) {
+        *message = "Nothing was changed (every completed step was undone): " + QString::fromUtf8(e.what());
+        return false;
+    }
+}
+
 bool AppController::canSwitchBack() const
 {
     const auto dir = switchBackDirectory();
@@ -2262,6 +2431,7 @@ bool AppController::switchBack(QString* message)
         }
         noteOwnWrites();
         fo4mx::switch_back::markSwitchedBack(dir);
+        forgetPluginsSwitchedOn(); // the load order from before Apply can have them on
         *message = "Switched back: your setup is as it was before Apply to Game (backups of what was replaced are "
                    "kept next to each file). Scan again before the next build.";
         if (!saves.folder.empty())

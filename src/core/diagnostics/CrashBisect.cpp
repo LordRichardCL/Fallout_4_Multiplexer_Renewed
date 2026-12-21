@@ -133,6 +133,14 @@ std::string formatCrashBisect(const CrashBisect& b, const PluginDependents& depe
     if (all.size() > b.off.size())
         out += "    and the plugins that need them: " +
                join(std::vector<std::string>(all.begin() + static_cast<long>(b.off.size()), all.end()), ", ") + "\n";
+    // Suspected too, and tested by being on this time.
+    const std::set<std::string> off(all.begin(), all.end());
+    std::vector<std::string> on;
+    for (const auto& p : b.candidates)
+        if (!off.count(p))
+            on.push_back(p);
+    if (!on.empty())
+        out += "\nAlso suspected, but left on this time: " + join(on, ", ") + ".\n";
     out += "\nKeep the rest on. Play the way that crashed, then record whether it crashed again. Switch the "
            "plugins back on once the search is over. A save made in a session with plugins switched off can lose "
            "their data: test on a copy, or a new game.\n";

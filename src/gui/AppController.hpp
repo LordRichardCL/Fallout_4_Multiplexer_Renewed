@@ -95,6 +95,9 @@ public:
     // The app itself just wrote watched files (Apply to Game, Switch Back, Export): the change events they cause
     // in the next few seconds are not the user's, so they do not offer Pre-Check.
     void noteOwnWrites();
+    bool switchPlugins(const QStringList& names, bool on, QString* message);
+    QString switchedOffKey() const;    // QSettings group of this load order's list
+    void forgetPluginsSwitchedOn();    // ones switched on again elsewhere (mod manager, Switch Back)
     // Also preview inactive plugins when scanning (saved at once).
     bool previewInactive() const { return config_.scan.previewInactive; }
     void setPreviewInactive(bool preview);
@@ -148,6 +151,18 @@ public:
     const std::vector<fo4mx::Recommendation>& recommendations() const;
     // Plugins none of whose records reach the game, and what needs them (engine/RedundantPlugins); as above.
     const std::vector<fo4mx::RedundantPlugin>& redundantPlugins() const;
+    // Switches plugins off in the load order the game reads (engine/PluginSwitch): the newest saves and the file
+    // are backed up first, and they are kept switched off, so no later build reads them again. Remembered, so
+    // they can be switched back on. False with `message` when nothing was changed.
+    bool switchPluginsOff(const QStringList& names, QString* message);
+    bool switchPluginsBackOn(const QStringList& names, QString* message);
+    // The ones switched off that way and still off.
+    QStringList pluginsSwitchedOff() const;
+    // Where this install keeps its saves (a Mod Organizer 2 profile can have its own), and the newest one there.
+    std::filesystem::path savesFolder() const;
+    std::filesystem::path newestSave() const;
+    // What switching them off means for the newest save (empty: no save, or it cannot be read).
+    QString newestSaveNote(const QStringList& names) const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;

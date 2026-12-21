@@ -6,6 +6,8 @@
 
 #include "diagnostics/RecorderLog.hpp"
 
+#include "engine/SupportBundle.hpp"
+
 #include <optional>
 
 class QLabel;
@@ -31,6 +33,11 @@ public:
     // The tool cards' columns for a page this wide: 3, 2 or 1 (so their text and buttons stay whole).
     static int toolColumnsFor(int width);
     int toolColumns() const { return toolColumns_; }
+    // What the support bundle would hold now.
+    fo4mx::SupportBundleInputs supportBundleInputs();
+    // Follows the game: seen running, then closed for 30 s, the test steps count it as played and the Last Session
+    // Summary is offered. True when it was offered.
+    bool followGame(bool running, qint64 now);
 
 protected:
     void resizeEvent(QResizeEvent* e) override;

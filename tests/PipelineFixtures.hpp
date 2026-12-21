@@ -138,6 +138,37 @@ inline std::filesystem::path buildInstall(const std::string& name)
     return root;
 }
 
+// Redundant plugins: whether each could really be switched off. Master.esm defines six records; Loses.esp's are all
+// replaced by Wins.esp. The others are copies: Copy.esp (and CopyPatch.esp, needing it) are free to go, WithArchive.esp
+// loads an archive, Needed.esp is a master of Wins.esp, WithIni.esp has a settings file. CopyOfChange.esp only repeats
+// the change Behind.esp makes, so Behind.esp still matters.
+inline std::filesystem::path buildRedundantInstall(const std::string& name)
+{
+    auto root = buildInstall(name);
+    auto data = root / "Game" / "Data";
+    std::vector<Record> base;
+    for (uint32_t i = 0; i < 6; ++i)
+        base.push_back(record("FACT", 0x01000900 + i, {zs("EDID", "Fac" + std::to_string(i)), zs("FULL", "Base")}));
+    auto changed = [&](uint32_t i, const char* name) {
+        return record("FACT", 0x01000900 + i, {zs("EDID", "Fac" + std::to_string(i)), zs("FULL", name)});
+    };
+    writePlugin(data / "Master.esm", {"Fallout4.esm"}, base, ESM);
+    writePlugin(data / "Loses.esp", {"Fallout4.esm", "Master.esm"}, {changed(0, "Old"), base[1]});
+    writePlugin(data / "Copy.esp", {"Fallout4.esm", "Master.esm"}, {base[2]});
+    writePlugin(data / "CopyPatch.esp", {"Fallout4.esm", "Master.esm", "Copy.esp"}, {base[2]});
+    writePlugin(data / "WithArchive.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
+    std::filesystem::copy_file(data / "ModA - Main.ba2", data / "WithArchive - Main.ba2");
+    writePlugin(data / "WithIni.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
+    writeFile(data / "WithIni.ini", "[General]\n");
+    writePlugin(data / "Needed.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
+    writePlugin(data / "Wins.esp", {"Fallout4.esm", "Master.esm", "Needed.esp"}, {changed(0, "New")});
+    writePlugin(data / "Behind.esp", {"Fallout4.esm", "Master.esm"}, {changed(4, "Mine")});
+    writePlugin(data / "CopyOfChange.esp", {"Fallout4.esm", "Master.esm", "Behind.esp"}, {changed(4, "Mine")});
+    writeFile(root / "plugins.txt", "*Master.esm\n*Loses.esp\n*Copy.esp\n*CopyPatch.esp\n*WithArchive.esp\n"
+                                    "*WithIni.esp\n*Needed.esp\n*Wins.esp\n*Behind.esp\n*CopyOfChange.esp\n");
+    return root;
+}
+
 inline PipelineConfig configFor(const std::filesystem::path& root)
 {
     PipelineConfig cfg;

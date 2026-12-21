@@ -6,6 +6,8 @@
 #include "assets/AssetPreview.hpp"
 #include "engine/PrevisCheck.hpp"
 #include "engine/RedundantPlugins.hpp"
+#include "engine/PluginSwitch.hpp"
+#include "diagnostics/SaveGame.hpp"
 #include "engine/ValidationActions.hpp"
 
 using namespace fo4mx;
@@ -1859,34 +1861,10 @@ TEST(validation_findings_group_by_what_to_do)
     CHECK(fo4mx::validationActionHint("Warning", "Something New").find("watch for it in game") != std::string::npos);
 }
 
-// Redundant plugins: whether each could really be switched off. Master.esm defines six records; Loses.esp's are all
-// replaced by Wins.esp. The others are copies: Copy.esp (and CopyPatch.esp, needing it) are free to go, WithArchive.esp
-// loads an archive, Needed.esp is a master of Wins.esp, WithIni.esp has a settings file. CopyOfChange.esp only repeats
-// the change Behind.esp makes, so Behind.esp still matters.
+// See buildRedundantInstall: whether each plugin could really be switched off.
 TEST(redundant_plugins_name_what_needs_them)
 {
-    auto root = buildInstall("redundant");
-    auto data = root / "Game" / "Data";
-    std::vector<Record> base;
-    for (uint32_t i = 0; i < 6; ++i)
-        base.push_back(record("FACT", 0x01000900 + i, {zs("EDID", "Fac" + std::to_string(i)), zs("FULL", "Base")}));
-    auto changed = [&](uint32_t i, const char* name) {
-        return record("FACT", 0x01000900 + i, {zs("EDID", "Fac" + std::to_string(i)), zs("FULL", name)});
-    };
-    writePlugin(data / "Master.esm", {"Fallout4.esm"}, base, ESM);
-    writePlugin(data / "Loses.esp", {"Fallout4.esm", "Master.esm"}, {changed(0, "Old"), base[1]});
-    writePlugin(data / "Copy.esp", {"Fallout4.esm", "Master.esm"}, {base[2]});
-    writePlugin(data / "CopyPatch.esp", {"Fallout4.esm", "Master.esm", "Copy.esp"}, {base[2]});
-    writePlugin(data / "WithArchive.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
-    std::filesystem::copy_file(data / "ModA - Main.ba2", data / "WithArchive - Main.ba2");
-    writePlugin(data / "WithIni.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
-    writeFile(data / "WithIni.ini", "[General]\n");
-    writePlugin(data / "Needed.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
-    writePlugin(data / "Wins.esp", {"Fallout4.esm", "Master.esm", "Needed.esp"}, {changed(0, "New")});
-    writePlugin(data / "Behind.esp", {"Fallout4.esm", "Master.esm"}, {changed(4, "Mine")});
-    writePlugin(data / "CopyOfChange.esp", {"Fallout4.esm", "Master.esm", "Behind.esp"}, {changed(4, "Mine")});
-    writeFile(root / "plugins.txt", "*Master.esm\n*Loses.esp\n*Copy.esp\n*CopyPatch.esp\n*WithArchive.esp\n"
-                                    "*WithIni.esp\n*Needed.esp\n*Wins.esp\n*Behind.esp\n*CopyOfChange.esp\n");
+    auto root = buildRedundantInstall("redundant");
     auto cfg = configFor(root);
     cfg.databasePath.clear();
     Pipeline p(cfg);
@@ -1918,4 +1896,98 @@ TEST(redundant_plugins_name_what_needs_them)
         for (const auto& r : list)
             std::printf("  %s: %s %s\n", p.session().pluginName(r.plugin).c_str(),
                         fo4mx::describeRedundant(r).c_str(), fo4mx::redundantAction(p.session(), r).c_str());
+}
+
+// Switching plugins off and back on in plugins.txt: only the "*" changes, checked against the file as it is now.
+TEST(plugins_are_switched_off_and_back_on)
+{
+    const std::string text = "# header\r\n*A.esp\r\n B.esp\r\n*C.esp.ghost\r\n\r\n*Last.esp"; // no final line break
+    std::vector<std::string> changed;
+    const auto off = fo4mx::setPluginsEnabled(text, {"a.ESP", "B.esp", "Last.esp", "None.esp"}, false, &changed);
+    CHECK_EQ(off, std::string("# header\r\nA.esp\r\n B.esp\r\n*C.esp.ghost\r\n\r\nLast.esp"));
+    CHECK(changed == std::vector<std::string>({"A.esp", "Last.esp"})); // B.esp was off already
+    CHECK_EQ(fo4mx::setPluginsEnabled(off, changed, true), text);
+    CHECK_EQ(fo4mx::setPluginsEnabled("", {"A.esp"}, true), std::string());
+
+    auto root = buildRedundantInstall("switchoff");
+    auto data = root / "Game" / "Data";
+    const auto file = root / "plugins.txt";
+    auto read = [&] {
+        std::ifstream in(file, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    const std::string before = read();
+    auto cfg = configFor(root);
+    cfg.databasePath.clear();
+    Pipeline p(cfg);
+    p.scan();
+    auto attempt = [&](const std::vector<std::string>& names, bool on) {
+        FileTransaction tx("test");
+        auto plan = fo4mx::planPluginSwitch(tx, p.session(), names, on);
+        CHECK_EQ(tx.empty(), !plan.problems.empty() || plan.changed.empty());
+        if (!tx.empty())
+            tx.apply();
+        return plan;
+    };
+    // Copy.esp is a master of CopyPatch.esp: alone it is refused, together they go.
+    auto plan = attempt({"Copy.esp"}, false);
+    CHECK_EQ(plan.problems.size(), size_t(1));
+    CHECK(!plan.problems.empty() && plan.problems[0].find("CopyPatch.esp stays on") != std::string::npos);
+    CHECK_EQ(read(), before);
+    plan = attempt({"Copy.esp", "CopyPatch.esp"}, false);
+    CHECK_EQ(plan.changed.size(), size_t(2));
+    CHECK(read().find("\nCopy.esp\nCopyPatch.esp\n") != std::string::npos);
+    CHECK(attempt({"Copy.esp"}, false).changed.empty()); // off already
+    // Back on: not without its master, then as it was, byte for byte.
+    CHECK_EQ(attempt({"CopyPatch.esp"}, true).problems.size(), size_t(1));
+    CHECK(attempt({"CopyPatch.esp", "Copy.esp"}, true).problems.empty());
+    CHECK_EQ(read(), before);
+    // A plugin enabled since the scan could need anything: scan first.
+    writeFile(file, before + "*New.esp\n");
+    plan = attempt({"Loses.esp"}, false);
+    CHECK(!plan.problems.empty() && plan.problems[0].find("Scan again") != std::string::npos);
+    std::filesystem::remove(file);
+    CHECK(!attempt({"Loses.esp"}, false).problems.empty());
+
+    // The save: whether it was made with any of them.
+    const auto save = diagnostics::parseSaveGame(fakeSave({"Fallout4.esm", "Copy.esp"}, {"Small.esl"}));
+    CHECK(fo4mx::saveSwitchNote(save, {"Loses.esp"}).find("was not made with it") != std::string::npos);
+    const auto note = fo4mx::saveSwitchNote(save, {"copy.esp", "SMALL.esl", "Loses.esp"});
+    CHECK(note.find("Nora, level 23") != std::string::npos);
+    CHECK(note.find("made with Copy.esp, Small.esl. They add") != std::string::npos);
+}
+
+// A build in the load order keeps its masters: one of them is never called free to switch off, and switching it off
+// is refused. A plugin only read as a source (switched off already) is not offered.
+TEST(redundant_plugins_respect_the_build_in_the_game)
+{
+    auto root = buildRedundantInstall("redundantbuild");
+    auto data = root / "Game" / "Data";
+    PluginWriter w;
+    PluginHeader h;
+    h.record.signature = sig::TES4;
+    h.record.formVersion = 131;
+    h.author = fo4mx::kGeneratorAuthor;
+    h.masters = {{"Fallout4.esm", 0}, {"Loses.esp", 0}};
+    w.setHeader(h);
+    w.write(data / "Built.esp");
+    writeFile(root / "plugins.txt", "*Master.esm\n*Loses.esp\nCopy.esp\n*Wins.esp\n*Needed.esp\n*Built.esp\n");
+    auto cfg = configFor(root);
+    cfg.databasePath.clear();
+    cfg.install.sources = fo4mx::PluginSources::AllListed;
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    bool loses = false;
+    for (const auto& r : fo4mx::redundantPlugins(p.session(), p.conflicts())) {
+        CHECK(p.session().pluginName(r.plugin) != "Copy.esp"); // a source here, but it takes no slot
+        if (p.session().pluginName(r.plugin) == "Loses.esp") {
+            loses = true;
+            CHECK(!r.canSwitchOff());
+            CHECK(fo4mx::redundantAction(p.session(), r).find("Built.esp has it as a master") != std::string::npos);
+        }
+    }
+    CHECK(loses);
+    FileTransaction tx("test");
+    CHECK_EQ(fo4mx::planPluginSwitch(tx, p.session(), {"Loses.esp"}, false).problems.size(), size_t(1));
 }

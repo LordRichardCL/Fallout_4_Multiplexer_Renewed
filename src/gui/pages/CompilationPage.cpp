@@ -715,7 +715,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         auto* p = app_->pipeline();
         if (!p)
             return;
-        const auto r = p->readiness(fo4mx::diagnostics::newestSave());
+        const auto r = p->readiness(app_->newestSave());
         if (r.ready()) {
             syncTestBuild();
             test_session::mark("ready");

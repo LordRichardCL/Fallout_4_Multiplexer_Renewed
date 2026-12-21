@@ -51,6 +51,9 @@ private:
     void reload();
     void showDetails(int row);
     void showBlocker(int row);
+    void updateSwitchButtons();
+    // Chooses among the redundant plugins to switch off, or the ones switched off to switch back on.
+    void chooseSwitch(bool on);
 
     FilterChips* chips_;
     QWidget* summary_;
@@ -62,6 +65,8 @@ private:
     QPushButton* exclude_;
     QPushButton* redirect_ = nullptr;
     QPushButton* keepOff_ = nullptr;
+    QPushButton* switchOff_ = nullptr; // shown with the Redundant list
+    QPushButton* switchOn_ = nullptr;
     QString selectedPlugin_;
     bool generatedMode_ = false;
     QCheckBox* showInactive_;
