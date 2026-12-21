@@ -87,7 +87,7 @@ The navigation groups the pages: **Your mods** (Changes, Plugins, Conflicts, Ass
 
 After an analysis, the Dashboard says how many **recommendations** it has for your load order, with the most serious first; **Show** lists them all, each with what was found and what to do. They are rules applied to what the plugins change, not guesses about what a mod is for, so check a mod's page before switching it off:
 - **Fix:** a master that loads after a plugin that needs it (sort the load order), or a master that is missing or switched off (the game closes at the start-up screen).
-- **Check:** a plugin none of whose changed records reach the game (later plugins overwrite all of them); a plugin whose records are all copies of the original that loads after plugins that change them, so it undoes them; two patches made for the same mods that change the same records (usually only one is needed).
+- **Check:** a plugin none of whose changed records reach the game (later plugins overwrite all of them), with what still needs it, or that it can be switched off; a plugin whose records are all copies of the original that loads after plugins that change them, so it undoes them; two patches made for the same mods that change the same records (usually only one is needed).
 - **Note:** a plugin that changes nothing (every record identical to the one it overrides), and the plugins that lose the most changes to a later plugin not made for them.
 
 The support bundle includes them as `recommendations.txt`. Command line: `fo4mx recommend <install>` (exit code 2 when something must be fixed).
@@ -99,6 +99,8 @@ The list shows the plugins your game loads. Switch on **Show inactive plugins** 
 Filter by ESM/ESP/ESL, conflicting, disabled, eligible, ineligible, or **Generated** (the compiled outputs).
 
 **The summary above the table** counts every analysed plugin: **Total**, **Eligible** (will be compiled) and **Ineligible** (everything that will not be: plugins holding something the compiler cannot reproduce, retained ones such as the base game, Creation Club or your exclusions, inactive ones and unreadable ones; the card says how many of each). Eligible + Ineligible is always the total. Each is broken down by file type: ESL, ESL-flagged ESP, ESP and ESM (an ESM with the ESL flag counts as an ESM; its tooltip says how many). Click a card to filter the table to it; the **Ineligible** chip shows the same plugins as the card.
+
+**Redundant** lists the plugins none of whose records reach the game (copies of the original, or replaced by later plugins) and how many slots switching them off would free. Select one to see why, and whether something still needs it: a plugin that stays and has it as a master, its own archives (`<name> - Main.ba2`) or `.ini`, or a script or settings file naming it. Plugins that add new records are never listed. Plugins that will compile give up their slot with your next build anyway, so the ones that stay gain you the most. It needs a Scan and Analyse in this session. No file shows everything a mod is for, so check its page first, switch it off in your mod manager, and Scan again. On the command line, `fo4mx recommend` prints the same total.
 
 **Blocking Types** lists every record type the compiler does not support yet that appears in your load order:
 
@@ -276,7 +278,7 @@ Press **Compile**. Everything happens in memory and is then validated. The **Val
 
 Each line is OK, NOTE or FAIL. FAIL means fix that first. Command line: `fo4mx ready <install> [--save save.fos]`, which exits with code 2 when not ready.
 
-**The Compilation page.** Options on the left, results on the right, and the actions at the bottom (Save Settings, Open Folder, Export, Ready to Test?, Apply to Game, Compile) with the progress of compile, export and apply. Every option has a one-line description; the **?** beside it explains it in full. **Presets** at the top right set the switches in one click; they never change the number of outputs, their name, the folder or the allocation:
+**The Compilation page.** Options on the left, results on the right, and the actions at the bottom in the order you use them (Compile, Export, Ready to Test?, Apply to Game, Test Steps), with the progress of compile, export and apply above them. **More** holds Open Folder, Build History and, when there are any, the plugins you allowed back; **Switch Back** appears after an Apply. Every option has a one-line description; the **?** beside it explains it in full. **Presets** at the top right set the switches in one click; they never change the number of outputs, their name, the folder or the allocation:
 - **Safest** (start here): combine compatible changes only; plugins that add new quests, dialogue or NPCs stay in the load order.
 - **Recommended** (once a Safest build works in game): also apply your patch choices, merge cell settings, translate previs files, build Multiplexer_Patch.esp, and compile new quests, dialogue and NPCs.
 - **Advanced**: your own switches, including the risky ones (light outputs, placeholders, Master Redirection, broken references as null); shown when the switches match neither preset.
@@ -472,7 +474,7 @@ of the load order at export. After a **Scan**, the app reopens the latest finish
 - every plugin it compiled is still found.
 
 The Compilation page then says *Last build reopened: <export>*, and **Apply to Game**, **Ready to Test?** and
-**Open Folder** work on it. They are available before a scan too: **Open Folder** opens the last export, and
+**More → Open Folder** work on it. They are available before a scan too: **Open Folder** opens the last export, and
 **Ready to Test?** and **Apply to Game** offer to Scan first (they need your load order; nothing is compiled
 again) and carry on when the scan finishes. **Export** still needs a compilation (the records are not in memory). When its files
 or compiled plugins are gone, the page says why and you compile again.

@@ -173,6 +173,20 @@ int runScreenshots(gui::AppController& controller, gui::MainWindow& window, cons
             break;
         }
 
+    // Redundant plugins, the first one selected.
+    for (auto* b : window.findChildren<QPushButton*>())
+        if (b->isVisible() && b->text() == "Redundant") {
+            b->click();
+            window.grab().save(outDir.filePath("13b-redundant-plugins.png"));
+            for (auto* view : window.findChildren<QTableView*>())
+                if (view->isVisible() && view->model() && view->model()->rowCount() > 0) {
+                    view->setCurrentIndex(view->model()->index(0, 0));
+                    break;
+                }
+            window.grab().save(outDir.filePath("13c-redundant-plugin.png"));
+            break;
+        }
+
     // Record dependency graph with the details panel.
     window.showPage("Dependencies");
     for (auto* tabs : window.findChildren<QTabWidget*>()) {

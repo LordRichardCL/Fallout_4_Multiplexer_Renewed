@@ -1,4 +1,6 @@
 #include "widgets/Widgets.hpp"
+
+#include "widgets/FlowLayout.hpp"
 #include <QHelpEvent>
 #include <QToolTip>
 #include <QKeyEvent>
@@ -160,11 +162,12 @@ void StageIndicator::paintEvent(QPaintEvent*)
     }
 }
 
-FilterChips::FilterChips(const QStringList& labels, QWidget* parent) : QWidget(parent), labels_(labels)
+FilterChips::FilterChips(const QStringList& labels, QWidget* parent, bool wrap) : QWidget(parent), labels_(labels)
 {
-    auto* l = new QHBoxLayout(this);
+    QLayout* l = wrap ? static_cast<QLayout*>(new FlowLayout(this, 6)) : new QHBoxLayout(this);
     l->setContentsMargins(0, 0, 0, 0);
-    l->setSpacing(6);
+    if (!wrap)
+        l->setSpacing(6);
     group_ = new QButtonGroup(this);
     group_->setExclusive(true);
     for (int i = 0; i < labels.size(); ++i) {
@@ -177,7 +180,8 @@ FilterChips::FilterChips(const QStringList& labels, QWidget* parent) : QWidget(p
         group_->addButton(b, i);
         l->addWidget(b);
     }
-    l->addStretch();
+    if (auto* row = qobject_cast<QHBoxLayout*>(l))
+        row->addStretch();
     connect(group_, &QButtonGroup::idClicked, this, [this](int id) { emit changed(labels_[id]); });
 }
 
@@ -548,10 +552,9 @@ QWidget* sectionHeader(const QString& icon, const QString& title, QLabel** summa
     if (summary) {
         *summary = new QLabel;
         (*summary)->setObjectName("OptionDescription");
-        h->addWidget(*summary, 1);
-    } else {
-        h->addStretch(1);
+        h->addWidget(*summary);
     }
+    h->addStretch(1); // the title stays on the left when the summary is hidden
     if (chevron) {
         *chevron = new QLabel("▸");
         (*chevron)->setObjectName("OptionDescription");
@@ -586,7 +589,10 @@ CollapsibleSection::CollapsibleSection(const QString& icon, const QString& title
     toggle->setStyleSheet("QPushButton#SectionToggle { background: transparent; border: none; }");
     toggle->lower();
     auto resize = [toggle, head] { toggle->setGeometry(head->rect()); };
-    connect(toggle, &QPushButton::clicked, this, [this] { setExpanded(!expanded_); });
+    connect(toggle, &QPushButton::clicked, this, [this] {
+        setExpanded(!expanded_);
+        emit toggled(expanded_);
+    });
     struct Fitter : QObject {
         std::function<void()> fit;
         bool eventFilter(QObject*, QEvent* e) override

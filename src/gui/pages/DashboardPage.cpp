@@ -499,7 +499,7 @@ void DashboardPage::fillAttention(bool have)
     if (!app_->busy())
         if (const auto note = app_->slowerBuildNote(); !note.empty()) {
             auto* history = makeButton("Build History");
-            connect(history, &QPushButton::clicked, this, [this] { emit navigate("Compilation"); });
+            connect(history, &QPushButton::clicked, this, [this] { emit app_->buildHistoryRequested(); });
             attention_->addWidget(makeAttentionRow("warning", theme::kYellow, "Loading got slower with a recent build",
                                                    QString::fromStdString(note), history));
         }

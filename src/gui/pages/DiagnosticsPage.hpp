@@ -21,6 +21,8 @@ namespace gui {
 
 // Reads a Diagnostic Recorder session (MultiplexerDiagnosticRecorder.dll) and shows what it
 // recognises: likely causes, the evidence in the log, and what to check.
+class CollapsibleSection;
+
 class DiagnosticsPage : public Page {
     Q_OBJECT
 public:
@@ -45,8 +47,13 @@ protected:
 
 private:
     void layoutTools(int width);
-    QGridLayout* tools_ = nullptr;
-    std::vector<QWidget*> toolCards_;
+    struct ToolGroup {
+        QGridLayout* grid = nullptr;
+        std::vector<QWidget*> cards;
+    };
+    ToolGroup mainTools_, moreTools_; // the usual tools, and the checks for one kind of problem
+    CollapsibleSection* optionalTools_ = nullptr;
+    std::vector<QWidget*> optionalCards_; // its three cards: Load Monitor, xEdit, Diagnostic Recorder
     int toolColumns_ = 0;
     void open(const QString& file);
     // Buffout 4 crash log read against the latest build (empty: the newest one, else ask).

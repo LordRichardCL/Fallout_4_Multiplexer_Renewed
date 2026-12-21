@@ -35,6 +35,7 @@ protected:
 private:
     QStringList linkNames_; // every plugin name (HTML-escaped), longest first, for links in the details
     QString linked(const QString& escaped) const;
+    QString redundantHtml(const QString& plugin = {}) const;
     QSet<int> hiddenColumns_{7, 9}; // plugin list columns hidden (right-click the header to change)
     struct SummaryCard {
         QFrame* frame = nullptr;

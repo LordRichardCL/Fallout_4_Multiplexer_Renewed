@@ -5,6 +5,7 @@
 #include <algorithm>
 #include "assets/AssetPreview.hpp"
 #include "engine/PrevisCheck.hpp"
+#include "engine/RedundantPlugins.hpp"
 #include "engine/ValidationActions.hpp"
 
 using namespace fo4mx;
@@ -1856,4 +1857,65 @@ TEST(validation_findings_group_by_what_to_do)
     CHECK(groups[1].categories[1].hint.find("lighting") != std::string::npos);
     CHECK_EQ(groups[2].findings, size_t(9));
     CHECK(fo4mx::validationActionHint("Warning", "Something New").find("watch for it in game") != std::string::npos);
+}
+
+// Redundant plugins: whether each could really be switched off. Master.esm defines six records; Loses.esp's are all
+// replaced by Wins.esp. The others are copies: Copy.esp (and CopyPatch.esp, needing it) are free to go, WithArchive.esp
+// loads an archive, Needed.esp is a master of Wins.esp, WithIni.esp has a settings file. CopyOfChange.esp only repeats
+// the change Behind.esp makes, so Behind.esp still matters.
+TEST(redundant_plugins_name_what_needs_them)
+{
+    auto root = buildInstall("redundant");
+    auto data = root / "Game" / "Data";
+    std::vector<Record> base;
+    for (uint32_t i = 0; i < 6; ++i)
+        base.push_back(record("FACT", 0x01000900 + i, {zs("EDID", "Fac" + std::to_string(i)), zs("FULL", "Base")}));
+    auto changed = [&](uint32_t i, const char* name) {
+        return record("FACT", 0x01000900 + i, {zs("EDID", "Fac" + std::to_string(i)), zs("FULL", name)});
+    };
+    writePlugin(data / "Master.esm", {"Fallout4.esm"}, base, ESM);
+    writePlugin(data / "Loses.esp", {"Fallout4.esm", "Master.esm"}, {changed(0, "Old"), base[1]});
+    writePlugin(data / "Copy.esp", {"Fallout4.esm", "Master.esm"}, {base[2]});
+    writePlugin(data / "CopyPatch.esp", {"Fallout4.esm", "Master.esm", "Copy.esp"}, {base[2]});
+    writePlugin(data / "WithArchive.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
+    std::filesystem::copy_file(data / "ModA - Main.ba2", data / "WithArchive - Main.ba2");
+    writePlugin(data / "WithIni.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
+    writeFile(data / "WithIni.ini", "[General]\n");
+    writePlugin(data / "Needed.esp", {"Fallout4.esm", "Master.esm"}, {base[3]});
+    writePlugin(data / "Wins.esp", {"Fallout4.esm", "Master.esm", "Needed.esp"}, {changed(0, "New")});
+    writePlugin(data / "Behind.esp", {"Fallout4.esm", "Master.esm"}, {changed(4, "Mine")});
+    writePlugin(data / "CopyOfChange.esp", {"Fallout4.esm", "Master.esm", "Behind.esp"}, {changed(4, "Mine")});
+    writeFile(root / "plugins.txt", "*Master.esm\n*Loses.esp\n*Copy.esp\n*CopyPatch.esp\n*WithArchive.esp\n"
+                                    "*WithIni.esp\n*Needed.esp\n*Wins.esp\n*Behind.esp\n*CopyOfChange.esp\n");
+    auto cfg = configFor(root);
+    cfg.databasePath.clear();
+    Pipeline p(cfg);
+    p.scan();
+    CHECK(fo4mx::redundantPlugins(p.session(), nullptr).empty()); // nothing claimed without the analysis
+    p.analyse();
+    const auto list = fo4mx::redundantPlugins(p.session(), p.conflicts());
+    auto get = [&](const char* name) -> const fo4mx::RedundantPlugin* {
+        for (const auto& r : list)
+            if (p.session().pluginName(r.plugin) == name)
+                return &r;
+        return nullptr;
+    };
+    auto action = [&](const char* name) {
+        const auto* r = get(name);
+        return r ? fo4mx::redundantAction(p.session(), *r) : std::string("not listed");
+    };
+    CHECK(get("Loses.esp") && get("Loses.esp")->canSwitchOff());
+    CHECK(get("Loses.esp") && get("Loses.esp")->overridden == 1 && get("Loses.esp")->identical == 1);
+    CHECK(get("Copy.esp") && get("Copy.esp")->canSwitchOff());
+    CHECK(action("Copy.esp").find("Switch off with it: CopyPatch.esp") != std::string::npos);
+    CHECK(action("WithArchive.esp").find("Leave it on: it loads WithArchive - Main.ba2") != std::string::npos);
+    CHECK(action("WithIni.esp").find("WithIni.ini") != std::string::npos);
+    CHECK(action("Needed.esp").find("Wins.esp has it as a master") != std::string::npos);
+    CHECK(!get("Wins.esp") && !get("Master.esm") && !get("Behind.esp"));
+    const auto total = fo4mx::redundantTotal(p.session(), list);
+    CHECK(total.find("4 plugins can be switched off, freeing 4 full slots.") == 0); // Loses, Copy, CopyPatch, CopyOfChange
+    if (total.find("4 plugins") != 0)
+        for (const auto& r : list)
+            std::printf("  %s: %s %s\n", p.session().pluginName(r.plugin).c_str(),
+                        fo4mx::describeRedundant(r).c_str(), fo4mx::redundantAction(p.session(), r).c_str());
 }

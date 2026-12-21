@@ -19,6 +19,7 @@
 #include "engine/SupportBundle.hpp"
 #include "engine/BuildComparison.hpp"
 #include <set>
+#include "engine/RedundantPlugins.hpp"
 #include "diagnostics/CrashBisect.hpp"
 #include "diagnostics/CrashLog.hpp"
 #include "diagnostics/DumpDiver.hpp"
@@ -986,6 +987,8 @@ int cmdRecommend(const Args& a)
     p.analyse();
     const auto list = recommend(p.session(), p.conflicts());
     std::fputs(formatRecommendations(list).c_str(), stdout);
+    if (const auto total = redundantTotal(p.session(), redundantPlugins(p.session(), p.conflicts())); !total.empty())
+        std::printf("\n%s\n", total.c_str());
     return std::any_of(list.begin(), list.end(), [](const Recommendation& r) { return r.severity >= 3; }) ? 2 : 0;
 }
 

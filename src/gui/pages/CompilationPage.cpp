@@ -41,7 +41,9 @@
 #include <QProgressBar>
 #include <QDateTime>
 #include <functional>
+#include <QAction>
 #include <QGridLayout>
+#include <QMenu>
 #include <QScrollArea>
 #include <QSignalBlocker>
 #include <QSpinBox>
@@ -109,7 +111,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     apply_->setIcon(lineIcon("install", theme::kText, 15));
     apply_->setToolTip("Mod Organizer 2: switch the profile's load order to the output plugins. All installs: add "
                        "compiled plugins' archives to Fallout4Custom.ini so their assets keep loading.");
-    openFolder_ = makeButton("Open Folder");
+    openFolder_ = new QAction("Open Folder", this);
     openFolder_->setIcon(lineIcon("folder", theme::kText, 15));
     auto* saveSettings = makeSaveSettingsButton();
 
@@ -661,13 +663,16 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     // ---- Action bar (bottom) ----
     auto* bar = new QFrame;
     bar->setObjectName("ActionBar");
-    auto* bh = new QHBoxLayout(bar);
-    bh->setContentsMargins(28, 10, 28, 10);
+    auto* rows = new QVBoxLayout(bar); // the progress above the buttons, so neither cuts the other
+    rows->setContentsMargins(28, 8, 28, 10);
+    rows->setSpacing(6);
+    auto* bh = new QHBoxLayout;
     bh->setSpacing(10);
     pipe_ = new QLabel;
     pipe_->setTextFormat(Qt::RichText);
     pipe_->setObjectName("OptionDescription");
-    bh->addWidget(pipe_);
+    rows->addWidget(pipe_);
+    rows->addLayout(bh);
     bh->addStretch();
     switchBack_ = makeButton("Switch Back…");
     switchBack_->setIcon(lineIcon("refresh", theme::kText, 15));
@@ -683,17 +688,26 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     testSteps_->setToolTip("The testing guide as a checklist: export, Ready to Test?, Apply, play, read the Last "
                            "Session Summary, then keep the build or Switch Back. Remembers how far you got.");
     connect(testSteps_, &QPushButton::clicked, this, &CompilationPage::showTestSteps);
-    allowedBack_ = makeButton("Allowed Back…");
+    allowedBack_ = new QAction("Allowed Back…", this);
     allowedBack_->setToolTip("The plugins your last build compiled that you allowed back into the load order, with "
                              "the records saves made with that build lose for each. Untick one to stop allowing it.");
-    allowedBack_->hide();
-    connect(allowedBack_, &QPushButton::clicked, this, &CompilationPage::reviewAllowedBack);
-    history_ = makeButton("Build History…");
+    allowedBack_->setVisible(false);
+    connect(allowedBack_, &QAction::triggered, this, &CompilationPage::reviewAllowedBack);
+    history_ = new QAction("Build History…", this);
     history_->setToolTip("Every build made with this app, newest first: exported or stopped, what it read and "
                          "compiled, and what changed against the build before it");
-    connect(history_, &QPushButton::clicked, this, &CompilationPage::showBuildHistory);
-    for (auto* b : {saveSettings, openFolder_, history_, allowedBack_, export_, switchBack_, testSteps_, ready_, apply_,
-                    compile_})
+    connect(history_, &QAction::triggered, this, &CompilationPage::showBuildHistory);
+    // The way through, left to right; what is needed now and then is under More.
+    auto* more = makeButton("More");
+    more->setObjectName("moreActions");
+    auto* moreMenu = new QMenu(more);
+    moreMenu->setToolTipsVisible(true);
+    for (auto* a : {openFolder_, history_, allowedBack_})
+        moreMenu->addAction(a);
+    more->setMenu(moreMenu);
+    bh->insertWidget(0, saveSettings);
+    bh->insertWidget(1, more);
+    for (auto* b : {switchBack_, compile_, export_, ready_, apply_, testSteps_})
         bh->addWidget(b);
     connect(ready_, &QPushButton::clicked, this, [this] {
         if (needsScanFirst(ready_, "Ready to Test?"))
@@ -1006,7 +1020,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         else
             QMessageBox::warning(this, "Apply to Game", msg);
     });
-    connect(openFolder_, &QPushButton::clicked, this, [this] {
+    connect(openFolder_, &QAction::triggered, this, [this] {
         auto* p = app_->pipeline();
         if (const auto src = p ? p->applySource() : fo4mx::Pipeline::ApplySource{})
             QDesktopServices::openUrl(QUrl::fromLocalFile(
@@ -1015,6 +1029,10 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(last))); // before a scan: the last export
     });
     connect(app_, &AppController::allowedBackReviewRequested, this, &CompilationPage::reviewAllowedBack);
+    connect(app_, &AppController::buildHistoryRequested, this, [this] {
+        emit navigate("Compilation");
+        showBuildHistory();
+    });
     connect(app_, &AppController::testStepsRequested, this, [this] {
         emit navigate("Compilation");
         showTestSteps();

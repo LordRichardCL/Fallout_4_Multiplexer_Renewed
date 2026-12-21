@@ -98,27 +98,35 @@ int DiagnosticsPage::toolColumnsFor(int width)
 
 void DiagnosticsPage::layoutTools(int width)
 {
-    if (!tools_)
-        return;
     const int columns = toolColumnsFor(width);
-    if (columns != toolColumns_) {
-        toolColumns_ = columns;
-        for (auto* card : toolCards_)
-            tools_->removeWidget(card);
-        for (int c = 0; c < 3; ++c)
-            tools_->setColumnStretch(c, c < columns ? 1 : 0);
-        for (size_t i = 0; i < toolCards_.size(); ++i)
-            tools_->addWidget(toolCards_[i], static_cast<int>(i) / columns, static_cast<int>(i) % columns);
-    }
-    // Each card at least as tall as its wrapped text and button need at the width it gets: the grid's own
-    // minimum is a guess at the text's width, too short when the font is wider (the button was squeezed).
-    // The width is worked out from the page's (less the body's margins and a scroll bar), so it is never more
-    // than the card gets, and the height never less than it needs.
+    const bool changed = columns != toolColumns_;
+    toolColumns_ = columns;
     const int scrollBar = style()->pixelMetric(QStyle::PM_ScrollBarExtent);
-    const int column = (width - 56 - scrollBar - tools_->horizontalSpacing() * (columns - 1)) / columns;
-    for (auto* card : toolCards_)
-        if (card->layout())
-            card->setMinimumHeight(column > 0 ? std::max(card->layout()->totalHeightForWidth(column), 0) : 0);
+    for (auto* group : {&mainTools_, &moreTools_}) {
+        if (!group->grid)
+            continue;
+        if (changed) {
+            for (auto* card : group->cards)
+                group->grid->removeWidget(card);
+            for (int c = 0; c < 3; ++c)
+                group->grid->setColumnStretch(c, c < columns ? 1 : 0);
+            for (size_t i = 0; i < group->cards.size(); ++i)
+                group->grid->addWidget(group->cards[i], static_cast<int>(i) / columns, static_cast<int>(i) % columns);
+        }
+        // Each card at least as tall as its wrapped text and button need at the width it gets: the grid's own
+        // minimum is a guess at the text's width, too short when the font is wider (the button was squeezed).
+        // The width is worked out from the page's (less the margins around it and a scroll bar), so it is never
+        // more than the card gets, and the height never less than it needs.
+        const int margins = 56 + (group == &moreTools_ ? 36 : 0); // the section's own margins and frame
+        const int column = (width - margins - scrollBar - group->grid->horizontalSpacing() * (columns - 1)) / columns;
+        for (auto* card : group->cards)
+            if (card->layout())
+                card->setMinimumHeight(column > 0 ? std::max(card->layout()->totalHeightForWidth(column), 0) : 0);
+    }
+    // The optional tools' cards the same: one column inside their section.
+    const int one = width - 56 - 36 - scrollBar;
+    for (auto* card : optionalCards_)
+        card->setMinimumHeight(one > 0 ? std::max(card->layout()->totalHeightForWidth(one), 0) : 0);
 }
 
 void DiagnosticsPage::resizeEvent(QResizeEvent* e)
@@ -191,12 +199,10 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                                 "Something went wrong in the game? Find the mod behind it, or check a save first.",
                                 {}, "diagnostics"));
 
-    // The tools, each with the situation it is for.
-    // Laid out in 3, 2 or 1 columns by the page's width (layoutTools).
-    tools_ = new QGridLayout;
-    tools_->setSpacing(12);
-    auto tool = [&](int, int, const QString& icon, const QColor& accent, const QString& title, const QString& when,
-                    QPushButton* button) {
+    // The tools, each with the situation it is for: the usual ones first, the checks for one kind of problem in
+    // a section, and the optional programs in another. Laid out in 3, 2 or 1 columns by the page's width.
+    auto addTool = [](ToolGroup& group, const QString& icon, const QColor& accent, const QString& title,
+                      const QString& when, QPushButton* button) {
         auto* f = new QFrame;
         f->setObjectName("Card");
         f->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Minimum);
@@ -217,17 +223,21 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         v->addWidget(d, 1);
         button->setSizePolicy(QSizePolicy::Maximum, QSizePolicy::Fixed);
         v->addWidget(button, 0, Qt::AlignLeft);
-        toolCards_.push_back(f);
+        group.cards.push_back(f);
     };
+    for (auto* g : {&mainTools_, &moreTools_}) {
+        g->grid = new QGridLayout;
+        g->grid->setSpacing(12);
+    }
     auto* last = makeButton("Last Session Summary", nullptr, "diagnostics");
     last->setObjectName("lastSessionSummary");
     last->setToolTip("Reads every log the last game session left (crash log, Papyrus log, f4se.log, and the Load "
                      "Monitor, Diagnostic Recorder and Dump Diver logs when those are installed) and lists what "
                      "they point at, with the button that reads each in full.");
-    tool(0, 0, "diagnostics", theme::kBlue, "After a test session",
-         "What the last game session's logs point at, all in one page: how it ended, plugins F4SE did not load, "
-         "scripts filling the Papyrus log, refused saves.",
-         last);
+    addTool(mainTools_, "diagnostics", theme::kBlue, "After a test session",
+            "Start here: what the last session's logs point at, all in one page: how it ended, plugins F4SE did not "
+            "load, scripts filling the Papyrus log, refused saves.",
+            last);
     connect(last, &QPushButton::clicked, this, [this] { showLastSession(); });
     connect(app_, &AppController::crashSearchRequested, this, [this] {
         emit navigate("Diagnostics");
@@ -237,46 +247,68 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         emit navigate("Diagnostics");
         showLastSession();
     });
-    tool(0, 0, "warning", theme::kRed, "The game crashed",
-         "Reads the newest Buffout 4 crash log and names the original mod behind every compiled record in it.", crash);
-    tool(0, 1, "warning", theme::kYellow, "Scripts misbehave",
-         "Lists the most frequent Papyrus script errors and the mods behind the records they name.", papyrus);
-    tool(0, 2, "validation", theme::kGreen, "Before loading a save",
-         "Says whether a save would lose anything with your load order, or with the build you just compiled.",
-         saveCheck);
-    tool(1, 0, "check", theme::kGreen, "Popups and menus",
-         "Did the compiled mods' start-up quests run, and which MCM menus should appear? Checks the last session.",
-         startup);
-    tool(1, 1, "conflicts", theme::kYellow, "A mod doesn't seem to work",
-         "Names the later plugins that overwrite its changes, so the game uses their version of its records.",
-         overwritten);
-    tool(1, 2, "export", theme::kBlue, "Asking for help",
-         "One zip with the reports, logs and readings to send. No mod files; your user name is taken out.", bundle);
-    tool(2, 0, "check", theme::kYellow, "Objects or NPCs don't appear",
-         "The game holds at most 2,097,152 loaded references. Shows how many were in use, with the Pointer Handle "
-         "Limit Fix that doubles it.",
-         handles);
-    tool(2, 1, "warning", theme::kRed, "A cell crashes or flickers",
-         "Checks every cell: deleted references and navmeshes (a classic crash), missing precombined meshes and "
-         "previs files, previs read with the wrong plugin's master list, precombines broken by a later mod. No build "
-         "needed.",
-         cells);
-    tool(2, 2, "diagnostics", theme::kBlue, "Loading is slow or hangs",
-         "Reads the Load Monitor's log: the stages, the longest silences and what the game was doing then, memory, "
-         "and how long start-up and save loads took.",
-         loadLog);
+    addTool(mainTools_, "warning", theme::kRed, "The game crashed",
+            "Reads the newest Buffout 4 crash log and names the original mod behind every compiled record in it.",
+            crash);
     auto* bisect = makeButton("Crash Search…", nullptr, "conflicts");
     bisect->setObjectName("crashSearch");
     bisect->setToolTip("Finds the plugin behind a crash that keeps happening, by halves: each test session switches "
                        "off half of the plugins still suspected (to start with, those the latest build brought in "
                        "or changed). About five sessions find one plugin among thirty.");
-    tool(3, 0, "conflicts", theme::kRed, "The same crash keeps happening",
-         "Narrows it down to one plugin over a few sessions: says which half to switch off next, and remembers "
-         "the results.",
-         bisect);
+    addTool(mainTools_, "conflicts", theme::kRed, "The same crash keeps happening",
+            "Narrows it down to one plugin over a few sessions: says which half to switch off next, and remembers "
+            "the results.",
+            bisect);
     connect(bisect, &QPushButton::clicked, this, [this] { showCrashSearch(); });
+    addTool(mainTools_, "conflicts", theme::kYellow, "A mod doesn't seem to work",
+            "Names the later plugins that overwrite its changes, so the game uses their version of its records.",
+            overwritten);
+    addTool(mainTools_, "validation", theme::kGreen, "Before loading a save",
+            "Says whether a save would lose anything with your load order, or with the build you just compiled.",
+            saveCheck);
+    addTool(mainTools_, "export", theme::kBlue, "Asking for help",
+            "One zip with the reports, logs and readings to send. No mod files; your user name is taken out.", bundle);
+
+    addTool(moreTools_, "warning", theme::kYellow, "Scripts misbehave",
+            "Lists the most frequent Papyrus script errors and the mods behind the records they name.", papyrus);
+    addTool(moreTools_, "check", theme::kGreen, "Popups and menus",
+            "Did the compiled mods' start-up quests run, and which MCM menus should appear? Checks the last session.",
+            startup);
+    addTool(moreTools_, "check", theme::kYellow, "Objects or NPCs don't appear",
+            "The game holds at most 2,097,152 loaded references. Shows how many were in use, with the Pointer Handle "
+            "Limit Fix that doubles it.",
+            handles);
+    addTool(moreTools_, "warning", theme::kRed, "A cell crashes or flickers",
+            "Checks every cell: deleted references and navmeshes (a classic crash), missing precombined meshes and "
+            "previs files, previs read with the wrong plugin's master list, precombines broken by a later mod. No "
+            "build needed.",
+            cells);
+    addTool(moreTools_, "diagnostics", theme::kBlue, "Loading is slow or hangs",
+            "Reads the Load Monitor's log: the stages, the longest silences and what the game was doing then, memory, "
+            "and how long start-up and save loads took.",
+            loadLog);
+    l->addLayout(mainTools_.grid);
+    // Opened or closed as you left it.
+    auto section = [this, l](const char* name, const QString& icon, const QString& title, const QString& summary) {
+        const QString key = QString("diagnostics/") + name + "Open";
+        auto* s = new CollapsibleSection(icon, title, QSettings().value(key, false).toBool());
+        s->setObjectName(name);
+        s->setStyleSheet("CollapsibleSection { background: transparent; }");
+        s->setSummary(summary);
+        s->body()->setSpacing(10);
+        connect(s, &CollapsibleSection::toggled, this, [this, key](bool open) {
+            QSettings().setValue(key, open);
+            layoutTools(width());
+        });
+        l->addWidget(s);
+        return s;
+    };
+    section("moreChecks", "check", "Checks for one kind of problem",
+            "scripts, popups and menus, missing objects, cells, slow loading")
+        ->body()
+        ->addLayout(moreTools_.grid);
+    optionalTools_ = section("optionalTools", "diagnostics", "Optional tools", "");
     layoutTools(1200);
-    l->addLayout(tools_);
 
     // The Load Monitor: installed or not, the 0.7 editions left behind, and its package.
     QVBoxLayout* lm = nullptr;
@@ -308,7 +340,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     for (auto* b : {lmRead, lmCompare, lmPrepare, lmOld, lmFolder})
         lmButtons->addWidget(b);
     lm->addLayout(lmButtons);
-    l->addWidget(lmCard);
+    optionalTools_->body()->addWidget(lmCard);
     connect(loadLog, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
     connect(lmRead, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
     connect(lmPrepare, &QPushButton::clicked, this, [this] { prepareLoadMonitor(); });
@@ -359,7 +391,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         "plugin the same way) is the mod's own, not the build's.");
     xeButtons->addWidget(xeHow);
     xe->addLayout(xeButtons);
-    l->addWidget(xeCard);
+    optionalTools_->body()->addWidget(xeCard);
     connect(xeStart, &QPushButton::clicked, this, [this] { startXEdit(); });
     connect(xeRead, &QPushButton::clicked, this, [this] { readXEditLog({}); });
 
@@ -415,7 +447,9 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     rec->addWidget(noLog_, 1);
     findings_->hide();
     summary_->hide();
-    l->addWidget(recCard, 1);
+    optionalTools_->body()->addWidget(recCard);
+    optionalCards_ = {lmCard, xeCard, recCard};
+    l->addStretch(1);
 
     connect(newest, &QPushButton::clicked, this, [this] {
         const auto file = dg::newestSession(dg::defaultRecorderFolder());
@@ -1235,7 +1269,9 @@ void DiagnosticsPage::open(const QString& file)
 {
     file_ = file;
     noLog_->hide();
+    optionalTools_->setExpanded(true); // where the session is shown
     findings_->show();
+    layoutTools(width());
     summary_->show();
     session_ = dg::loadRecorderLog(toPath(file));
     std::optional<dg::PackageContext> package;
@@ -1295,6 +1331,7 @@ void DiagnosticsPage::refresh()
     showInstallStatus();
     showLoadMonitorStatus();
     showXEditStatus();
+    layoutTools(width()); // the texts may have changed
 }
 
 void DiagnosticsPage::showXEditStatus()
@@ -1771,6 +1808,9 @@ void DiagnosticsPage::showLoadMonitorStatus()
     else if (!current)
         lines << "<b>Not installed.</b> Prepare Install Package puts it, ready to install as a mod, in the output "
                  "folder (or turn it on in Settings to ship it with each export).";
+    if (optionalTools_)
+        optionalTools_->setSummary(QString("Load Monitor, xEdit, Diagnostic Recorder") +
+                                   (old.isEmpty() ? "" : " · old Load Monitor editions are installed: open to remove them"));
     if (!old.isEmpty())
         lines << QString("<span style=\"color:#e0a040\"><b>Old editions installed:</b> %1. One of them runs "
                          "instead of this one: Remove Old Editions…, or remove them in your mod manager.</span>")

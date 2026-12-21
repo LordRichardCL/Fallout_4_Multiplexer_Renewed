@@ -1,5 +1,7 @@
 #include "engine/Recommendations.hpp"
 
+#include "engine/RedundantPlugins.hpp"
+
 #include <algorithm>
 #include <map>
 #include <set>
@@ -122,6 +124,15 @@ std::vector<Recommendation> recommend(const Session& session, const ConflictRepo
         }
     }
 
+    // Which plugins could really go: also looks at what needs them (masters, archives, files naming them).
+    const auto redundant = redundantPlugins(session, conflicts);
+    auto redundancy = [&](PluginIndex p) -> const RedundantPlugin* {
+        for (const auto& r : redundant)
+            if (r.plugin == p)
+                return &r;
+        return nullptr;
+    };
+
     // Plugins whose every record is identical to the version it overrides. Loading last, such copies undo the
     // changes of the plugins before them (ItmRecord::cancelsChanges).
     std::vector<size_t> cancels(session.plugins.size(), 0);
@@ -144,13 +155,19 @@ std::vector<Recommendation> recommend(const Session& session, const ConflictRepo
             r.detail = all + (one ? " a copy" : " copies") + " of the original (xEdit: Identical To Master), and it "
                              "loads after plugins that change " + (one ? "it" : "them") + ", so the game gets the "
                              "original back.";
-            r.action = "Switch it off, or move it above the plugins it undoes. Keep it only if it is meant to "
-                       "undo them.";
+            const auto* x = redundancy(p.index);
+            r.action = x && !x->canSwitchOff()
+                           ? "Move it above the plugins it undoes, unless it is meant to undo them. " +
+                                 redundantAction(session, *x)
+                           : "Switch it off, or move it above the plugins it undoes. Keep it only if it is meant to "
+                             "undo them.";
         } else {
             r.severity = 1;
             r.title = p.name + " changes nothing";
             r.detail = all + " identical to the version it overrides (xEdit: Identical To Master).";
-            r.action = "It can usually be switched off.";
+            const auto* x = redundancy(p.index);
+            r.action = x ? redundantAction(session, *x)
+                         : "Check what else needs it (other plugins, its archives, scripts) before switching it off.";
         }
         add(std::move(r));
     }
@@ -236,8 +253,11 @@ std::vector<Recommendation> recommend(const Session& session, const ConflictRepo
         r.title = "None of " + p.name + "'s changes reach the game";
         r.detail = "Later plugins overwrite every one of the " + plural(loses[p.index], "record", "records") +
                    " it changes: " + by + ".";
-        r.action = "If you want its changes, load it after them or use a patch made for both. If it is an old "
-                   "patch they replace, it can be switched off.";
+        const auto* x = redundancy(p.index);
+        r.action = "If you want its changes, load it after them or use a patch made for both. Otherwise: " +
+                   (x ? redundantAction(session, *x)
+                      : std::string("check what else needs it (other plugins, its archives, scripts) before "
+                                    "switching it off."));
         r.plugins = {p.index};
         for (const auto& [w, c] : v)
             r.plugins.push_back(w);

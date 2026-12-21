@@ -60,7 +60,8 @@ private:
 class FilterChips : public QWidget {
     Q_OBJECT
 public:
-    explicit FilterChips(const QStringList& labels, QWidget* parent = nullptr);
+    // `wrap`: a row too long for the page goes on to a second line instead of cutting the labels.
+    explicit FilterChips(const QStringList& labels, QWidget* parent = nullptr, bool wrap = false);
     QString current() const;
     void setCurrent(const QString& label);
     // Shows a count after a chip's label ("Critical  12"); -1 shows the label alone. current() is unchanged.
@@ -155,6 +156,9 @@ public:
     void setSummary(const QString& text);
     void setExpanded(bool on);
     bool expanded() const { return expanded_; }
+
+signals:
+    void toggled(bool expanded); // the user opened or closed it (not setExpanded)
 
 private:
     QWidget* bodyWidget_;

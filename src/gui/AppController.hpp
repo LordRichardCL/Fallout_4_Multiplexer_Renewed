@@ -12,6 +12,8 @@
 #include "diagnostics/XEditCheck.hpp"
 #include "util/UpdateCheck.hpp"
 
+#include "engine/RedundantPlugins.hpp"
+
 #include <QObject>
 #include <QSqlDatabase>
 #include <QString>
@@ -158,6 +160,8 @@ public:
     // What to look at in the scanned load order (engine/Recommendations), worked out once per analysis.
     // Empty while busy or before a scan.
     const std::vector<fo4mx::Recommendation>& recommendations() const;
+    // Plugins none of whose records reach the game, and what needs them (engine/RedundantPlugins); as above.
+    const std::vector<fo4mx::RedundantPlugin>& redundantPlugins() const;
     std::vector<BuildFolder> builds() const;
     // How many of the newest builds "Delete older builds" keeps (saved at once; at least 1).
     int keepBuilds() const;
@@ -311,6 +315,7 @@ signals:
     void lastSessionRequested();
     // The Dashboard's reminders: the Compilation page opens the test steps, Diagnostics the crash search.
     void testStepsRequested();
+    void buildHistoryRequested();
     void crashSearchRequested();
     void dataChanged();
     void logMessage(int level, const QString& text);
@@ -356,6 +361,7 @@ private:
     fo4mx::update::Result update_;
     bool updateRunning_ = false;
     mutable const void* recommendationsFor_ = nullptr; // the conflict report they were worked out from
+    mutable std::vector<fo4mx::RedundantPlugin> redundant_;
     mutable size_t recommendationsGroups_ = 0;
     mutable bool computedRecommendations_ = false;
     std::filesystem::path activeDatabase_; // the saved results database (what readDb() opens)

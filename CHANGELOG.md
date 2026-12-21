@@ -11,6 +11,14 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Redundant plugins.** Plugins → *Redundant* lists the plugins none of whose records reach the game, how many slots switching them off would free, and for each one whether something still needs it (a plugin that stays, its own archives or `.ini`, a script or settings file naming it). `fo4mx recommend` prints the total.
+  *Tested:* a new check over ten plugins (replaced, copied, undoing an earlier change, needed as a master, with an archive, with an `.ini`), a GUI check of the page before a scan, and the page opened in the app here on that test install. **Not yet tried on a real load order or in game.**
+
+- **Fixed: Recommendations said a plugin that changes nothing "can usually be switched off"** without checking whether anything needs it. It now names what does. *Tested:* the same check.
+
+- **Diagnostics and Compilation are less crowded; nothing was removed.** Diagnostics opens with the six usual tools; the checks for one kind of problem and the optional tools (Load Monitor, xEdit, Diagnostic Recorder) are in two sections that stay open or closed as you leave them. On the Compilation page the actions are in the order you use them, and Open Folder, Build History and Allowed Back are under *More*. The Dashboard's *Build History* button now opens the history itself.
+  *Tested:* GUI checks at three window widths (every card and button whole, the sections remembered, the menu's actions working) and by looking at the pages here on Linux; not on Windows by hand.
+
 - **Fixed: Test Steps followed the oldest exported build** instead of the newest, so a new export did not start the steps over. *Tested:* the Test Steps GUI check now writes two exported builds and checks the newest is used (it failed before the fix).
 
 - **Fixed: Crash Search could rule out the culprit** when it was switched off only because it needs a plugin in the half switched off (a patch for that mod) and the session did not crash. Such plugins now count in the half switched off, and Copy List includes every plugin to switch off. *Tested:* new checks: a patch switched off with its master and still suspected after a session without a crash, a half needing every other suspect replaced by the other half, dependents of dependents listed.

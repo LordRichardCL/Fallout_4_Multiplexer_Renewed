@@ -9,6 +9,7 @@ class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
 class QPushButton;
+class QAction;
 class QSpinBox;
 class QTableView;
 class QTreeView;
@@ -100,11 +101,11 @@ private:
     QPushButton* export_;
     QPushButton* ready_ = nullptr;
     QPushButton* testSteps_ = nullptr;
-    QPushButton* allowedBack_ = nullptr;
-    QPushButton* history_ = nullptr;
+    QAction* allowedBack_ = nullptr; // these three are in the More menu
+    QAction* history_ = nullptr;
     QPushButton* apply_;
     QPushButton* switchBack_ = nullptr;
-    QPushButton* openFolder_;
+    QAction* openFolder_ = nullptr;
     StageIndicator* stages_;
     QLabel* summary_;
     QTabWidget* tabs_;

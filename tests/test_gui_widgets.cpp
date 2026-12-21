@@ -25,6 +25,7 @@
 #include <QScrollBar>
 #include <QScrollArea>
 #include <QMessageBox>
+#include <QAction>
 #include <QComboBox>
 #include <QCompleter>
 #include "db/Database.hpp"
@@ -466,7 +467,11 @@ private slots:
         QVERIFY(comp);
         comp->refresh();
         QVERIFY(!app_->pipeline() || !app_->pipeline()->scanned());
-        QVERIFY(childWithText<QPushButton>(comp, "Open Folder")->isEnabled());
+        auto* openFolder = childWithText<QAction>(comp, "Open Folder");
+        QVERIFY(openFolder && openFolder->isEnabled());
+        // It is under More, with Build History; the way through is on the bar itself.
+        auto* more = comp->findChild<QPushButton*>("moreActions");
+        QVERIFY(more && more->menu() && more->menu()->actions().contains(openFolder));
         QVERIFY(childWithText<QPushButton>(comp, "Ready to Test?")->isEnabled());
         QVERIFY(childWithText<QPushButton>(comp, "Apply to Game…")->isEnabled());
         QVERIFY(!childWithText<QPushButton>(comp, "Export")->isEnabled());
@@ -744,8 +749,8 @@ private slots:
         auto* page = window_->findChild<gui::CompilationPage*>();
         QVERIFY(page);
         page->refresh();
-        auto* button = childWithText<QPushButton>(page, "Allowed Back (2)…");
-        QVERIFY(button && !button->isHidden());
+        auto* button = childWithText<QAction>(page, "Allowed Back (2)…");
+        QVERIFY(button && button->isVisible());
         bool listed = false;
         whenOpen([&](QWidget* w) {
             auto* d = qobject_cast<QDialog*>(w);
@@ -757,13 +762,13 @@ private slots:
                 quest->setChecked(false);
             QTest::mouseClick(childWithText<QPushButton>(d, "Save"), Qt::LeftButton);
         });
-        QTest::mouseClick(button, Qt::LeftButton);
+        button->trigger();
         QVERIFY(listed);
         QVERIFY(allowed == std::vector<std::string>{"Weapons.esp"});
         QCOMPARE(button->text(), QString("Allowed Back (1)…"));
         allowed.clear();
         page->refresh();
-        QVERIFY(button->isHidden());
+        QVERIFY(!button->isVisible());
     }
 
     // The build history lists each build, newest first; the FormID Stability guide offers its choices; the
@@ -794,8 +799,8 @@ private slots:
         second.pluginsUpdatedCount = 1;
         fo4mx::build_history::append(file, second);
         page->refresh();
-        auto* history = childWithText<QPushButton>(page, "Build History…");
-        QVERIFY(history && !history->isHidden());
+        auto* history = childWithText<QAction>(page, "Build History…");
+        QVERIFY(history && history->isVisible());
         int rows = -1;
         QString newest, moved, plugins, startupHeader, startup;
         whenOpen([&](QWidget* w) {
@@ -813,7 +818,7 @@ private slots:
             if (auto* d = qobject_cast<QDialog*>(w))
                 d->reject();
         });
-        QTest::mouseClick(history, Qt::LeftButton);
+        history->trigger();
         QCOMPARE(rows, 2);
         QCOMPARE(newest, QString("Stopped (1 blocking)"));
         QCOMPARE(moved, gui::formatCount(357571));
@@ -1188,6 +1193,22 @@ private slots:
         }
     }
 
+    // Plugins → Redundant lists nothing it has not checked: before a scan it says what to run.
+    void redundant_plugins_need_a_scan()
+    {
+        window_->showPage("Plugins");
+        auto* chip = childWithText<QPushButton>(currentPage(), "Redundant");
+        QVERIFY(chip);
+        QCoreApplication::processEvents(); // the page just shown is laid out
+        for (auto* c : chip->parentWidget()->findChildren<QPushButton*>("Chip")) // no label is cut
+            QVERIFY2(c->width() >= c->sizeHint().width(), qPrintable(c->text()));
+        chip->click();
+        auto* table = currentPage()->findChild<QTableView*>();
+        QCOMPARE(table->model()->rowCount(), 0);
+        QVERIFY(currentPage()->findChild<QTextBrowser*>()->toPlainText().contains("Run Scan and Analyse"));
+        childWithText<QPushButton>(currentPage(), "All")->click();
+    }
+
     // The Dashboard's steps are its actions: Review opens the Conflict Centre, Play & check Diagnostics.
     // The Dashboard reminds of a crash search under way and of test steps begun, each opening its window.
     void dashboard_reminds_of_crash_search_and_test_steps()
@@ -1304,7 +1325,20 @@ private slots:
         QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(1300), 3);
         QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(900), 2);
         QCOMPARE(gui::DiagnosticsPage::toolColumnsFor(600), 1);
+        QSettings().remove("diagnostics/moreChecksOpen");
+        QSettings().remove("diagnostics/optionalToolsOpen");
+        {
+            // To start with: the six usual tools; the rest one click away, left open or closed as you left it.
+            gui::DiagnosticsPage first(app_.get());
+            auto* checks = first.findChild<gui::CollapsibleSection*>("moreChecks");
+            auto* tools = first.findChild<gui::CollapsibleSection*>("optionalTools");
+            QVERIFY(checks && tools && !checks->expanded() && !tools->expanded());
+            for (auto* section : {checks, tools})
+                section->findChild<QPushButton*>("SectionToggle")->click();
+            QVERIFY(checks->expanded() && tools->expanded());
+        }
         gui::DiagnosticsPage page(app_.get());
+        QVERIFY(page.findChild<gui::CollapsibleSection*>("moreChecks")->expanded());
         // Not on the screen: a real window (Windows CI) is fitted to the screen, smaller than 1,300 px.
         page.setAttribute(Qt::WA_DontShowOnScreen);
         const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
@@ -1331,13 +1365,24 @@ private slots:
                 QVERIFY2(text->height() >= text->heightForWidth(text->width()), qPrintable(button->text()));
                 QVERIFY(button->geometry().bottom() <= card->contentsRect().bottom());
             }
-            QVERIFY(cards >= 9); // the nine tool cards (and any section card with a button and a description)
+            QVERIFY(cards >= 11); // every tool card, in both groups
             if (!shots.isEmpty())
                 scroll->widget()->grab().save(shots + QString("/diagnostics-%1.png").arg(size.width()));
         }
         // "How to check" and "How to record" are the size of the text, not section titles.
         QVERIFY(page.findChildren<QLabel*>("HelpLink").size() >= 2);
         page.hide();
+        QSettings().remove("diagnostics/moreChecksOpen");
+        QSettings().remove("diagnostics/optionalToolsOpen");
+        if (!shots.isEmpty()) {
+            gui::DiagnosticsPage closed(app_.get());
+            closed.setAttribute(Qt::WA_DontShowOnScreen);
+            closed.resize(1300, 900);
+            closed.show();
+            for (int i = 0; i < 3; ++i)
+                QCoreApplication::processEvents();
+            closed.grab().save(shots + "/diagnostics-closed.png");
+        }
     }
 
     // The Load Monitor time line: drawn from a session, with what is under the pointer as its tooltip.

@@ -61,9 +61,11 @@ PluginsPage::PluginsPage(AppController* app, QWidget* parent) : Page(app, parent
             f.write(exportText().toUtf8());
     });
     chips_ = new FilterChips({"All", "ESM", "ESP", "ESL", "Generated", "Conflicting", "Disabled", "Will compile", "Stays",
-                             "Holding Back", "Blocking Types"});
+                             "Holding Back", "Redundant", "Blocking Types"},
+                             nullptr, true);
     chips_->setToolTip("Holding Back: plugins that stay in the load order and keep others there as their masters, "
-                       "most first (those others would compile if they did). Blocking Types: record types the "
+                       "most first (those others would compile if they did). Redundant: plugins none of whose "
+                       "records reach the game, and whether they can be switched off to free a slot. Blocking Types: record types the "
                        "compiler does not support yet, and how many plugins supporting each one would make "
                        "compilable");
     // The game loads the active plugins; the others are listed only when asked for.
@@ -416,6 +418,14 @@ void PluginsPage::reload()
             where += " AND eligibility = 'Eligible'";
         else if (chip == "Stays")
             where += " AND eligibility <> 'Eligible'"; // as the summary: everything that will not be compiled
+        else if (chip == "Redundant") {
+            QStringList marks;
+            for (const auto& r : app_->redundantPlugins()) {
+                binds << QString::fromStdString(app_->pipeline()->session().pluginName(r.plugin));
+                marks << "?";
+            }
+            where += " AND name IN (" + marks.join(",") + ")";
+        }
         const bool holding = chip == "Holding Back";
         if (holding)
             where += " AND holds_back > 0";
@@ -466,9 +476,41 @@ void PluginsPage::reload()
         keepOff_->setVisible(false);
         return;
     }
-    details_->setHtml("<p style='color:#8aa196'>Select a plugin to see its details.</p>");
+    details_->setHtml(chip == "Redundant" ? redundantHtml()
+                                          : "<p style='color:#8aa196'>Select a plugin to see its details.</p>");
     exclude_->setEnabled(false);
-    redirect_->setEnabled(false);    keepOff_->setVisible(false);
+    redirect_->setEnabled(false);
+    keepOff_->setVisible(false);
+}
+
+// What the Redundant list is and what it adds up to; `plugin` given: that plugin's own line (empty when it is
+// not redundant).
+QString PluginsPage::redundantHtml(const QString& plugin) const
+{
+    const auto& list = app_->redundantPlugins();
+    if (!plugin.isEmpty()) {
+        for (const auto& r : list) {
+            const auto& s = app_->pipeline()->session();
+            if (QString::fromStdString(s.pluginName(r.plugin)).compare(plugin, Qt::CaseInsensitive) != 0)
+                continue;
+            return QString("<p><b style='color:%1'>Redundant.</b> %2 %3</p>")
+                .arg(r.canSwitchOff() ? "#3ddc84" : "#f2c94c",
+                     linked(QString::fromStdString(fo4mx::describeRedundant(r)).toHtmlEscaped()),
+                     linked(QString::fromStdString(fo4mx::redundantAction(s, r)).toHtmlEscaped()));
+        }
+        return {};
+    }
+    auto* p = app_->pipeline();
+    if (!p || !p->scanned() || !p->conflicts())
+        return "<h3 style='color:#3ddc84'>Redundant plugins</h3><p>Run Scan and Analyse to look for them.</p>";
+    const QString total = QString::fromStdString(fo4mx::redundantTotal(p->session(), list));
+    return "<h3 style='color:#3ddc84'>Redundant plugins</h3><p><b>" +
+           (!total.isEmpty() ? total : list.empty() ? QString("None found.") : QString("None can be switched off as they are.")) +
+           "</b></p><p>None of these plugins' records reach the game: they are copies of the original, or later "
+           "plugins replace them. Select one to see why, and what still needs it (a master, its archives, scripts "
+           "or settings files naming it). A plugin can matter in ways no file shows, so check its mod page, and "
+           "switch it off in your mod manager; then Scan again.</p><p>Plugins marked <b>Will compile</b> give up "
+           "their slot with your next build anyway; the ones that stay in the load order gain you the most.</p>";
 }
 
 QString PluginsPage::exportText()
@@ -634,6 +676,7 @@ void PluginsPage::showDetails(int row)
     html += QString("<p><b>Compiles?</b> <span style='color:%1'>%2</span><br>%3</p>")
                 .arg(ec.isValid() ? ec.name() : "#d7e4dc", elig.toHtmlEscaped(),
                      linked(v(15)).replace("; ", "<br>"));
+    html += redundantHtml(selectedPlugin_);
     if (q.value(23).toLongLong() > 0)
         html += QString("<p><b>Holds back %1:</b> they stay in the load order only as its masters (or theirs), and "
                         "would compile if it did:<br>%2</p>")

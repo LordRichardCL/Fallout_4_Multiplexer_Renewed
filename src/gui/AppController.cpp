@@ -1656,10 +1656,20 @@ const std::vector<fo4mx::Recommendation>& AppController::recommendations() const
     if (!computedRecommendations_ || recommendationsFor_ != conflicts || recommendationsGroups_ != groups) {
         computedRecommendations_ = true;
         recommendations_ = fo4mx::recommend(pipeline_->session(), conflicts);
+        redundant_ = fo4mx::redundantPlugins(pipeline_->session(), conflicts);
         recommendationsFor_ = conflicts;
         recommendationsGroups_ = groups;
     }
     return recommendations_;
+}
+
+const std::vector<fo4mx::RedundantPlugin>& AppController::redundantPlugins() const
+{
+    static const std::vector<fo4mx::RedundantPlugin> none;
+    if (busy() || !pipeline_ || !pipeline_->scanned())
+        return none;
+    recommendations(); // both are worked out together
+    return redundant_;
 }
 
 void AppController::changesSettled()
