@@ -1,4 +1,6 @@
 #include "engine/Exporter.hpp"
+
+#include "engine/MovedCells.hpp"
 #include "engine/EngineFiles.hpp"
 #include "engine/Redirection.hpp"
 #include "engine/PluginIni.hpp"
@@ -832,6 +834,12 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
             writeText(manifestPath, manifest);
             spdlog::info("Precombined cells: {} files moved under the outputs' names", r.precombinedFiles);
         }
+        // The same cells as a list to walk through in the game.
+        const auto listPath = r.directory / kMovedCellsFile;
+        if (const auto cells = movedCells(session, c); cells.empty())
+            fs::remove(listPath, ec);
+        else
+            writeText(listPath, movedCellsTable(cells));
     }
     // Outputs from the previous build that this build no longer produces.
     for (const auto& name : previousOutputs) {

@@ -11,6 +11,7 @@
 #include "MainWindow.hpp"
 #include "TestSessionState.hpp"
 #include "diagnostics/CrashBisect.hpp"
+#include "engine/MovedCells.hpp"
 #include "engine/SupportBundle.hpp"
 #include "pages/CompilationPage.hpp"
 #include "pages/DiagnosticsPage.hpp"
@@ -27,8 +28,10 @@
 #include <QMessageBox>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QAction>
 #include <QSettings>
 #include <QSignalSpy>
+#include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
 #include <QTimer>
@@ -51,8 +54,8 @@ public:
             if (!w || !w->isVisible())
                 return;
             // A window can reuse the address of the one before it: answered ones are marked.
-            if (!w->property("answered").toBool()) {
-                w->setProperty("answered", true);
+            if (const auto key = "answered" + QByteArray::number(quintptr(this)); !w->property(key).toBool()) {
+                w->setProperty(key, true);
                 since_.start();
                 // Not from this timer's own call: it could not see a window that `step` opens on top.
                 QTimer::singleShot(0, w, [this, w] { step_(w); });
@@ -200,7 +203,7 @@ private slots:
         QVERIFY2(note.contains("made with Copy.esp"), qPrintable(note));
         QCOMPARE(said.size(), 1);
         QVERIFY2(said[0].startsWith("2 plugins switched off"), qPrintable(said[0]));
-        QVERIFY2(said[0].contains("newest save(s) were backed up"), qPrintable(said[0]));
+        QVERIFY2(said[0].contains("Backed up first: your 1 newest save, to"), qPrintable(said[0]));
         auto expected = before;
         for (const char* line : {"*Copy.esp\n", "*CopyPatch.esp\n"})
             expected.erase(expected.find(line), 1);
@@ -266,11 +269,16 @@ private slots:
                     box->accept();
             } else if (w->windowTitle() == "Apply to Game") {
                 press(w, button(w, "Apply") ? "Apply" : "Apply Anyway");
+            } else if (w->objectName() == "movedCellsDialog") {
+                return; // its own steps
             } else {
                 w->close(); // the summary, read
             }
         });
+        QCOMPARE(button(comp, "Ready to Test?")->objectName(), QString("Primary")); // what comes next stands out
+        QVERIFY(button(comp, "Compile")->objectName() != "Primary");
         button(comp, "Ready to Test?")->click();
+        QCOMPARE(button(comp, "Apply to Game…")->objectName(), QString("Primary"));
         QVERIFY2(gui::test_session::done("ready"), qPrintable(said.join("\n")));
         QVERIFY(!gui::test_session::done("apply"));
         button(comp, "Apply to Game…")->click();
@@ -299,6 +307,41 @@ private slots:
         for (size_t at = 0; (at = steps.find("[x] ", at)) != std::string::npos; ++at)
             ++ticked;
         QCOMPARE(ticked, size_t(5)); // all but the decision
+
+        // A build that moved cells: the list, a note for each, both kept and in the bundle.
+        auto* cells = comp->findChild<QAction*>("movedCells");
+        QVERIFY(cells && !cells->isVisible());
+        fo4mx::MovedCell big{"BigHall", "ModN.esp", "Dummy_Plugin_01.esp", "000F2A", 412, true, {"Commonwealth -3,12"}};
+        fo4mx::MovedCell nameless{"", "ModN.esp", "Dummy_Plugin_01.esp", "000F2B", 3, false, {}};
+        const auto listFile = src.exported->directory / fo4mx::kMovedCellsFile;
+        writeFile(listFile, fo4mx::movedCellsTable({big, nameless}));
+        QString copied, progress;
+        bool noCommand = false;
+        {
+            Answers walk([&](QWidget* w) {
+                press(w, "Copy Command");
+                copied = QApplication::clipboard()->text();
+                if (const QString shots = qEnvironmentVariable("FO4MX_SHOTS"); !shots.isEmpty())
+                    w->grab().save(shots + "/moved_cells.png");
+                press(w, "Looked Right"); // and on to the next
+                noCommand = !button(w, "Copy Command")->isEnabled();
+                press(w, "Had a Problem");
+                progress = w->findChild<QLabel*>("movedCellsProgress")->text();
+                w->close();
+            });
+            cells->trigger();
+            QVERIFY(walk.stuck.isEmpty());
+        }
+        QCOMPARE(copied, QString("coc BigHall"));
+        QVERIFY(noCommand);
+        QVERIFY2(progress.startsWith("2 of 2 visited, 1 with a problem"), qPrintable(progress));
+        std::string moved;
+        for (const auto& [name, text] : diag->supportBundleInputs().readings)
+            if (name == "moved cells.txt")
+                moved = text;
+        QVERIFY2(moved.find("[looked right] coc BigHall") != std::string::npos, moved.c_str());
+        QVERIFY2(moved.find("[HAD A PROBLEM] (no name) 000F2B") != std::string::npos, moved.c_str());
+        std::filesystem::remove(listFile);
 
         button(comp, "Switch Back…")->click();
         QVERIFY2(!app_->canSwitchBack(), qPrintable(said.join("\n")));

@@ -100,8 +100,8 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         bool ok = false;
         // Never chosen for the user, even when there is only one.
         const QString pick = QInputDialog::getItem(this, "Mod Organizer 2 instances",
-                                                   QString("%1 instance(s) for Fallout 4 found. Which one do you use?")
-                                                       .arg(items.size()),
+                                                   tidyPlurals(QString("%1 instance(s) for Fallout 4 found. Which one do you use?")
+                                                       .arg(items.size())),
                                                    items, 0, false, &ok);
         if (ok && !pick.isEmpty()) {
             mo2Path_->setText(pick);
@@ -170,6 +170,8 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     });
 
     auto* form = new QFormLayout;
+    form->setHorizontalSpacing(12);
+    form->setVerticalSpacing(8);
     auto* gameRow = pathRow(gamePath_, true, "Fallout 4 folder (contains Fallout4.exe)");
     auto* detect = makeButton("Detect", nullptr, "scan");
     static_cast<QHBoxLayout*>(gameRow->layout())->addWidget(detect);
@@ -262,6 +264,7 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         auto refill = [this](const QString& select = {}) {
             profiles_->clear();
             profiles_->addItems(profiles::names());
+            profiles_->setPlaceholderText("None saved yet");
             if (!select.isEmpty())
                 profiles_->setCurrentText(select);
             else if (!profiles::inUse().isEmpty())

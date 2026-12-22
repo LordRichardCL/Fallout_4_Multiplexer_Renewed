@@ -257,7 +257,7 @@ void DashboardPage::fillHero(bool have)
                      .arg(when(meta("build_reference").toLongLong()), when(meta("build_checked").toLongLong()));
         // Patch choices still waiting do not make the build out of date, but are worth saying here too.
         if (const qint64 pending = pendingChoices())
-            detail += QString(" · %1 patch choice(s) waiting (Review)").arg(formatCount(pending));
+            detail += tidyPlurals(QString(" · %1 patch choice(s) waiting (Review)").arg(formatCount(pending)));
     } else if (status == "Changes Detected") {
         title = "Some files changed";
         detail = QString("Assets changed since the build %1. The compiled records are still valid.")
@@ -625,7 +625,7 @@ void DashboardPage::refresh()
                                          : QString("%1 conflicts sorted").arg(formatCount(conflicts.toLongLong())),
                      conflicts.isEmpty() ? (have ? S::Attention : S::Pending) : analysisStale ? S::Attention : S::Done});
     if (pending)
-        steps.push_back({"review", "Review", QString("%1 choices waiting").arg(formatCount(pending)), S::Attention});
+        steps.push_back({"review", "Review", tidyPlurals(QString("%1 choice(s) waiting").arg(formatCount(pending))), S::Attention});
     else
         steps.push_back({"review", "Review", conflicts.isEmpty() ? "your choices" : "nothing waiting",
                          conflicts.isEmpty() ? S::Pending : S::Done});
@@ -633,7 +633,7 @@ void DashboardPage::refresh()
     steps.push_back({"compile", "Compile",
                      rebuild             ? "update needed"
                      : compiled.isEmpty() ? "make the outputs"
-                                          : QString("%1 output plugins").arg(outputs),
+                                          : tidyPlurals(QString("%1 output plugin(s)").arg(outputs)),
                      rebuild ? S::Attention : compiled.isEmpty() ? (conflicts.isEmpty() ? S::Pending : S::Attention) : S::Done});
     const bool exported = !meta("export_written").isEmpty() || (!status.isEmpty() && status != "Not Built");
     steps.push_back({"install", "Install", exported ? "exported" : "export and apply", exported ? S::Done : S::Pending});
@@ -659,7 +659,8 @@ void DashboardPage::refresh()
                                      : "plugins");
     const qint64 bytes = scalar("SELECT SUM(size_bytes) FROM CompilationGroups").toLongLong();
     tiles_["outputs"]->setValue(n(outputs), outputs.isEmpty() ? QString("output plugins · after Compile")
-                                                              : QString("output plugins · %1").arg(formatBytes(bytes)));
+                                                              : QString(n(outputs) == "1" ? "output plugin · %1" : "output plugins · %1")
+                                                                    .arg(formatBytes(bytes)));
     {
         // Plugin slots: the game loads at most 254 full plugins; light ones have 4,096 of their own.
         const QString fullNow = meta("slots_full_now"), fullAfter = meta("slots_full_after");

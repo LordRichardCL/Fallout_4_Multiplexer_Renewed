@@ -1,3 +1,4 @@
+#include "Format.hpp"
 #include "widgets/Widgets.hpp"
 
 #include "widgets/FlowLayout.hpp"
@@ -821,9 +822,9 @@ QWidget* makeAttentionRow(const QString& icon, const QColor& accent, const QStri
     h->addWidget(ic);
     auto* v = new QVBoxLayout;
     v->setSpacing(1);
-    auto* t = new QLabel(title);
+    auto* t = new QLabel(tidyPlurals(title));
     t->setObjectName("OptionTitle");
-    auto* d = new QLabel(text);
+    auto* d = new QLabel(tidyPlurals(text));
     d->setObjectName("OptionDescription");
     d->setWordWrap(true);
     v->addWidget(t);

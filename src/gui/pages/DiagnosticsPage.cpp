@@ -1,4 +1,5 @@
 #include "pages/DiagnosticsPage.hpp"
+#include "widgets/MovedCellsDialog.hpp"
 #include "widgets/FlowLayout.hpp"
 
 #include "diagnostics/DiagHelpers.hpp"
@@ -933,14 +934,14 @@ void DiagnosticsPage::showWorldCheck()
     auto* l = new QVBoxLayout(&dlg);
     auto* summary = new QLabel;
     summary->setWordWrap(true);
-    QString text = QString("<b>%1 crash risk(s)</b>, %2 finding(s) in all. %3 cells checked, %4 with precombined meshes "
+    QString text = tidyPlurals(QString("<b>%1 crash risk(s)</b>, %2 finding(s) in all. %3 cells checked, %4 with precombined meshes "
                            "(%5 meshes looked for), %6 with their own previs data.")
                        .arg(r->crashRisks())
                        .arg(r->findings.size())
                        .arg(formatCount(qint64(r->cellsChecked)))
                        .arg(formatCount(qint64(r->precombinedCells)))
                        .arg(formatCount(qint64(r->meshesChecked)))
-                       .arg(formatCount(qint64(r->previsCells)));
+                       .arg(formatCount(qint64(r->previsCells))));
     if (!r->assetsChecked)
         text += " <span style='color:#f5c542'>The asset scan did not run, so missing meshes and previs files were not "
                 "looked for: scan with assets to include them.</span>";
@@ -1161,6 +1162,8 @@ fo4mx::SupportBundleInputs DiagnosticsPage::supportBundleInputs()
         for (const auto& s : steps)
             text += std::string(s.done ? "[x] " : "[ ] ") + s.title + "\n";
         in.readings.push_back({"test steps.txt", text});
+        if (const auto cells = fo4mx::readMovedCells(app_->latestExportFolder()); !cells.empty())
+            in.readings.push_back({"moved cells.txt", fo4mx::formatMovedCells(cells, movedCellResults())});
     }
     in.recorderSession = dg::newestSession(dg::defaultRecorderFolder());
     {

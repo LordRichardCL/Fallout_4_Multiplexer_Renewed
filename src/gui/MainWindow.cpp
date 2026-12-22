@@ -345,7 +345,7 @@ MainWindow::MainWindow(AppController* app, QWidget* parent) : QMainWindow(parent
             stageLabel_->setText(ok ? "Checked for changes after a file changed: " + msg : QString());
             return;
         }
-        stageLabel_->setText(QString("%1 %2 — %3").arg(task, ok ? "complete" : "failed", msg.section('\n', 0, 0)));
+        stageLabel_->setText(QString("%1 %2 — %3").arg(task, ok ? "complete" : "failed", tidyPlurals(msg.section('\n', 0, 0))));
         if (ok)
             showSummary(task, msg);
         if (!ok && msg != "Cancelled")
@@ -499,7 +499,7 @@ void MainWindow::showSummary(const QString& task, const QString& message)
     } else if (task == "Compile" || AppController::isBuildTask(task)) {
         title = task + " complete";
         const int kept = count("SELECT COUNT(*) FROM Plugins WHERE eligibility_reason LIKE 'Kept out automatically%'");
-        text = QString("%1 plugins compiled into %2 output plugins.")
+        text = QString("%1 plugin(s) compiled into %2 output plugin(s).")
                    .arg(meta("compiled_plugins").isEmpty() ? QString("—") : meta("compiled_plugins"),
                         meta("output_plugins").isEmpty() ? QString("—") : meta("output_plugins"));
         if (kept)
@@ -516,6 +516,7 @@ void MainWindow::showSummary(const QString& task, const QString& message)
     } else {
         return;
     }
+    text = tidyPlurals(text);
     if (!summary_) {
         summary_ = new QFrame(centralWidget());
         summary_->setObjectName("Toast");

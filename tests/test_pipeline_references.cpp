@@ -210,6 +210,26 @@ TEST(references_folder_of_record_paths)
     CHECK_EQ(s.findPlugin("ModT.esp")->eligibility, Eligibility::Eligible);
 }
 
+// 6b2. CellOffsetCache\<plugin>\ (made by Cell Offset Generator for each plugin the game loads) keeps nothing out;
+//      a folder of any other tool still does.
+TEST(references_cell_offset_cache_is_safe)
+{
+    auto root = referenceInstall("refcelloffsets");
+    auto data = root / "Game" / "Data";
+    writeFile(data / "CellOffsetCache" / "ModS.esp" / "Commonwealth.bin", "offsets");
+    writeFile(data / "SomeCache" / "ModT.esp" / "Commonwealth.bin", "?");
+    Pipeline p(configFor(root));
+    p.scan();
+    p.analyse();
+    const auto& s = p.session();
+    auto refs = referencesOf(s, "ModS.esp");
+    CHECK_EQ(refs.size(), size_t(1));
+    if (!refs.empty())
+        CHECK_EQ(refs[0]->cls, ReferenceClass::Safe);
+    CHECK_EQ(s.findPlugin("ModS.esp")->eligibility, Eligibility::Eligible);
+    CHECK_EQ(s.findPlugin("ModT.esp")->eligibility, Eligibility::Ineligible);
+}
+
 // 6c. A plugin name kept in a named constant (a property returning it, like a mod's table of plugin
 //     names) is classified by the scripts reading the property: never read is Safe; read as
 //     GetFormFromFile's file name or for a presence check, the reason says where.

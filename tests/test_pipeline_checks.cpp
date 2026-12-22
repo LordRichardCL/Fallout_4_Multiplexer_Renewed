@@ -7,6 +7,7 @@
 #include "engine/PrevisCheck.hpp"
 #include "engine/RedundantPlugins.hpp"
 #include "engine/PluginSwitch.hpp"
+#include "engine/MovedCells.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "engine/ValidationActions.hpp"
 
@@ -645,6 +646,11 @@ TEST(new_cells_with_precombines_are_assessed)
 // ModQ's mesh is not installed, so ModQ stays as before. Exported, the copies are listed with their hash.
 TEST(new_interior_cells_move_their_precombines_when_asked)
 {
+    auto teleport = [](uint32_t door) {
+        std::vector<uint8_t> x(36, 0);
+        storeLE<uint32_t>(x.data(), door);
+        return x;
+    };
     auto root = buildInstall("pc2");
     auto data = root / "Game" / "Data";
     std::vector<uint8_t> xcri(8 + 4, 0);
@@ -652,6 +658,9 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     storeLE<uint32_t>(xcri.data() + 8, 0x1234ABCD);
     writePlugin(data / "ModN.esp", {"Fallout4.esm"},
                 {record("CELL", 0x01000801, {zs("EDID", "ModNCell"), raw("XCRI", xcri)}),
+                 record("REFR", 0x01000803, {zs("EDID", "DoorInside"), u32("NAME", 0x800), raw("XTEL", teleport(0x01000805))}),
+                 record("CELL", 0x01000804, {zs("EDID", "ModNPorch")}),
+                 record("REFR", 0x01000805, {zs("EDID", "DoorOutside"), u32("NAME", 0x800), raw("XTEL", teleport(0x01000803))}),
                  record("KYWD", 0x01000802, {zs("EDID", "ModNWord")})});
     writePlugin(data / "ModQ.esp", {"Fallout4.esm"}, {record("CELL", 0x01000801, {zs("EDID", "ModQCell"), raw("XCRI", xcri)})});
     const auto dir = data / "Meshes" / "Precombined" / "ModN.esp";
@@ -711,6 +720,18 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     std::replace(relMesh.begin(), relMesh.end(), '\\', '/');
     CHECK(std::filesystem::exists(result.directory / relMesh));
     CHECK(std::filesystem::exists(result.directory / "Multiplexer_Precombined.tsv"));
+    // The list to walk through: read back from the export, with the way in.
+    const auto walk = fo4mx::readMovedCells(result.directory);
+    CHECK_EQ(walk.size(), size_t(1));
+    if (!walk.empty()) {
+        CHECK_EQ(walk[0].command(), std::string("coc ModNCell"));
+        CHECK_EQ(walk[0].plugin, std::string("ModN.esp"));
+        CHECK_EQ(walk[0].meshes, size_t(1));
+        CHECK(walk[0].previs);
+        CHECK(walk[0].doorsIn == std::vector<std::string>{"ModNPorch"});
+        const auto text = fo4mx::formatMovedCells(walk, {{fo4mx::cellKey(walk[0]), "problem"}});
+        CHECK(text.find("1 cell moved: 0 looked right, 1 had a problem") != std::string::npos);
+    }
 }
 
 // A precombined mesh's FormID renamed in its string table only, keeping its case; a mesh not naming it refused.
@@ -723,7 +744,7 @@ TEST(precombined_mesh_rename_keeps_size_and_case)
     CHECK_EQ(nif.size(), size);
     const auto info = preview::readNifInfo(nif);
     CHECK(info && info->strings[0] == "00000F2A_1234ABCD_OC");
-    CHECK(info && info->strings[1] == "Materials\\00000f2a.bgsm");
+    CHECK(info && info->strings[1] == "Materials\\0001abcd.bgsm"); // a file: keeps its name
     auto other = nifNaming({"Something"});
     CHECK(!renameNifCellId(other, "0001abcd", "00000f2a", problem));
     CHECK(problem.find("no string") != std::string::npos);

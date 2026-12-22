@@ -1,5 +1,7 @@
 #pragma once
 
+#include "engine/MovedCells.hpp"
+
 #include "pages/Page.hpp"
 
 class QScrollArea;
@@ -91,6 +93,8 @@ private:
     void updateImpact();
     QCheckBox* newQuestsNpcs_;
     QCheckBox* movePrecombined_;
+    QAction* movedCells_ = nullptr;
+    std::vector<fo4mx::MovedCell> movedCellList() const; // of the latest export
     QLabel* precombinedImpact_ = nullptr;
     class PluginSelection* selection_ = nullptr;
     QCheckBox* patch_;

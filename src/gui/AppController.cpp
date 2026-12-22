@@ -1746,7 +1746,7 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         *preview = ApplyPreview{};
         if (const auto why = pipeline_->rebuildRecommended(); !why.empty())
             preview->rebuildWarning = qs(why.front()) +
-                                      (why.size() > 1 ? QString(" (and %1 more change(s))").arg(why.size() - 1)
+                                      (why.size() > 1 ? tidyPlurals(QString(" (and %1 more change(s))").arg(why.size() - 1))
                                                       : QString()) + ".";
         preview->vortex = isVortex;
         preview->mo2 = isMo2;
@@ -1929,11 +1929,11 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
                 done << "  \u2022 " + toQString(op.target);
         }
         if (ghosted)
-            done << QString("  \u2022 %1 compiled plugin(s) ghosted (renamed to .ghost)").arg(ghosted);
+            done << tidyPlurals(QString("  \u2022 %1 compiled plugin(s) ghosted (renamed to .ghost)").arg(ghosted));
         if (!savesBackup.folder.empty())
-            done << QString("  \u2022 backed up your %1 newest save(s) to %2")
+            done << tidyPlurals(QString("  \u2022 backed up your %1 newest save(s) to %2")
                         .arg(savesBackup.saves)
-                        .arg(toQString(savesBackup.folder));
+                        .arg(toQString(savesBackup.folder)));
         *message = done.isEmpty() ? QString("Nothing needed to change.")
                                   : "Done (backups kept next to each changed file):\n" + done.join("\n");
         if (!plan.check.blockers.empty() && isMo2) {
@@ -2171,7 +2171,7 @@ void AppController::deleteOlderBuilds(int keep)
     }
     runTask("Delete older builds", [loc, keep, protect](ProgressSink&) {
         const auto r = fo4mx::output::cleanupRuns(loc, size_t(keep), true, protect);
-        QString text = QString("Deleted %1 older build(s).").arg(r.removed.size());
+        QString text = tidyPlurals(QString("Deleted %1 older build(s).").arg(r.removed.size()));
         if (!r.skipped.empty()) {
             QStringList why;
             for (const auto& [folder, reason] : r.skipped)
@@ -2332,9 +2332,9 @@ bool AppController::switchPlugins(const QStringList& names, bool on, QString* me
                        .arg(plan.changed.size() == 1 ? "plugin" : "plugins")
                        .arg(on ? "back on" : "off", toQString(install.pluginsFile));
         if (!saves.folder.empty())
-            *message += QString("\n\nYour %1 newest save(s) were backed up first to %2.")
+            *message += tidyPlurals(QString("\n\nBacked up first: your %1 newest save(s), to %2.")
                             .arg(saves.saves)
-                            .arg(toQString(saves.folder));
+                            .arg(toQString(saves.folder)));
         *message += on ? "\n\nScan again before the next build."
                        : "\n\nScan again, then run an Update Build before you Apply. Switch Back On on this page undoes "
                          "this.";
@@ -2435,9 +2435,9 @@ bool AppController::switchBack(QString* message)
         *message = "Switched back: your setup is as it was before Apply to Game (backups of what was replaced are "
                    "kept next to each file). Scan again before the next build.";
         if (!saves.folder.empty())
-            *message += QString("\n\nYour %1 newest save(s) were backed up first to %2.")
+            *message += tidyPlurals(QString("\n\nBacked up first: your %1 newest save(s), to %2.")
                             .arg(saves.saves)
-                            .arg(toQString(saves.folder));
+                            .arg(toQString(saves.folder)));
         emit dataChanged();
         return true;
     } catch (const std::exception& e) {

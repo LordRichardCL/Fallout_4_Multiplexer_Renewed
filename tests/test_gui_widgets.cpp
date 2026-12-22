@@ -136,6 +136,29 @@ class GuiWidgetsTest : public QObject {
     QWidget* currentPage() { return window_->findChild<QStackedWidget*>()->currentWidget(); }
 
 private slots:
+    void plurals_follow_their_number()
+    {
+        QCOMPARE(gui::tidyPlurals("1 patch choice(s) are waiting"), QString("1 patch choice is waiting"));
+        QCOMPARE(gui::tidyPlurals("You have 3 older build(s) using 213.5 KB"), QString("You have 3 older builds using 213.5 KB"));
+        QCOMPARE(gui::tidyPlurals("Up To Date — 0 change(s) since"), QString("Up To Date — 0 changes since"));
+        QCOMPARE(gui::tidyPlurals("Validation: 1 error(s), 21 warning(s)."), QString("Validation: 1 error, 21 warnings."));
+        QCOMPARE(gui::tidyPlurals("1,201 plugin(s)"), QString("1,201 plugins"));
+    }
+
+    // Moving precombined cells needs their previs files translated: neither switch leaves the other doing nothing.
+    void moving_cells_turns_previs_translation_on()
+    {
+        gui::AppController app;
+        gui::CompilationPage page(&app);
+        auto* move = page.findChild<QCheckBox*>("movePrecombinedCells");
+        QVERIFY(move);
+        app.config().compile.translatePrevis = false;
+        move->setChecked(false);
+        move->setChecked(true);
+        QVERIFY(app.config().compile.translatePrevis);
+        QVERIFY(app.config().compile.movePrecombinedCells);
+    }
+
     void initTestCase()
     {
         QVERIFY(dir_.isValid());
@@ -449,7 +472,7 @@ private slots:
         QVERIFY(childWithText<QPushButton>(dash, "Manage builds"));
         bool said = false;
         for (auto* l : dash->findChildren<QLabel*>())
-            said |= l->text().startsWith("You have 2 older build(s)");
+            said |= l->text().startsWith("You have 2 older build");
         QVERIFY(said);
         QSignalSpy done(app_.get(), &gui::AppController::taskFinished);
         app_->deleteOlderBuilds(3);
@@ -1196,12 +1219,14 @@ private slots:
     // Plugins → Redundant lists nothing it has not checked: before a scan it says what to run.
     void redundant_plugins_need_a_scan()
     {
+        window_->show(); // only a window on screen is laid out in full
         window_->showPage("Plugins");
         auto* chip = childWithText<QPushButton>(currentPage(), "Redundant");
         QVERIFY(chip);
         QCoreApplication::processEvents(); // the page just shown is laid out
         for (auto* c : chip->parentWidget()->findChildren<QPushButton*>("Chip")) // no label is cut
-            QVERIFY2(c->width() >= c->sizeHint().width(), qPrintable(c->text()));
+            QTRY_VERIFY2(c->width() >= c->sizeHint().width(),
+                         qPrintable(QString("%1: %2 of %3 in %4").arg(c->text()).arg(c->width()).arg(c->sizeHint().width()).arg(c->parentWidget()->width())));
         chip->click();
         auto* table = currentPage()->findChild<QTableView*>();
         QCOMPARE(table->model()->rowCount(), 0);

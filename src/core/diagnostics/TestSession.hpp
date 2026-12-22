@@ -13,6 +13,7 @@ namespace fo4mx::diagnostics {
 struct TestSessionFacts {
     std::time_t build = 0;        // the build being tested (its history time); 0: none exported yet
     bool exported = false;
+    size_t movedCells = 0;        // new cells the build moved with their precombines (Cells to Walk Through)
     bool ready = false;           // Ready to Test? found nothing marked ✗
     bool applied = false;
     bool played = false;          // the game ran and closed since Apply

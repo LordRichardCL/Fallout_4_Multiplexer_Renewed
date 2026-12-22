@@ -12,7 +12,11 @@ std::vector<TestStep> testSessionSteps(const TestSessionFacts& f)
         {"apply", "Apply to Game",
          "Switches the load order over to the build. Every file is backed up first.", f.applied},
         {"play", "Play a test session",
-         "Start a new game (or a test save), travel through the areas your mods change, then quit to desktop.",
+         "Start a new game (or a test save), travel through the areas your mods change, then quit to desktop." +
+             (f.movedCells == 0 ? std::string()
+                                : " This build moved " + std::to_string(f.movedCells) +
+                                      (f.movedCells == 1 ? " new cell" : " new cells") +
+                                      " with precombined meshes: Cells to Walk Through lists where to go."),
          f.played},
         {"summary", "Read the Last Session Summary",
          "How the session ended, plugins F4SE did not load, scripts filling the Papyrus log, and what changed since "

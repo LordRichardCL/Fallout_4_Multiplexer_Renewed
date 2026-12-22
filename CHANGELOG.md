@@ -11,6 +11,16 @@ Release policy (alpha):
 
 ## Unreleased
 
+- **Cells to Walk Through.** With *Move precombined new cells* on, Compilation → **More** (and Test Steps) lists the cells the export moved, most meshes first: the console command for each, its mod, where its door leads in from, and what to look for. *Looked Right* and *Had a Problem* are kept for that build and go in the Support Bundle.
+  *Tested:* new checks (the list written by an export and read back, with the door; the window, its notes and the bundle). **Moved cells are not yet confirmed in game.**
+
+- **More plugins compile with Cell Offset Generator installed.** The folders it makes for every loaded plugin (`Data\CellOffsetCache\<plugin>\`) kept those plugins in the load order; they are a cache, and no longer do. On one real load order they were the only reason for 140 plugins. **Newly compiled plugins get new FormIDs: use Pre-Check on a save before you continue it.**
+  *Tested:* a new check (that folder allowed, another tool's still not). The tool's folders are read as a cache from its DLL's text, not its source. Not yet built on that load order.
+
+- **Fixed: moving a precombined mesh could rename a material or texture path** that happened to contain the cell's FormID, so the game would not find that file. Only names inside the mesh change now. *Tested:* the mesh rename check. Not seen on a real mod.
+
+- **Easier to follow.** The button for the next step stands out on the Compilation page (Compile, Export, Ready to Test?, Apply to Game), and the progress line above it has all four. *Move precombined new cells* turns *Translate previs files* on, which it needs; before, it did nothing without it. Counts read properly ("1 change", "3 changes") instead of "change(s)" in most places. *Tested:* GUI checks of each, and the pages looked at.
+
 - **Switch redundant plugins off from the app.** Plugins → *Redundant* → **Switch Off…**: tick the ones to switch off (one that another needs takes it along), see how many slots that frees and whether your newest save was made with any of them, and the app edits `plugins.txt` (the Mod Organizer 2 profile's, or the game's) with the mod manager closed. Your newest saves and the file are backed up first, the plugins stay out of later builds, and **Switch Back On…** undoes it. *Copy List* gives the names instead, to do it in your mod manager. A plugin the build in your game has as a master is refused, and is no longer listed as free to switch off.
   *Tested:* new checks (only the `*` changes, whatever the line endings; a master alone refused, together accepted; back on byte for byte; a plugin enabled since the scan refused; the build's masters kept; the save's line), and a GUI check that does it through the window on a small install and undoes it. **Not yet tried with Vortex or Mod Organizer 2, on a real load order or in game.**
 

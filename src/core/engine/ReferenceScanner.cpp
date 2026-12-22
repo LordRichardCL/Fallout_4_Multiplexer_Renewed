@@ -138,6 +138,7 @@ enum class Fact {
     EngineFolder,        // FaceGen / face textures / LOD billboards folder named after the plugin
     VoiceFolder,         // sound\voice\<plugin>\: relocated with the plugin's responses at export
     CellDataFolder,      // meshes\precombined\<plugin>\, vis\<plugin>\: read only for the plugin's own cells
+    CellOffsetFolder,    // CellOffsetCache\<plugin>\: made by Cell Offset Generator while the game runs
     OtherFolder,         // any other folder named after the plugin
     RecordPathFolder,    // a folder named after the plugin whose every file its records name by path
     AssetFolder,         // a folder named after the plugin under meshes, textures, materials, sound or music
@@ -240,6 +241,11 @@ Rule rule(Fact f)
                 "the game finds files under meshes, textures, materials, sound and music only by the paths records "
                 "and meshes name (apart from the FaceGen, voice, precombine, previs and LOD folders, checked "
                 "separately), never by the plugin's name; compiling keeps those paths"};
+    case Fact::CellOffsetFolder:
+        return {K::Directory, C::Safe, "cell offset cache",
+                "made by the F4SE plugin Cell Offset Generator when the game starts: where each cell sits in the plugin "
+                "file, for every plugin the game loaded. It is made again for the outputs, and unused for a plugin "
+                "that is switched off"};
     case Fact::OtherFolder:
         return {K::Directory, C::Unknown, "folder",
                 "a folder named after the plugin: something may find these files by the plugin's name"};
@@ -1321,9 +1327,11 @@ void ReferenceScanner::scan(Session& session, const ReferenceScanOptions& option
         // Precombined meshes and previs files are named after the cell's defining plugin and its
         // FormID, and only cells with precombine or previs data read them: the compiler refuses such
         // new cells (Precombined Cell), which decides by the records themselves.
+        const bool cellOffsets = folder == "celloffsetcache\\" + session.plugins[plugin].key + "\\";
         const bool cellData = pre == "meshes\\precombined\\" || pre == "vis\\";
         auto r = make(voice       ? Fact::VoiceFolder
                       : cellData  ? Fact::CellDataFolder
+                      : cellOffsets ? Fact::CellOffsetFolder
                       : engine    ? Fact::EngineFolder
                       : assetRoot ? Fact::AssetFolder
                       : byPath    ? Fact::RecordPathFolder

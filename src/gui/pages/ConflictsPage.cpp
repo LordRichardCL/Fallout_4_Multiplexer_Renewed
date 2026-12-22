@@ -376,8 +376,8 @@ ConflictsPage::ConflictsPage(AppController* app, QWidget* parent) : Page(app, pa
                                      "finished.");
             return;
         }
-        const QString done = n ? QString("Accepted: the automatic result is kept for %1 change(s) of the record "
-                                         "you were on, saved for the next compilation.").arg(n)
+        const QString done = n ? tidyPlurals(QString("Accepted: the automatic result is kept for %1 change(s) of the record "
+                                         "you were on, saved for the next compilation.").arg(n))
                                : "Nothing was waiting on this record.";
         reloadKeepingSelection();
         // Straight on to the next record that waits, so a list can be worked through with one button.
@@ -392,11 +392,11 @@ ConflictsPage::ConflictsPage(AppController* app, QWidget* parent) : Page(app, pa
         if (!waiting)
             return;
         if (QMessageBox::question(this, "Accept automatic for all",
-                                  QString("%1 change(s) wait for your choice. Accepting keeps the winning plugin's "
+                                  tidyPlurals(QString("%1 change(s) wait for your choice. Accepting keeps the winning plugin's "
                                           "value for each of them, which is what compiling does anyway, and clears "
                                           "them from the list. Choices you already made are not changed.\n\n"
                                           "Accept automatic for all of them?")
-                                      .arg(waiting)) != QMessageBox::Yes)
+                                      .arg(waiting))) != QMessageBox::Yes)
             return;
         const int n = app_->acceptAutomatic();
         if (n < 0)
@@ -822,11 +822,11 @@ void ConflictsPage::showVerdict(int row)
     const QString type = model_->value(row, ColConflict).toString();
     QString text;
     if (review == "Waiting for you") {
-        text = QString("<b style='color:#f5c542'>Waiting for your choice.</b> %1 change(s) by other mods are not in "
+        text = tidyPlurals(QString("<b style='color:#f5c542'>Waiting for your choice.</b> %1 change(s) by other mods are not in "
                        "%2's version and the app will not carry them on its own. Choose per change under <i>Your "
                        "choices</i>, or Accept Automatic to keep %2's values (what the game uses today).")
                    .arg(waitingChanges_)
-                   .arg(winner);
+                   .arg(winner));
     } else if (review == "Your choice") {
         text = "<b style='color:#3ddc84'>Your choice is saved.</b> The next compilation uses it. Change it below "
                "at any time.";

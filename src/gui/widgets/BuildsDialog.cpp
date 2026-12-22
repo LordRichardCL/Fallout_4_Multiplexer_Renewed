@@ -65,7 +65,7 @@ void showBuildsDialog(AppController* app, QWidget* parent)
     keep->setValue(app->keepBuilds());
     keep->setAccessibleName("Builds to keep");
     keepRow->addWidget(keep);
-    keepRow->addWidget(new QLabel("build(s)"));
+    keepRow->addWidget(new QLabel("builds"));
     auto* summary = new QLabel;
     keepRow->addWidget(summary, 1);
     auto* del = makeButton("Delete older builds", "Primary");
@@ -110,12 +110,12 @@ void showBuildsDialog(AppController* app, QWidget* parent)
             for (int c = 0; c < table->columnCount(); ++c)
                 table->item(r, c)->setForeground(going ? QColor(theme::kMuted) : QColor(theme::kText));
         }
-        summary->setText(older.empty() ? QString("%1 build(s), %2. Nothing older to delete.")
+        summary->setText(tidyPlurals(older.empty() ? QString("%1 build(s), %2. Nothing older to delete.")
                                              .arg(all.size())
                                              .arg(bytesText(total))
                                        : QString("Deletes %1 older build(s), freeing %2.")
                                              .arg(older.size())
-                                             .arg(bytesText(freed)));
+                                             .arg(bytesText(freed))));
         del->setEnabled(!older.empty() && !app->busy());
     };
     update();
@@ -145,13 +145,13 @@ void showBuildsDialog(AppController* app, QWidget* parent)
             names << QString("  • and %1 more").arg(more);
         }
         if (QMessageBox::question(&dlg, "Delete older builds",
-                                  QString("Delete these %1 build(s) and free %2? This cannot be undone.\n\n%3\n\nThe "
+                                  tidyPlurals(QString("Delete these %1 build(s) and free %2? This cannot be undone.\n\n%3\n\nThe "
                                           "newest %4, the latest and the one the game uses are kept. Unfinished "
                                           "builds left by a failed export are deleted too.")
                                       .arg(older.size())
                                       .arg(bytesText(freed))
                                       .arg(names.join("\n"))
-                                      .arg(keep->value())) != QMessageBox::Yes)
+                                      .arg(keep->value()))) != QMessageBox::Yes)
             return;
         app->deleteOlderBuilds(keep->value());
         dlg.accept();

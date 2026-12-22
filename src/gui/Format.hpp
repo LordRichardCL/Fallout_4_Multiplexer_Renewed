@@ -20,6 +20,8 @@ inline std::string ss(const QString& s)
 QString toQString(const std::filesystem::path& p);
 std::filesystem::path toPath(const QString& s);
 QString formatCount(qint64 v);
+// "1 change(s)" as "1 change", "3 change(s)" as "3 changes": each "(s)" goes by the number before it.
+QString tidyPlurals(QString text);
 // A plugin's compile status in plain words: Will compile, Stays in load order, Stays, redirected, Kept by you,
 // Base game,
 // Not enabled, Error (from Plugins.eligibility, eligibility_reason and base_game).

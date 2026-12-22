@@ -123,6 +123,17 @@ The real test: a build that holds up over hours of play and several rebuilds. Ma
 | ☐ | **Switch Back…** (Vortex or MO2). | Your original load order is back; a save made before the first Apply loads. | the log |
 | ☐ | Apply the build again and load the newest save. | It loads with nothing lost. | the save check |
 
+## 12. Moved precombined cells
+
+Needs a build made with *Move precombined new cells* on, and a new game or a test save.
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | After **Export**: **Compilation → More → Cells to Walk Through…** | The cells this build moved, most meshes first, each with a `coc` command. | Support Bundle |
+| ☐ | In game, type the first cell's command in the console. Walk every room, turn around in doorways, go out and back in. | Nothing missing, flickering or doubled; no purple surfaces; you do not fall through the floor; the frame rate is normal. Then **Looked Right**. | **Had a Problem**, a screenshot, and the Support Bundle |
+| ☐ | If one had a problem: **Switch Back…**, and the same command again. | The problem is gone (then it is the build's), or still there (then it is the mod's own). | which of the two |
+| ☐ | Repeat for the first ten, and at least one cell of each mod. | As above. | as above |
+
 ## What to send back
 
 - `multiplexer.log` covering both rebuilds (Diagnostics > **Support Bundle…** collects the logs into one zip).

@@ -1419,3 +1419,7 @@ The first stage of `docs/PRECOMBINED_CELLS_DESIGN.md`. For every new cell that k
 - whether the previs file is its own and readable.
 
 A summary row counts the cells and plugins stage PC2 would free. The file-name question is settled by earlier evidence: precombined meshes use the cell's FormID with load order byte 00 under the cell's plugin's folder (P2a). Nothing changes what compiles. The next real build's rows decide PC2.
+
+## Cell offset cache folders
+
+`Data\CellOffsetCache\<plugin>\` counted as an *Unknown* folder named after the plugin, and kept it out. In a real report of December, 292 of the 746 plugins kept out had such a folder, and for 140 it was the only reason. The F4SE plugin Cell Offset Generator makes them while the game runs, for every plugin loaded: its DLL's messages name the steps (cell offsets created per plugin file, saved to a file, checked with a file hash), and all 292 folders lay loose in `Data`, in no mod. They are now **Safe**. This is read from the DLL's text and from where the folders are, not from its source. Any other tool's folder named after a plugin still counts as Unknown.

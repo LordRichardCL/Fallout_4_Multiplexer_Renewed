@@ -416,11 +416,13 @@ bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const 
         return false;
     }
     const std::string lowOld = toLower(oldId);
+    // A material or texture path is a file that keeps its name: only names in the mesh follow the cell.
+    const auto isPath = [](const std::string& s) { return s.find_first_of("\\/") != std::string::npos; };
     size_t renamed = 0;
     for (size_t i = 0; i < info->strings.size() && i < info->stringSpans.size(); ++i) {
         const std::string low = toLower(info->strings[i]);
         const auto [at, len] = info->stringSpans[i];
-        if (at + len > nif.size())
+        if (at + len > nif.size() || isPath(low))
             continue;
         for (size_t pos = low.find(lowOld); pos != std::string::npos; pos = low.find(lowOld, pos + 8)) {
             // Keep the case the mesh uses: an upper-case hex digit (A-F) in the original means upper case.
@@ -447,7 +449,7 @@ bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const 
     }
     if (lowOld != toLower(newId))
         for (const auto& str : check->strings)
-            if (toLower(str).find(lowOld) != std::string::npos) {
+            if (!isPath(str) && toLower(str).find(lowOld) != std::string::npos) {
                 problem = "the renamed copy still names " + oldId;
                 return false;
             }

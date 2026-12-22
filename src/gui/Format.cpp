@@ -2,6 +2,8 @@
 
 #include "util/Text.hpp"
 
+#include <QRegularExpression>
+
 namespace gui {
 
 QString toQString(const std::filesystem::path& p)
@@ -12,6 +14,22 @@ QString toQString(const std::filesystem::path& p)
 std::filesystem::path toPath(const QString& s)
 {
     return fo4mx::utf8ToPath(s.toStdString());
+}
+
+QString tidyPlurals(QString text)
+{
+    static const QRegularExpression number(R"((\d[\d,.\x{202f}\x{a0}]*)[^\d.;:]*$)");
+    for (qsizetype at = 0; (at = text.indexOf("(s)", at)) >= 0;) {
+        const auto m = number.match(text.left(at));
+        const bool one = m.hasMatch() && m.captured(1) == "1";
+        text.replace(at, 3, one ? "" : "s");
+        // "1 choice are waiting"
+        if (one && text.mid(at).startsWith(" are "))
+            text.replace(at, 5, " is ");
+        else if (one && text.mid(at).startsWith(" wait "))
+            text.replace(at, 6, " waits ");
+    }
+    return text;
 }
 
 QString plainStatus(const QString& eligibility, const QString& reason, bool baseGame)

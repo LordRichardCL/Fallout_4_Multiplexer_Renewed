@@ -427,6 +427,9 @@ PipelineConfig makeConfig(const Args& a)
         c.lightHeadroom = static_cast<uint32_t>(std::stoul(a.get("--light-headroom")));
     c.translatePrevis = !a.has("--no-previs-translation");
     c.movePrecombinedCells = a.has("--move-precombined-cells");
+    if (c.movePrecombinedCells && !c.translatePrevis)
+        std::cerr << "--move-precombined-cells does nothing with --no-previs-translation: a moved cell needs its previs "
+                     "file translated.\n";
     c.mergeCellConfig = a.has("--merge-cell-config");
     c.mergeWholeRecordTypes = a.has("--merge-whole-types");
     c.applyPatchPlan = a.has("--apply-patch-plan");

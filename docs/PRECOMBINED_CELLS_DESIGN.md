@@ -38,6 +38,8 @@ For a new cell C of plugin P, compiled into output O with the new FormID C′:
    `meshes\precombined\<O>\<C′>_<hash>_...nif` in the output folder. The root node's name holds the
    8-digit FormID. Change it to C′ as a same-size substitution in the NIF string table, and read it back
    before use, as previs copies are. The mesh hash stays.
+   Only names inside the mesh are changed. A string with a path in it (a material or texture) is a file that
+   keeps its name, even when the cell's FormID is part of it.
 2. **Cell record.** `XCRI` and `XPRI` are already written with the references' new FormIDs, sorted.
    `PCMB`, `VISI` and Version Control Info are kept as the source has them, so the game's timestamp
    comparison sees what it sees today.
@@ -100,5 +102,9 @@ compare:
 - no flicker, no missing walls, no white fog;
 - the same frame rate in heavy cells;
 - placed objects where they were.
+
+The app lists those cells (**Compilation → More → Cells to Walk Through**, from the export's
+`Multiplexer_MovedCells.tsv`): the console command for each, its mod, its door, and a place to note the result.
+The same `coc <cell>` works with the build and without it.
 
 The Testing Guide's previs section applies as is.

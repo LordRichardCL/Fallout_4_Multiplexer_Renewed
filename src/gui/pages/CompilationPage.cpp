@@ -3,6 +3,7 @@
 #include "diagnostics/TestSession.hpp"
 
 #include "diagnostics/LoadMonitorLog.hpp"
+#include <QStyle>
 #include <QSettings>
 #include "diagnostics/SaveGame.hpp"
 
@@ -10,6 +11,7 @@
 #include "models/GroupedSqlModel.hpp"
 #include "models/SqlModel.hpp"
 #include "Theme.hpp"
+#include "widgets/MovedCellsDialog.hpp"
 #include "widgets/PluginSelection.hpp"
 #include "widgets/Widgets.hpp"
 
@@ -309,8 +311,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         "output's name and the cell's new FormID (the FormID inside each mesh renamed, the previs file translated; "
         "listed in Multiplexer_Precombined.tsv). Only when it can be done exactly: no \"clean\" precombines, every "
         "mesh installed and naming the cell, its own previs file, not a light output. Exterior cells still stay. "
-        "Needs Translate previs files. Not yet confirmed in game: walk through each moved cell (Validation lists "
-        "them under Precombined Cell Moved).");
+        "Turns Translate previs files on, which it needs. Not yet confirmed in game: after Export, More → Cells to "
+        "Walk Through lists each moved cell and how to get there.");
     newQuestsNpcs_ = new ToggleSwitch("Compile new quests, dialogue and NPCs");
     newQuestsNpcs_->setToolTip(
         "On (default): plugins that add new quests, dialogue, scenes or NPCs compile like any other. Their records "
@@ -697,12 +699,21 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     history_->setToolTip("Every build made with this app, newest first: exported or stopped, what it read and "
                          "compiled, and what changed against the build before it");
     connect(history_, &QAction::triggered, this, &CompilationPage::showBuildHistory);
+    movedCells_ = new QAction("Cells to Walk Through…", this);
+    movedCells_->setObjectName("movedCells");
+    movedCells_->setToolTip("The new cells your latest export moved with their precombined meshes, with the console "
+                            "command to visit each and a place to note what you saw.");
+    movedCells_->setVisible(false);
+    connect(movedCells_, &QAction::triggered, this, [this] {
+        syncTestBuild();
+        showMovedCells(this, movedCellList());
+    });
     // The way through, left to right; what is needed now and then is under More.
     auto* more = makeButton("More");
     more->setObjectName("moreActions");
     auto* moreMenu = new QMenu(more);
     moreMenu->setToolTipsVisible(true);
-    for (auto* a : {openFolder_, history_, allowedBack_})
+    for (auto* a : {openFolder_, movedCells_, history_, allowedBack_})
         moreMenu->addAction(a);
     more->setMenu(moreMenu);
     bh->insertWidget(0, saveSettings);
@@ -719,6 +730,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         if (r.ready()) {
             syncTestBuild();
             test_session::mark("ready");
+            updateButtons(); // Apply is next
         }
         using S = fo4mx::Pipeline::ReadinessItem::State;
         QString html = theme::scaled("<p style='font-size:12pt'><b>%1</b></p><table cellspacing='0' cellpadding='5'>")
@@ -946,9 +958,9 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         }
         QCheckBox* ghost = nullptr;
         if (preview.offerGhosting) {
-            ghost = new QCheckBox(QString("Also ghost the %1 compiled plugin(s) that can be (rename Example.esp to "
+            ghost = new QCheckBox(tidyPlurals(QString("Also ghost the %1 compiled plugin(s) that can be (rename Example.esp to "
                                           "Example.esp.ghost)")
-                                      .arg(preview.ghostable));
+                                      .arg(preview.ghostable)));
             v->addWidget(ghost);
             auto* help = new QLabel(
                 "Optional. Disabling the plugins in plugins.txt is enough; ghosting also hides them from the game "
@@ -959,7 +971,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             help->setStyleSheet("color: palette(placeholder-text);");
             v->addWidget(help);
             if (preview.ghostRefused > 0) {
-                v->addWidget(new QLabel(QString("%1 plugin(s) will not be ghosted:").arg(preview.ghostRefused)));
+                v->addWidget(new QLabel(tidyPlurals(QString("%1 plugin(s) will not be ghosted:").arg(preview.ghostRefused))));
                 auto* details = new QPlainTextEdit(preview.ghostDetails);
                 details->setReadOnly(true);
                 details->setMaximumHeight(110);
@@ -1110,6 +1122,15 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             updateSummaries();
         });
     connect(strategy_, &QComboBox::currentIndexChanged, this, [this] { updateSummaries(); });
+    // Moving a cell's previs file needs it translated: one switch without the other would do nothing.
+    connect(movePrecombined_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on)
+            translatePrevis_->setChecked(true);
+    });
+    connect(translatePrevis_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on)
+            movePrecombined_->setChecked(false);
+    });
     connect(prefix_, &QLineEdit::textChanged, this, [this] { updateSummaries(); });
     connect(presets_, &SegmentedControl::picked, this, [this](const QString& name) { applyPreset(name); });
     connect(app_, &AppController::taskStarted, this, [this](const QString& task) {
@@ -1381,6 +1402,7 @@ void CompilationPage::updateButtons()
     {
         std::error_code ec;
         history_->setVisible(std::filesystem::exists(historyFile(), ec));
+        movedCells_->setVisible(!movedCellList().empty());
     }
     // Apply works on this session's export, or on the last build reopened after a scan (verified); before a scan,
     // on the last export folder (its buttons scan first).
@@ -1412,7 +1434,7 @@ void CompilationPage::updateButtons()
             QString("<b>⚠ Applying this compilation is not recommended: Pre-Check recommends an Update Build.</b> %1%2 "
                     "You can still open its folder, check it with Ready to Test? and apply it.")
                 .arg(QString::fromStdString(rebuild.front()).toHtmlEscaped(),
-                     rebuild.size() > 1 ? QString(" (and %1 more change(s); hover for the list).").arg(rebuild.size() - 1)
+                     rebuild.size() > 1 ? tidyPlurals(QString(" (and %1 more change(s); hover for the list).").arg(rebuild.size() - 1))
                                         : QString(".")));
         rebuildWarning_->setToolTip(why.join("\n"));
     }
@@ -1423,8 +1445,24 @@ void CompilationPage::updateButtons()
         return done ? QString("<span style='color:#3ddc84'>✓</span> %1").arg(text)
                     : QString("<span style='color:#8aa196'>%1</span> %2").arg(n).arg(text);
     };
+    // The button for the step that comes next stands out; the others stay as they are.
+    const bool exported = applicable || beforeScan;
+    QPushButton* nextStep = !rebuild.empty() ? compile_
+                            : exported       ? (test_session::done("apply")   ? compile_ // the next round
+                                                : test_session::done("ready") ? apply_
+                                                                              : ready_)
+                            : valid          ? export_
+                                             : compile_;
+    for (auto* b : {compile_, export_, ready_, apply_})
+        if (const char* name = b == nextStep ? "Primary" : ""; b->objectName() != name) {
+            b->setObjectName(name);
+            b->style()->unpolish(b);
+            b->style()->polish(b);
+        }
     pipe_->setText(step(compiled || applicable || beforeScan, 1, "Compiled") + "&nbsp;&nbsp;—&nbsp;&nbsp;" +
-                   step(applicable || beforeScan, 2, "Exported") + "&nbsp;&nbsp;—&nbsp;&nbsp;" + step(false, 3, "Apply to game"));
+                   step(exported, 2, "Exported") + "&nbsp;&nbsp;—&nbsp;&nbsp;" +
+                   step(exported && test_session::done("ready"), 3, "Ready to test") + "&nbsp;&nbsp;—&nbsp;&nbsp;" +
+                   step(exported && test_session::done("apply"), 4, "Apply to game"));
 }
 
 void CompilationPage::updateImpact()
@@ -1585,14 +1623,14 @@ void CompilationPage::refresh()
             incremental = QString(" · incremental: %1 override chains reused, %2 rebuilt").arg(meta("merges_reused"),
                                                                                               meta("merges_computed"));
         if (!meta("export_written").isEmpty())
-            incremental += QString(" · last export: %1 plugins written, %2 unchanged, %3 removed")
-                               .arg(meta("export_written"), meta("export_unchanged"), meta("export_removed"));
-        summary_->setText(QString("%1 plugins compiled into %2 output plugins · %3 records written · validation: %4 "
-                                  "checks, %5 warnings, %6 errors%7")
+            incremental += tidyPlurals(QString(" · last export: %1 plugin(s) written, %2 unchanged, %3 removed")
+                               .arg(meta("export_written"), meta("export_unchanged"), meta("export_removed")));
+        summary_->setText(tidyPlurals(QString("%1 plugin(s) compiled into %2 output plugin(s) · %3 record(s) written · validation: "
+                                  "%4 checks, %5 warning(s), %6 error(s)%7")
                               .arg(compiled, meta("output_plugins"), formatCount(meta("compiled_records").toLongLong()),
                                    formatCount(meta("validation_pre-export_checks").toLongLong()),
                                    meta("validation_pre-export_warnings"), meta("validation_pre-export_errors"),
-                                   patchText + incremental));
+                                   patchText + incremental)));
     }
     // The last build after a restart: reopened (verified) or why not. Reopening needs a scan.
     if (auto* p = app_->pipeline(); !p || !p->scanned()) {
@@ -1602,7 +1640,7 @@ void CompilationPage::refresh()
     } else if (!p->compiledOutput()) {
         if (const auto* rb = p->restoredBuild())
             summary_->setText(summary_->text().toHtmlEscaped() +
-                              QString("<br>Last build reopened: <b>%1</b> (%2 compiled plugins, %3 outputs). Its files and "
+                              tidyPlurals(QString("<br>Last build reopened: <b>%1</b> (%2 compiled plugin(s), %3 output(s)). Its files and "
                                       "the load order still match it, so Apply to Game is available without compiling "
                                       "again.%4")
                                   .arg(QString::fromStdString(rb->run).toHtmlEscaped())
@@ -1610,7 +1648,7 @@ void CompilationPage::refresh()
                                   .arg(rb->compiled.outputs.size())
                                   .arg(rb->notes.empty() ? QString()
                                                          : QString(" %1 change(s) since then do not affect it.")
-                                                               .arg(rb->notes.size())));
+                                                               .arg(rb->notes.size()))));
         else if (!p->restoreProblem().empty())
             summary_->setText(summary_->text().toHtmlEscaped() + "<br>" +
                               QString::fromStdString(p->restoreProblem()).toHtmlEscaped() +
@@ -2270,6 +2308,13 @@ void CompilationPage::showTrace(const QModelIndex& index)
     trace_->setHtml(html);
 }
 
+std::vector<fo4mx::MovedCell> CompilationPage::movedCellList() const
+{
+    const auto* p = app_->pipeline();
+    const auto source = p ? p->applySource() : decltype(p->applySource()){};
+    return fo4mx::readMovedCells(source ? source.exported->directory : app_->latestExportFolder());
+}
+
 qint64 CompilationPage::syncTestBuild()
 {
     qint64 build = 0;
@@ -2303,10 +2348,14 @@ void CompilationPage::showTestSteps()
     auto* next = makeButton("Do Next Step", nullptr, "check");
     next->setObjectName("testStepsNext");
     auto* keep = makeButton("Keep This Build");
+    auto* cells = makeButton("Cells to Walk Through…");
+    cells->setObjectName("testStepsCells");
+    connect(cells, &QPushButton::clicked, &dlg, [&, this] { showMovedCells(&dlg, movedCellList()); });
     auto* restart = makeButton("Start Over");
     restart->setToolTip("Forget the steps ticked for this build.");
     auto* close = makeButton("Close");
     buttons->addWidget(restart);
+    buttons->addWidget(cells);
     buttons->addStretch();
     for (auto* b : {keep, next, close})
         buttons->addWidget(b);
@@ -2318,7 +2367,9 @@ void CompilationPage::showTestSteps()
     fill = [&, this] {
         syncTestBuild();
         updateButtons();
-        const auto f = test_session::facts(app_->canSwitchBack());
+        auto f = test_session::facts(app_->canSwitchBack());
+        f.movedCells = movedCellList().size();
+        cells->setVisible(f.movedCells > 0);
         const auto steps = fo4mx::diagnostics::testSessionSteps(f);
         while (auto* item = grid->takeAt(0)) {
             delete item->widget();
