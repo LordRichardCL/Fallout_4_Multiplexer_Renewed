@@ -2,7 +2,23 @@
 
 Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has the details of each.
 
-## Unreleased
+## 0.6.0-alpha
+
+- **Test Steps:** a checklist from the export to a tested build (Compilation, beside Ready to Test?). It ticks what it sees happen and remembers where you were.
+- **Last Session Summary:** one button in Diagnostics reads every log your last session left, says what to look at first, and compares it with the session before.
+- **Crash Search:** for a crash that keeps happening. It says which half of the likely plugins to switch off next and remembers the results until one is left.
+- **Update Build and Full Rebuild:** Update Build keeps your FormIDs, so saves keep working; Full Rebuild starts again for a new game. Both ask which plugins to read. **Update and Apply** does the update and the switch-over in one go, and **Build History** lists every build.
+- **Redundant plugins:** Plugins → *Redundant* lists plugins whose changes never reach the game and what still needs them. **Switch Off…** and **Switch Back On** do it for you.
+- **Recommendations:** the Dashboard points out masters that load too late, overlapping patches, large overwrites and more, with what to do about each.
+- **More plugins compile with Cell Offset Generator installed:** its cache folders no longer keep plugins in your load order.
+- **Move precombined new cells (experimental, off by default):** new interior cells can compile with their precombined meshes. **More → Cells to Walk Through** lists each one with the console command to go there.
+- **Merge NPCs and other whole records (experimental, off by default).**
+- **Load Monitor 0.9:** one edition instead of four. The app reads its log: where the loading time went, by plugin, what stopped it, and how two sessions compare.
+- **Settings profiles:** save your build choices under a name, switch between them, or share them as a file.
+- **Straight into the mod manager:** an export can go in as a mod, with no zip to install.
+- **Clearer pages:** Validation says *Fix before playing*, *Check in game* or *Nothing to do*; the button for the next step stands out; text can be larger; the Dashboard's buttons no longer run off the edge.
+- **Faster on a large load order,** and updating the app keeps the build cache.
+- **xEdit as a second check:** Diagnostics starts FO4Edit and reads its results with the original mod behind each error.
 
 - **Ask the game which start-up quests are running:** Check Startup writes a console batch into the game folder. In game, type `scof "Multiplexer_QuestCheck_Result.txt"` then `bat Multiplexer_QuestCheck`, and run Check Startup again: it lists which quests are running, which ran and stopped, and which never started, by mod.
 

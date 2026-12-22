@@ -4,6 +4,7 @@
 
 #include "Format.hpp"
 #include "Theme.hpp"
+#include "widgets/FlowLayout.hpp"
 #include "widgets/ScanDialog.hpp"
 #include "widgets/BuildsDialog.hpp"
 #include "widgets/Widgets.hpp"
@@ -97,8 +98,15 @@ DashboardPage::DashboardPage(AppController* app, QWidget* parent) : Page(app, pa
     rebuild_->setIcon(lineIcon("compile", QColor(0xea, 0xff, 0xf2), 17));
     scanBig_ = makeButton("Scan my mods", "Big");
     scanBig_->setIcon(lineIcon("scan", QColor(0xea, 0xff, 0xf2), 17));
-    for (auto* b : {review_, checkNow_, fullRebuild_, updateApply_, rebuild_, scanBig_})
-        hh->addWidget(b, 0, Qt::AlignVCenter);
+    // Under the text, the main one first, and on to a second line in a narrow window: beside it, five buttons made
+    // the page wider than the window and cut the main one off.
+    auto* actions = new QWidget;
+    actions->setObjectName("heroActions");
+    auto* row = new FlowLayout(actions, 10);
+    for (auto* b : {scanBig_, rebuild_, updateApply_, review_, checkNow_, fullRebuild_})
+        row->addWidget(b);
+    ht->addSpacing(8);
+    ht->addWidget(actions);
     updateApply_->setToolTip("An Update Build, then Apply to Game's review as soon as it finishes: one click for mods "
                              "added since the last build. It stops for the usual questions, and when the build stops.");
     connect(updateApply_, &QPushButton::clicked, app_, &AppController::updateAndApply);

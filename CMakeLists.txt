@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.21)
 
 project(Fallout4MultiplexerRenewed
-    VERSION 0.5.3
+    VERSION 0.6.0
     DESCRIPTION "Fallout 4 mod compilation, conflict resolution and load order intelligence platform"
     LANGUAGES CXX)
 

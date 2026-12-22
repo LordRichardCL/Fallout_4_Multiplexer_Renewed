@@ -1263,6 +1263,30 @@ private slots:
         QVERIFY(opened);
     }
 
+    // With an update needed the banner has five buttons: all in view in the smallest window, the main one first.
+    void dashboard_buttons_fit_the_smallest_window()
+    {
+        window_->resize(window_->minimumSize());
+        window_->show();
+        window_->showPage("Dashboard");
+        auto* actions = currentPage()->findChild<QWidget*>("heroActions");
+        auto* scroll = currentPage()->findChild<QScrollArea*>();
+        QVERIFY(actions && scroll);
+        for (auto* b : actions->findChildren<QPushButton*>())
+            b->setVisible(b->text() != "Scan my mods");
+        QTRY_COMPARE(scroll->horizontalScrollBar()->maximum(), 0);
+        for (auto* b : actions->findChildren<QPushButton*>()) {
+            if (b->isHidden())
+                continue;
+            QTRY_VERIFY2(b->width() >= b->sizeHint().width() && actions->rect().contains(b->geometry()),
+                         qPrintable(b->text()));
+        }
+        auto* main = childWithText<QPushButton>(actions, "Update Build");
+        if (!main)
+            main = childWithText<QPushButton>(actions, "Compile"); // what it says before the first build
+        QVERIFY(main && main->pos() == QPoint(0, 0));
+    }
+
     void dashboard_steps_open_their_pages()
     {
         window_->showPage("Dashboard");

@@ -1,8 +1,8 @@
 # Checklist: new features to try on a PC
 
-Features added since 0.5.2 that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. Sections 1 to 10 take about an hour, plus a few rebuilds; section 11 is a long playthrough over several hours.
+Features new in 0.6.0 (since 0.5.3) that have passed the automated tests and the Windows build on CI, but have not yet been run on a real Windows PC with a large load order. Each item says what to do, what you should see, and what to send back when it doesn't match. Sections 1 to 10 take about an hour, plus a few rebuilds; section 11 is a long playthrough over several hours, section 12 needs *Move precombined new cells* on, and section 13 (about 20 minutes) covers the newest tools.
 
-Work on your usual setup with your saves backed up (Apply to Game backs up your newest saves, and **Switch Back…** on the Compilation page undoes Apply). Nothing below needs a new game. Pre-Check and the Ready to Test? check only read your files.
+Work on your usual setup with your saves backed up (Apply to Game backs up your newest saves, and **Switch Back…** on the Compilation page undoes Apply). Only section 12 needs a new game or a test save. Pre-Check and the Ready to Test? check only read your files.
 
 To get the log: Diagnostics page, **Log Folder**, then `multiplexer.log` (the newest run is at the end).
 
@@ -96,7 +96,7 @@ Off by default. Try it on a copy of a save, or a new game.
 
 ## 10. Load Monitor 0.9
 
-Install the 0.9 monitor (Diagnostics → Load Monitor → **Prepare Install Package**, then install it as a mod, replacing 0.8). Scan the load order in the app before reading the log, so it can name files.
+Install the 0.9 monitor (Diagnostics → Load Monitor → **Prepare Install Package**, then install it as a mod, replacing any earlier edition). Scan the load order in the app before reading the log, so it can name files.
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
@@ -133,6 +133,18 @@ Needs a build made with *Move precombined new cells* on, and a new game or a tes
 | ☐ | In game, type the first cell's command in the console. Walk every room, turn around in doorways, go out and back in. | Nothing missing, flickering or doubled; no purple surfaces; you do not fall through the floor; the frame rate is normal. Then **Looked Right**. | **Had a Problem**, a screenshot, and the Support Bundle |
 | ☐ | If one had a problem: **Switch Back…**, and the same command again. | The problem is gone (then it is the build's), or still there (then it is the mod's own). | which of the two |
 | ☐ | Repeat for the first ten, and at least one cell of each mod. | As above. | as above |
+
+## 13. Test Steps, session summary, crash search, redundant plugins and profiles
+
+| ✓ | Do | Expected | If not, send |
+|---|---|---|---|
+| ☐ | After an **Export**, press **Compilation → Test Steps…**. | *Export* is ticked. **Ready to Test?** and **Apply to Game…** tick themselves once you have done them. | a screenshot |
+| ☐ | Play a session, quit, then **Diagnostics → Last Session Summary**. | It names the logs it read, says what to look at first, and compares with the session before from the second time on. | Support Bundle |
+| ☐ | **Plugins → Redundant**, select a few. | Each says why it changes nothing and what still needs it, if anything. | the plugin's name, and what xEdit shows |
+| ☐ | Close your mod manager, then **Switch Off…** one that nothing needs. Look at the load order, then **Switch Back On…**. | The plugin goes off, then on; the rest of the load order is unchanged. | `plugins.txt` before and after |
+| ☐ | **Diagnostics → Crash Search…** (only if you have a crash that keeps happening). | It lists a half to switch off; after each session you say whether it crashed, and the list halves. | Support Bundle |
+| ☐ | **Settings → Profiles**: **Save As…**, change a build choice, save, then **Use** the profile. | The choice goes back, and the profile shows as in use. | a screenshot |
+| ☐ | Make the window small and look at the Dashboard with an update needed. | Every button is in view, **Update Build** first. | a screenshot |
 
 ## What to send back
 

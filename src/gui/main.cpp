@@ -27,6 +27,7 @@
 #include <QScrollArea>
 #include <QMessageBox>
 #include <QTimer>
+#include <QTreeView>
 
 namespace {
 
@@ -255,6 +256,8 @@ int runScreenshots(gui::AppController& controller, gui::MainWindow& window, cons
 
     // Traceability: a compiled weapon traced back to its sources and original assets.
     window.showPage("Compilation");
+    if (auto* tabs = window.findChild<QTabWidget*>("CompilationTabs"))
+        tabs->setCurrentIndex(1); // Output Details
     for (auto* tabs : window.findChildren<QTabWidget*>()) {
         if (!tabs->isVisible() || tabs->count() < 4 || tabs->tabText(1) != "Generated Records")
             continue;
@@ -262,12 +265,17 @@ int runScreenshots(gui::AppController& controller, gui::MainWindow& window, cons
         auto* view = qobject_cast<QAbstractItemView*>(tabs->currentWidget());
         if (!view || !view->model())
             break;
-        for (int r = 0; r < view->model()->rowCount(); ++r)
-            if (view->model()->index(r, 2).data().toString() == "WEAP" &&
-                view->model()->index(r, 4).data().toString() == "New") {
-                view->setCurrentIndex(view->model()->index(r, 0));
-                break;
-            }
+        // The records are grouped by output plugin.
+        if (auto* tree = qobject_cast<QTreeView*>(view)) {
+            const auto group = view->model()->index(0, 0);
+            tree->expand(group);
+            for (int r = 0; r < view->model()->rowCount(group); ++r)
+                if (view->model()->index(r, 1, group).data().toString() == "WEAP" &&
+                    view->model()->index(r, 3, group).data().toString() == "New") {
+                    view->setCurrentIndex(view->model()->index(r, 0, group));
+                    break;
+                }
+        }
         QEventLoop settle;
         QTimer::singleShot(300, &settle, &QEventLoop::quit);
         settle.exec();

@@ -4,7 +4,7 @@
 
 Author: Romewolf · Target runtime: **Fallout 4 1.10.163 (Old Gen)** · Windows 10/11 x64
 
-[![Build](https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed/actions/workflows/build.yml) · **Version 0.5.3 alpha** · [Changelog](CHANGELOG.md) · [What has been confirmed](docs/COMPATIBILITY.md)
+[![Build](https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed/actions/workflows/build.yml/badge.svg?branch=main)](https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed/actions/workflows/build.yml) · **Version 0.6.0 alpha** · [Changelog](CHANGELOG.md) · [What has been confirmed](docs/COMPATIBILITY.md)
 
 > **Alpha.** The build pipeline is verified on a real 2,270-plugin load order; play testing on compiled output has only just started. Use the **Safest** preset on a **new game**, keep your saves backed up, and use **Switch Back** to undo. [docs/COMPATIBILITY.md](docs/COMPATIBILITY.md) lists what is confirmed, tested or experimental.
 
@@ -12,7 +12,7 @@ Author: Romewolf · Target runtime: **Fallout 4 1.10.163 (Old Gen)** · Windows 
 
 Fallout 4 Multiplexer Renewed is a compiler for large modded installations. It reads every plugin, BA2 archive and loose file the game would load, works out the final winning state of every record and asset, merges compatible edits, and compiles the result into a small set of generated output plugins (`Dummy_Plugin_01.esp` …). The outputs contain real Bethesda records with real FormIDs and open in xEdit, FO4Edit and the Creation Kit like any other plugin.
 
-The outputs are **record containers only**. No mesh, texture, material, script or sound is copied, extracted or repacked: compiled records keep their original asset paths, and Fallout 4 keeps loading every asset from the mod, loose file or BA2 archive that provides it today.
+The outputs are **record containers only**. Your mods' files are never changed, moved or repacked: compiled records keep their original asset paths, and Fallout 4 keeps loading each asset from the mod, loose file or BA2 archive that provides it today. The export adds copies only where the game would otherwise lose a file: those it finds by plugin name and FormID (voice lines, faces, previs), and files whose winning archive would change.
 
 It behaves like a **build system**. It fingerprints your mod space, notices when mods are installed, removed, updated or reordered, tells you whether the compiled output is still up to date, and rebuilds only what changed.
 

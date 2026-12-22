@@ -1,4 +1,4 @@
-NEXUS MODS PAGE TEXT (current: 0.5.3-alpha; change the version line for each release)
+NEXUS MODS PAGE TEXT (current: 0.6.0-alpha; change the version line for each release)
 =====================================================================================
 
 Paste each part into the matching field on the Nexus "Add mod" page.
@@ -12,7 +12,7 @@ Fallout 4 Multiplexer Renewed
 
 --- Brief overview (Nexus limit: 255 characters) ---------------------------
 
-Compiles large Fallout 4 load orders into a few generated plugins: merges compatible edits, keeps every asset where it is, frees plugin slots and tells you exactly why. A tool, not a mod. Alpha: new games and backups.
+Compiles large Fallout 4 load orders into a few generated plugins: merges compatible edits, leaves your mods' files alone, frees plugin slots and tells you exactly why. A tool, not a mod. Alpha: new games and backups.
 
 
 --- Category ---------------------------------------------------------------
@@ -31,8 +31,8 @@ Utilities
 --- Description (BBCode) ---------------------------------------------------
 
 [center][size=6][b]Fallout 4 Multiplexer Renewed[/b][/size]
-[size=3]Compile a huge load order into a few plugins. Keep every asset where it is. Know why every record wins.[/size]
-[size=2]Version 0.5.3 alpha · Fallout 4 1.10.163 (Old Gen) · Windows 10/11 x64[/size][/center]
+[size=3]Compile a huge load order into a few plugins. Leave your mods' files alone. Know why every record wins.[/size]
+[size=2]Version 0.6.0 alpha · Fallout 4 1.10.163 (Old Gen) · Windows 10/11 x64[/size][/center]
 
 [line]
 
@@ -51,7 +51,9 @@ Multiplexer is a compiler for big modded installations. It reads every plugin, B
 
 The outputs hold real records with real FormIDs. They open in xEdit and the Creation Kit like any other plugin.
 
-[b]It does not touch your assets.[/b] No mesh, texture, material, script or sound is copied, extracted or repacked. Compiled records keep their original paths, and the game keeps loading every asset from the mod, archive or loose file that provides it today.
+[b]It does not touch your mods' files.[/b] Nothing in them is changed, moved or repacked. Compiled records keep their original paths, and the game keeps loading each asset from the mod, archive or loose file that provides it today. The output adds copies only where the game would otherwise lose a file: those it finds by plugin name and FormID (voice lines, faces, previs), and files whose winning archive would change.
+
+[b]It never goes online.[/b] No update checks, no accounts, no data sent.
 
 [b]It is a tool, not a mod.[/b] You unpack it to a folder and run it. The only thing you install with your mod manager is the output it creates.
 
@@ -65,8 +67,10 @@ It is [b]not[/b] a mod manager, a load order sorter or a runtime virtual file sy
 [*][b]Conflicts you can see.[/b] The Conflict Centre shows the override chain of every record, which plugin wins and why, a field-by-field comparison, and the compiled result. You can choose a different winner for any record.
 [*][b]Compatible edits merged.[/b] Leveled lists, form lists, keywords and separate field edits from different mods are combined instead of the last plugin winning everything.
 [*][b]Optional conflict patch.[/b] [i]Multiplexer_Patch.esp[/i], similar to a Bashed Patch, for plugins that stay in your load order. It is light (ESL-flagged) and changes no FormIDs.
-[*][b]Safe rebuilds.[/b] It notices when you add, remove or update mods, shows what changed, and rebuilds only that. A rebuild keeps the FormIDs your saves depend on, and stops and asks before any would change.
+[*][b]Safe rebuilds.[/b] It notices when you add, remove or update mods, shows what changed, and [b]Update Build[/b] works out only that. It keeps the FormIDs your saves depend on, and stops and asks before any would change. [b]Full Rebuild[/b] starts again for a new game.
 [*][b]Checks before you play.[/b] [b]Ready to Test?[/b] checks the build, F4SE, archives, memory and page file, and whether your newest save would lose anything. [b]Recommendations[/b] point out masters loading too late, plugins that change nothing, overlapping patches and large overwrites. [b]Check Cells[/b] finds deleted references and broken precombines or previs before they crash.
+[*][b]A leaner load order.[/b] [b]Redundant plugins[/b] lists those whose changes never reach the game, says what still needs them, and switches them off and back on for you.
+[*][b]Your settings, kept.[/b] Save sets of build choices as [b]profiles[/b], switch between them, and share them as a file.
 [*][b]Honest about what it can't do.[/b] A plugin is compiled only when the output can reproduce it exactly. Everything else stays in your load order untouched, with the reason shown.
 [/list]
 
@@ -81,7 +85,7 @@ It is [b]not[/b] a mod manager, a load order sorter or a runtime virtual file sy
 [*][b]Compile[/b] and [b]Export[/b]. This validates everything and writes the outputs plus [i]Multiplexer Output.zip[/i].
 [*]Install [i]Multiplexer Output.zip[/i] in your mod manager. It must win every file conflict, so install it last.
 [*][b]Apply to Game[/b]. It shows what it will change and changes nothing until you confirm. Then it backs up your files, switches the compiled plugins off, enables the outputs at the end of the load order, and keeps the compiled mods' archives loading.
-[*]Start a new game.
+[*]Start a new game. [b]Test Steps[/b] is a checklist that takes you from the export to a tested build.
 [/list]
 
 Keep the original mods installed. Only their plugins are switched off; their meshes, textures, sounds and scripts are still used.
@@ -108,7 +112,7 @@ Keep the original mods installed. Only their plugins are switched off; their mes
 
 [b]Windows SmartScreen:[/b] the download is not code-signed yet, so Windows may say "Windows protected your PC". Choose [b]More info → Run anyway[/b]. Each release on GitHub lists the zip's SHA-256 and carries GitHub's signed build provenance, so you can check the download is the one built from the source.
 
-[b]Updating:[/b] unpack the new version over the old one. Your settings, your choices in the Conflict Centre and the build cache are kept.
+[b]Updating:[/b] unpack the new version over the old one. Your settings, your choices in the Conflict Centre and the build cache are kept. More plugins may compile than before: run [b]Pre-Check[/b] before you continue a save.
 
 [b]Uninstalling:[/b] use [b]Switch Back[/b] on the Compilation page (or re-enable the plugins listed in [i]Multiplexer_DisablePlugins.txt[/i]), remove the output mod, then delete the folder.
 
@@ -126,6 +130,8 @@ Keep the original mods installed. Only their plugins are switched off; their mes
 
 [size=4][b]When something goes wrong[/b][/size]
 [list]
+[*][b]Diagnostics → Last Session Summary[/b] reads every log your last session left and says what to look at first.
+[*][b]Diagnostics → Crash Search[/b] finds the plugin behind a crash that keeps happening: it says which half to switch off next and remembers the results.
 [*][b]Diagnostics → Read Crash Log / Read Papyrus Log[/b] translates the output plugins' FormIDs back to the original mods.
 [*][b]Diagnostics → xEdit[/b] starts FO4Edit (through Mod Organizer 2 when you use it) and reads its Check for Errors results with the original mod behind each error.
 [*][b]Diagnostics → Support Bundle[/b] makes one zip with the reports, logs and load order, with personal details removed. Please attach it to bug reports.
@@ -137,9 +143,10 @@ Keep the original mods installed. Only their plugins are switched off; their mes
 
 [size=4][b]Compatibility notes[/b][/size]
 [list]
-[*][b]Mid-playthrough:[/b] not recommended. Saves made [i]with[/i] a build are protected on later rebuilds; saves made [i]before[/i] the first build are not.
+[*][b]Mid-playthrough:[/b] not recommended. Saves made [i]with[/i] a build are protected on later rebuilds; saves made [i]before[/i] the first build are not. A Full Rebuild is for a new game.
 [*][b]LOOT / Sort Now:[/b] sorting can move the outputs. They must load last; Apply to Game puts them back, and the app warns if they moved.
-[*][b]Not compiled, kept in the load order:[/b] the base game, DLC and Creation Club content; plugins named by F4SE DLLs; Transfer Settlements blueprints; LooksMenu overlays; new cells with precombined or previs data; and anything the app cannot reproduce exactly.
+[*][b]Not compiled, kept in the load order:[/b] the base game, DLC and Creation Club content; plugins named by F4SE DLLs; Transfer Settlements blueprints; LooksMenu overlays; most new cells with precombined or previs data; and anything the app cannot reproduce exactly.
+[*][b]Experimental, off by default:[/b] moving new interior cells with their precombined meshes, merging NPCs and other whole records, and light outputs. Not yet confirmed in game.
 [*][b]Next Gen (1.10.980 and later):[/b] experimental (Settings → Runtime) and not tested on a real load order. Old Gen 1.10.163 is the tested version.
 [/list]
 

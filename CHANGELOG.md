@@ -9,13 +9,31 @@ Release policy (alpha):
 - Each entry has a **Tested** line: build verified, confirmed in game, or not yet.
 - Anything not yet confirmed in game stays off by default (Advanced preset).
 
-## Unreleased
+## 0.6.0-alpha (December 2026)
+
+**In short**
+
+- **Test a build step by step.** *Test Steps* is a checklist from export to playing, *Last Session Summary* reads every log your last session left and says what to look at first, and *Crash Search* finds the plugin behind a crash that keeps happening, by halves.
+- **Update Build and Full Rebuild.** *Update Build* keeps FormIDs, so saves keep working; *Full Rebuild* starts again for a new game. You choose which plugins are read, *Update and Apply* does both steps in one click, and *Build History* lists every build.
+- **Clean up your load order.** *Recommendations* and *Redundant plugins* say what loads too late, what changes nothing and what can be switched off, and switch it off and on again for you.
+- **More plugins compile.** Plugins are no longer kept out by the Cell Offset Generator's cache folders. New, experimental and off by default: *Move precombined new cells* and *Merge NPCs and other whole records*.
+- **Load Monitor 0.9.** One edition instead of four, read in the app: where loading time went, by plugin, and what stopped it.
+- **Clearer pages.** Validation in plain language, settings profiles, larger text, the next step's button standing out, and exports straight into the mod manager without a zip.
+- **Much less waiting on a large load order,** and app updates keep the build cache.
+
+**Updating from 0.5.3:** unpack over the old version. The first *Update Build* works some things out again, so it takes longer than the ones after it. More plugins may compile than before, and those get new FormIDs: run *Pre-Check* on a save before you continue it, or start a new game. Remove older Load Monitor editions; Diagnostics → *Load Monitor* names the ones it finds.
+
+**Tested:** the automated tests on Linux and Windows, and a memory check of the core. The features new in this version have not all been confirmed on a real load order or in game; each entry below says which, and docs/COMPATIBILITY.md keeps the list.
+
+**Every change**
+
+- **Fixed: the Dashboard's main button cut off.** With an update needed, its five buttons made the page wider than the window, and *Update Build* was cut at the edge. They are now under the text, the main one first, and wrap in a narrow window. *Tested:* a new check at the smallest window size.
 
 - **Cells to Walk Through.** With *Move precombined new cells* on, Compilation → **More** (and Test Steps) lists the cells the export moved, most meshes first: the console command for each, its mod, where its door leads in from, and what to look for. *Looked Right* and *Had a Problem* are kept for that build and go in the Support Bundle.
   *Tested:* new checks (the list written by an export and read back, with the door; the window, its notes and the bundle). **Moved cells are not yet confirmed in game.**
 
 - **More plugins compile with Cell Offset Generator installed.** The folders it makes for every loaded plugin (`Data\CellOffsetCache\<plugin>\`) kept those plugins in the load order; they are a cache, and no longer do. On one real load order they were the only reason for 140 plugins. **Newly compiled plugins get new FormIDs: use Pre-Check on a save before you continue it.**
-  *Tested:* a new check (that folder allowed, another tool's still not). The tool's folders are read as a cache from its DLL's text, not its source. Not yet built on that load order.
+  *Tested:* a new check (that folder allowed, another tool's still not). What the tool does was confirmed by a user of it: it scans the current load order and makes these files itself at start-up when needed. Not yet built on that load order.
 
 - **Fixed: moving a precombined mesh could rename a material or texture path** that happened to contain the cell's FormID, so the game would not find that file. Only names inside the mesh change now. *Tested:* the mesh rename check. Not seen on a real mod.
 
@@ -30,7 +48,7 @@ Release policy (alpha):
 
 - **Fixed: Crash Search did not name the suspects left on** for the next session, on its page or in the support bundle. *Tested:* the GUI check of Crash Search.
 
-- **The app never goes online.** The update check added since 0.5.3 is removed (it was never in a release): the app has no networking code, and a test keeps it that way. New versions are announced on the mod page. *Tested:* a check that no source file or library list uses a networking API.
+- **The app never goes online.** It has no networking code, and a test keeps it that way. New versions are announced on the mod page. *Tested:* a check that no source file or library list uses a networking API.
 
 - **Redundant plugins.** Plugins → *Redundant* lists the plugins none of whose records reach the game, how many slots switching them off would free, and for each one whether something still needs it (a plugin that stays, its own archives or `.ini`, a script or settings file naming it). `fo4mx recommend` prints the total.
   *Tested:* a new check over ten plugins (replaced, copied, undoing an earlier change, needed as a master, with an archive, with an `.ini`), a GUI check of the page before a scan, and the page opened in the app here on that test install. **Not yet tried on a real load order or in game.**
