@@ -152,8 +152,7 @@ private slots:
     {
         const QSize largest = gui::largestWindow({1280, 672});
         const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
-        if (!shots.isEmpty())
-            gui::theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance()));
+        gui::theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance())); // the sizes the app has
         gui::SetupDialog dialog(app_.get());
         gui::fitToSize(&dialog, largest);
         dialog.show();
@@ -161,7 +160,10 @@ private slots:
         QVERIFY2(dialog.height() <= largest.height(), qPrintable(QString::number(dialog.height())));
         auto* go = childWithText<QPushButton>(&dialog, "Save and Continue");
         QVERIFY(go);
-        QVERIFY(dialog.rect().contains(QRect(go->mapTo(&dialog, QPoint(0, 0)), go->size())));
+        const QRect goAt(go->mapTo(&dialog, QPoint(0, 0)), go->size());
+        QVERIFY2(dialog.rect().contains(goAt), qPrintable(QString("the button ends at %1, %2 in a screen of %3 x %4")
+                                                              .arg(goAt.right()).arg(goAt.bottom())
+                                                              .arg(dialog.width()).arg(dialog.height())));
         if (!shots.isEmpty())
             dialog.grab().save(shots + "/setup-small.png");
         dialog.close();
@@ -169,16 +171,19 @@ private slots:
         QVERIFY(gui::fitToSize(window_.get(), largest));
         window_->show();
         QTest::qWait(50);
-        QVERIFY(window_->width() <= largest.width() && window_->height() <= largest.height());
+        QVERIFY2(window_->width() <= largest.width() && window_->height() <= largest.height(),
+                 qPrintable(QString("%1 x %2").arg(window_->width()).arg(window_->height())));
         auto* pages = window_->findChild<QStackedWidget*>();
         QStringList tooSmall;
         for (int i = 0; i < pages->count(); ++i) {
             pages->setCurrentIndex(i);
             QCoreApplication::processEvents();
             const QSize need = pages->widget(i)->minimumSizeHint();
-            if (need.height() > pages->height() || need.width() > pages->width())
+            // The room at the size asked for: Windows keeps a window within its screen, which can be smaller still.
+            const QSize room = pages->size() + (largest - window_->size());
+            if (need.height() > room.height() || need.width() > room.width())
                 tooSmall << QString("%1 needs %2 x %3, has %4 x %5").arg(pages->widget(i)->metaObject()->className())
-                                .arg(need.width()).arg(need.height()).arg(pages->width()).arg(pages->height());
+                                .arg(need.width()).arg(need.height()).arg(room.width()).arg(room.height());
             if (!shots.isEmpty())
                 window_->grab().save(shots + QString("/small-%1.png").arg(i));
         }

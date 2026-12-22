@@ -176,13 +176,14 @@ jobs:
           Set-ItemProperty -Path "HKCU:\Software\Microsoft\Windows\Windows Error Reporting" -Name DontShowUI -Value 1 -Type DWord
           ctest --preset windows-msvc --timeout 600
           if ($LASTEXITCODE -ne 0) {
-            # What a GUI test says when run on its own (its first lines), for the log.
+            # Which check of a GUI test failed, from a run on its own: its results go to a file (what it prints is
+            # lost on Windows), with its first lines for a crash at start.
             foreach ($t in 'fo4mx_gui_tests', 'fo4mx_gui_widget_tests', 'fo4mx_gui_flow_tests') {
               $exe = "build/windows-msvc/tests/$t.exe"
-              $p = Start-Process -FilePath $exe -NoNewWindow -PassThru -RedirectStandardOutput "$t.out" -RedirectStandardError "$t.err"
-              if (-not $p.WaitForExit(60000)) { Stop-Process -Id $p.Id -Force; "${t}: still running after 60 s" }
-              Get-Content "$t.out", "$t.err" -TotalCount 30 -ErrorAction SilentlyContinue | ForEach-Object { "${t}: $_" }
-              Select-String -Path "$t.out", "$t.err" -Pattern 'FAIL!|Loc: |Totals:' -ErrorAction SilentlyContinue | ForEach-Object { "${t}: $($_.Line)" }
+              $p = Start-Process -FilePath $exe -ArgumentList "-o", "$t.txt,txt" -NoNewWindow -PassThru -RedirectStandardOutput "$t.out" -RedirectStandardError "$t.err"
+              if (-not $p.WaitForExit(180000)) { Stop-Process -Id $p.Id -Force; "${t}: still running after 180 s" }
+              Get-Content "$t.out", "$t.err" -TotalCount 15 -ErrorAction SilentlyContinue | ForEach-Object { "${t}: $_" }
+              Select-String -Path "$t.txt" -Pattern 'FAIL!|QFATAL|Loc: |Actual|Expected|Totals:' -ErrorAction SilentlyContinue | ForEach-Object { "${t}: $($_.Line)" }
             }
             exit 1
           }
