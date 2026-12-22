@@ -62,7 +62,7 @@ private:
         for (int n = kept_ - 1; n >= 0; --n)
             std::filesystem::rename(n == 0 ? file_ : numbered(n), numbered(n + 1), ec);
         out_.clear();
-        out_.open(file_, std::ios::binary | std::ios::trunc);
+        out_.open(file_, std::ios::binary | std::ios::app); // at the end, also after Reset empties the open file
         size_ = 0;
     }
 

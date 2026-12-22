@@ -1110,6 +1110,11 @@ TEST(log_file_opens_in_any_folder_and_keeps_older_ones)
         for (int i = 0; i < 40; ++i)
             logger.info("line {:02}", i); // 8 bytes each (9 on Windows)
         logger.flush();
+        // Reset empties the log while it is open (after it was rotated): what follows starts at its beginning.
+        std::ofstream(file, std::ios::trunc).close();
+        logger.info("line 39");
+        logger.flush();
+        CHECK(std::filesystem::file_size(file) < 10);
     }
     const auto read = [](const std::filesystem::path& p) {
         std::ifstream in(p, std::ios::binary);
