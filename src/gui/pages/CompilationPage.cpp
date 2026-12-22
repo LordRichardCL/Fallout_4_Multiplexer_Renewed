@@ -47,6 +47,7 @@
 #include <QGridLayout>
 #include <QMenu>
 #include <QScrollArea>
+#include <QScrollBar>
 #include <QSignalBlocker>
 #include <QSpinBox>
 #include <QSqlQuery>
@@ -90,6 +91,27 @@ public:
         if (rows)
             s.setHeight(std::min(shown, widget()->sizeHint().height()) + 2 * frameWidth());
         return s;
+    }
+};
+
+// Scrolls up and down only: always as wide as what is in it needs, so nothing is cut off on the right.
+class ColumnScrollArea : public QScrollArea {
+public:
+    QSize minimumSizeHint() const override
+    {
+        QSize s = QScrollArea::minimumSizeHint();
+        if (widget())
+            s.setWidth(std::max(widget()->minimumSizeHint().width(), widget()->minimumWidth()) +
+                       verticalScrollBar()->sizeHint().width());
+        return s;
+    }
+
+protected:
+    bool eventFilter(QObject* o, QEvent* e) override
+    {
+        if (o == widget() && e->type() == QEvent::LayoutRequest)
+            updateGeometry(); // what is in it changed
+        return QScrollArea::eventFilter(o, e);
     }
 };
 
@@ -634,7 +656,17 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     rl->addStretch(1);
     connect(recordsView_->selectionModel(), &QItemSelectionModel::currentRowChanged, this,
             [this](const QModelIndex& i) { showTrace(i); });
-    cols->addWidget(results, 4);
+    // On a short screen the column scrolls, instead of pushing the buttons below it off the window.
+    auto* resultsScroll = new ColumnScrollArea;
+    resultsScroll->setWidgetResizable(true);
+    resultsScroll->setFrameShape(QFrame::NoFrame);
+    resultsScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    resultsScroll->setObjectName("ResultsScroll");
+    resultsScroll->viewport()->setObjectName("ResultsViewport");
+    results->setObjectName("ResultsPane");
+    resultsScroll->setStyleSheet("#ResultsScroll, #ResultsViewport, #ResultsPane { background: transparent; }");
+    resultsScroll->setWidget(results);
+    cols->addWidget(resultsScroll, 4);
 
     // Two tabs, each with the page's full width: the build, and what it wrote.
     pageTabs_ = new QTabWidget;

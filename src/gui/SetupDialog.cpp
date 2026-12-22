@@ -255,7 +255,20 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
     // ---- Right: load order preview ----------------------------------------------
     auto* right = new QVBoxLayout;
     right->setSpacing(8);
-    body->addLayout(right, 2);
+    // It scrolls too: in a narrow window its text takes more lines, which would push the buttons off a short screen.
+    auto* rightScroll = new QScrollArea;
+    rightScroll->setWidgetResizable(true);
+    rightScroll->setFrameShape(QFrame::NoFrame);
+    rightScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    auto* rightPane = new QWidget;
+    rightScroll->setObjectName("SetupRightScroll");
+    rightScroll->viewport()->setObjectName("SetupRightViewport");
+    rightPane->setObjectName("SetupRightPane");
+    rightScroll->setStyleSheet("#SetupRightScroll, #SetupRightViewport, #SetupRightPane { background: transparent; }");
+    right->setContentsMargins(0, 0, 0, 0);
+    rightPane->setLayout(right);
+    rightScroll->setWidget(rightPane);
+    body->addWidget(rightScroll, 2);
     // What happens to the game, in the order it happens: the worry a first-time user has.
     {
         auto* card = new QFrame;
@@ -291,6 +304,8 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
     loadOrder_->setSelectionMode(QAbstractItemView::NoSelection);
     loadOrder_->setUniformItemSizes(true);
     loadOrder_->setObjectName("LoadOrderPreview");
+    loadOrder_->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Ignored); // the room left over; it scrolls itself
+    loadOrder_->setMinimumHeight(110);
     right->addWidget(loadOrder_, 1);
 
     // ---- Footer -------------------------------------------------------------------

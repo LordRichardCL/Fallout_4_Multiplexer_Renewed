@@ -53,6 +53,7 @@
 #include <QFileInfo>
 #include <QHeaderView>
 #include <QLabel>
+#include <QLayout>
 #include <QLineEdit>
 #include <QListWidget>
 #include <QMenu>
@@ -157,7 +158,21 @@ private slots:
         gui::fitToSize(&dialog, largest);
         dialog.show();
         QTest::qWait(50);
-        QVERIFY2(dialog.height() <= largest.height(), qPrintable(QString::number(dialog.height())));
+        // Wrapped text takes more lines in a narrow window: its height at that width counts, not the shortest one.
+        QStringList tooSmall;
+        const auto check = [&](const QWidget* w, const QString& name, QSize room) {
+            const QSize need = w->minimumSizeHint();
+            const int tall = w->layout() && w->layout()->hasHeightForWidth()
+                                 ? w->layout()->totalMinimumHeightForWidth(room.width()) : need.height();
+            if (std::max(need.height(), tall) > room.height() || need.width() > room.width())
+                tooSmall << QString("%1 needs %2 x %3 (%4 high at this width), has %5 x %6").arg(name)
+                                .arg(need.width()).arg(need.height()).arg(tall).arg(room.width()).arg(room.height());
+        };
+        if (dialog.height() > largest.height())
+            tooSmall << QString("the setup screen is %1 x %2, at least %3 x %4").arg(dialog.width()).arg(dialog.height())
+                            .arg(dialog.minimumWidth()).arg(dialog.minimumHeight());
+        for (int width : {1240, 1040})
+            check(&dialog, "the setup screen", {width, largest.height()});
         auto* go = childWithText<QPushButton>(&dialog, "Save and Continue");
         QVERIFY(go);
         const QRect goAt(go->mapTo(&dialog, QPoint(0, 0)), go->size());
@@ -174,16 +189,12 @@ private slots:
         QVERIFY2(window_->width() <= largest.width() && window_->height() <= largest.height(),
                  qPrintable(QString("%1 x %2").arg(window_->width()).arg(window_->height())));
         auto* pages = window_->findChild<QStackedWidget*>();
-        QStringList tooSmall;
         for (int i = 0; i < pages->count(); ++i) {
             pages->setCurrentIndex(i);
             QCoreApplication::processEvents();
-            const QSize need = pages->widget(i)->minimumSizeHint();
             // The room at the size asked for: Windows keeps a window within its screen, which can be smaller still.
             const QSize room = pages->size() + (largest - window_->size());
-            if (need.height() > room.height() || need.width() > room.width())
-                tooSmall << QString("%1 needs %2 x %3, has %4 x %5").arg(pages->widget(i)->metaObject()->className())
-                                .arg(need.width()).arg(need.height()).arg(room.width()).arg(room.height());
+            check(pages->widget(i), pages->widget(i)->metaObject()->className(), room);
             if (!shots.isEmpty())
                 window_->grab().save(shots + QString("/small-%1.png").arg(i));
         }
@@ -971,6 +982,13 @@ private slots:
             QVERIFY(scroll->verticalScrollBar()->maximum() > 0); // the rest scrolls
         if (!shots.isEmpty())
             window_->grab().save(shots + "/last-build-small.png");
+        // On a small laptop screen the page still fits with its buttons, however many outputs there are.
+        const int tall = page->layout()->hasHeightForWidth() ? page->layout()->totalMinimumHeightForWidth(1044)
+                                                             : page->minimumSizeHint().height();
+        QVERIFY2(tall <= 595, qPrintable(QString::number(tall)));
+        auto* column = page->findChild<QScrollArea*>("ResultsScroll");
+        QVERIFY(column);
+        QVERIFY(column->widget()->width() <= column->viewport()->width()); // nothing cut off on its right
         // What the layout is asked for: every row where there is room, about six at least.
         const int full = scroll->widget()->sizeHint().height();
         const int rowHeight = scroll->widget()->findChildren<QWidget*>("AttentionRow").first()->sizeHint().height();
