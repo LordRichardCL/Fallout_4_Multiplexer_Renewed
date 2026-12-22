@@ -1,0 +1,96 @@
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.4)
+===============================================================
+
+On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
+the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
+here). Leave out the versions the page already lists.
+
+
+--- 0.9.4 ------------------------------------------------------------------
+
+A new game is now recognised as loaded, so quiet minutes while you play are no longer logged as loading that has stopped
+In a new game the overlay now goes away by itself once you are playing
+Loading during play and the "still running" line now work in a new game too, not only after loading a save
+A mistyped ToggleKey in the ini no longer stops the monitor from starting; the log says it was not understood
+The ini now says where the log and the earlier logs are kept
+
+
+--- 0.9.3 ------------------------------------------------------------------
+
+The log now starts with the date and time of the session, so an old log is not mistaken for the latest one
+
+
+--- 0.9.2 ------------------------------------------------------------------
+
+Main menu music and other streamed sound no longer count as loading, so they no longer hide a stop in loading
+
+
+--- 0.9.1 ------------------------------------------------------------------
+
+The log, the earlier logs and the load times are now in Documents\My Games\Fallout4\F4SE, beside F4SE's own logs, instead of the game's Data folder
+Vortex and Mod Organizer 2 no longer see log files they did not install
+Your recorded load times are moved to the new folder the first time it runs
+
+
+--- 0.9 --------------------------------------------------------------------
+
+When loading stops, the log says which archive was read last and where in it
+Files the game asked for under Data that are not there are listed, once each
+Loose files the game opens are listed, once each, to help find leftovers that replace a mod's archive
+The log shows how long opening files takes and how fast each drive reads, so a slow drive or a virus scanner shows up
+Loading during play (doors, fast travel, new areas) is timed and logged
+The overlay shows roughly how far a load is, compared with the last one
+
+
+--- 0.8 --------------------------------------------------------------------
+
+One version replaces the four earlier editions: memory readings and the overlay for exclusive full screen are both included
+IMPORTANT: remove the older editions (MultiplexerLoadMonitorExclusiveFS, MultiplexerLoadMonitorMemory and MultiplexerLoadMonitorMemoryExclusiveFS). If one is left installed, it runs instead of this one
+The logs of your last five sessions are kept, so restarting the game no longer loses the log of a freeze
+Each start-up and save load is timed and saved, and the overlay shows the last time beside the current one
+When loading goes quiet, the overlay and the log say in plain words what the game seems to be doing
+For a Fallout 4 Multiplexer Renewed build, the overlay names the mods inside the plugin being read
+
+
+--- 0.7 --------------------------------------------------------------------
+
+After a load, the log gets a "still running" line every minute, so a crash can be told from a freeze
+The log says when the game window stops responding, and when it responds again
+Loose precombined meshes and previs files are always logged, as they are a common cause of crashes when an area loads
+The overlay says when a second edition of the monitor is installed
+
+
+--- 0.6 --------------------------------------------------------------------
+
+The overlay can be drawn in exclusive full screen (ExclusiveFS editions)
+Memory use is shown and logged: the game's, your PC's and the graphics card's, with a warning when it runs low (Memory editions)
+
+
+--- 0.5 --------------------------------------------------------------------
+
+Choose where the overlay sits: a corner, or the middle of the top or bottom edge (Position and Margin in the ini)
+
+
+--- 0.4 --------------------------------------------------------------------
+
+F10 shows or hides the overlay; the key can be changed in the ini (ToggleKey)
+
+
+--- 0.3 --------------------------------------------------------------------
+
+A bar shows how much of the current file has been read
+The overlay's text size can be changed (FontSize in the ini)
+
+
+--- 0.2 --------------------------------------------------------------------
+
+When loading goes quiet, the log says which of the game's threads are busy and where the main one is
+Each file is counted once, however the game spells its path
+The settings file now explains every setting
+
+
+--- 0.1 --------------------------------------------------------------------
+
+First version: shows and logs the stage of start-up or loading and the last file the game was seen reading
+Notes in the log when loading goes quiet
+Only watches: it changes no plugin, save, setting or game file

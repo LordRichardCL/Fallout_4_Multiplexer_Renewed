@@ -526,7 +526,7 @@ inline HotKey parseHotKey(std::string_view text)
             return {}; // two keys
         else if (p.size() == 1 && ((p[0] >= 'a' && p[0] <= 'z') || (p[0] >= '0' && p[0] <= '9')))
             vk = std::toupper(static_cast<unsigned char>(p[0]));
-        else if (p.size() >= 2 && p[0] == 'f' && std::all_of(p.begin() + 1, p.end(), [](char c) { return c >= '0' && c <= '9'; })) {
+        else if (p.size() >= 2 && p.size() <= 3 && p[0] == 'f' && std::all_of(p.begin() + 1, p.end(), [](char c) { return c >= '0' && c <= '9'; })) {
             const int n = std::stoi(p.substr(1));
             if (n < 1 || n > 24)
                 return {};
@@ -586,7 +586,7 @@ inline std::pair<int, int> placeBox(Corner c, int clientW, int clientH, int boxW
     return {std::max(0, x), std::max(0, y)};
 }
 
-// The overlay's text, one entry per line. `memory` (the Memory edition) is shown above the last line.
+// The overlay's text, one entry per line. `memory` (empty with Memory=0) is shown above the last line.
 inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, const std::string& memory = {},
                                              const std::string& note = {}, const std::vector<std::string>& extra = {})
 {
@@ -609,7 +609,7 @@ inline std::vector<std::string> overlayLines(const Snapshot& s, long long now, c
     return out;
 }
 
-// ---- in-game overlay (the ExclusiveFS edition) ------------------------------------------------------
+// ---- in-game overlay (exclusive full screen) --------------------------------------------------------
 //
 // The overlay is painted with GDI into a 32-bit top-down bitmap (bytes B, G, R, X per pixel; as a
 // little-endian 32-bit word 0xXXRRGGBB), then copied into a texture in the game's own back-buffer format
@@ -694,7 +694,7 @@ struct PresentChain {
     }
 };
 
-// ---- memory (the Memory edition) ---------------------------------------------------------------------
+// ---- memory -------------------------------------------------------------------------------------------
 //
 // Read from Windows about once a second, never from the game's own memory manager: the game process's
 // committed memory (private bytes, what counts against the page file), its working set (what is in RAM),
@@ -1225,7 +1225,10 @@ inline std::string sourceNamesLine(const SourceNames& names, const std::string& 
         return {};
     std::string line = "Mods in it: " + it->second;
     if (line.size() > limit) {
-        line.resize(limit - 3);
+        std::size_t end = limit - 3;
+        while (end > 0 && (static_cast<unsigned char>(line[end]) & 0xC0) == 0x80)
+            --end; // not in the middle of a letter outside ASCII
+        line.resize(end);
         line += "...";
     }
     return line;

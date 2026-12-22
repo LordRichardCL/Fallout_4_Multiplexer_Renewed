@@ -31,7 +31,7 @@ Release policy (alpha):
 
 - **Fixed: the app could close at start without a message** when the Windows user name has letters outside the system language (a Cyrillic or Chinese name on an English Windows, for example): the log file could not be opened. A log that cannot be opened no longer stops anything. The same fix covers output names, build records and the command line's folder and plugin names with such letters. *Tested:* new checks (a log in a folder with such names, older logs kept, a folder that cannot be made; no unsafe conversion left in the sources). **Not tried on such a Windows account.**
 
-- **An unexpected error no longer closes the app without a word.** It is shown and logged, and the app goes on; an error while starting says what it was and where the log is. *Tested:* a new GUI check (an error from a click, shown once, the app still usable).
+- **An unexpected error no longer closes the app without a word.** It is shown and logged, and the app goes on; an error while starting says what it was and where the log is. *Tested:* new GUI checks (an error from a click, shown once, the app still usable; one on another thread only logged).
 
 - **Fits small laptop screens.** At 1080p with 150% scaling, the setup screen and the main window were taller than the screen, so *Save and Continue* could be below its edge. Windows now stay within the screen, the main window opens maximised there, and the setup screen's right side, the Conflict Centre's lower part and the Compilation page's results scroll. The setup screen also says how to undo: *Switch Back*. *Tested:* a new GUI check of both windows and every page at that size. **Not tried on a real laptop.**
 
@@ -48,7 +48,7 @@ Release policy (alpha):
 
 - **Moving precombined cells, made safer.** The check before compiling and the move itself now use the same rules; meshes are read again at export instead of being held in memory, and the export stops when one changed since compiling; a cell with nothing to move compiles; and the free space check counts the copies. *Tested:* new and extended checks. **Still not confirmed in game.**
 
-- **Load Monitor 0.9.4: a new game stops counting as loading.** F4SE sends no message when a new game's world is there, so quiet minutes were logged as silences, and loading during play was not measured, until a save was loaded. It now works out when the game is in play (docs/LOAD_MONITOR.md). *Tested:* new checks of the rule and a MinGW syntax check of the DLL. **Not yet run in game.**
+- **Load Monitor 0.9.4: a new game stops counting as loading.** F4SE sends no message when a new game's world is there, so quiet minutes were logged as silences, and loading during play was not measured, until a save was loaded. It now works out when the game is in play (docs/LOAD_MONITOR.md). A mistyped `ToggleKey` in its ini no longer stops it from starting. *Tested:* new checks of the rule and a MinGW syntax check of the DLL. **Not yet run in game.**
 
 - **Fixed: reading the Load Monitor's log.** Long silences and hangs were drawn starting too early on the time line; a plugin both added and newly compiled was counted twice; names such as `Patch (1).esp` were cut at the bracket. *Tested:* new checks.
 

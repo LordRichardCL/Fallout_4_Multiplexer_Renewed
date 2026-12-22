@@ -83,8 +83,7 @@ constexpr const wchar_t* kOldEditions[] = {L"MultiplexerLoadMonitorExclusiveFS.d
 constexpr const char* kName = FO4MX_LOADMON_NAME;
 constexpr const wchar_t* kStem = L"" FO4MX_LOADMON_NAME; // the DLL's, ini's and log's name
 
-// Settings, from MultiplexerLoadMonitor.ini (the ExclusiveFS edition: MultiplexerLoadMonitorExclusiveFS.ini)
-// beside the DLL ([Monitor] section); all optional.
+// Settings, from MultiplexerLoadMonitor.ini beside the DLL ([Monitor] section); all optional.
 struct Config {
     int overlay = -1;          // -1 auto (not over exclusive full screen), 0 off, 1 on
     bool looseFiles = false;   // also track loose files under Data (many thousands: off by default)
@@ -1331,7 +1330,7 @@ bool exclusiveFullScreen()
     return full != 0 && borderless == 0;
 }
 
-// The overlay's picture, in a device context of the box's size: the window's, or (ExclusiveFS edition) a
+// The overlay's picture, in a device context of the box's size: the window's, or (in exclusive full screen) a
 // bitmap that is copied into the game's picture.
 void paintOverlay(HDC dc, const RECT& r)
 {

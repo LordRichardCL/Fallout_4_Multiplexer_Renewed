@@ -220,6 +220,8 @@ TEST(load_monitor_reads_the_overlay_toggle_key)
     CHECK_EQ(parseHotKey("Ctrl").vk, 0);     // a modifier alone is no key
     CHECK_EQ(parseHotKey("X+Y").vk, 0);      // two keys
     CHECK_EQ(parseHotKey("F25").vk, 0);
+    CHECK_EQ(parseHotKey("F24").vk, 0x87);
+    CHECK_EQ(parseHotKey("F99999999999999999999").vk, 0); // not understood, never an error
     CHECK_EQ(parseHotKey("Banana").vk, 0);
 }
 
@@ -689,6 +691,9 @@ TEST(load_monitor_compares_sessions_and_finds_the_slowest_plugins)
     CHECK_EQ(lm::sourceNamesLine(names, "Opened plugin DUMMY_PLUGIN_02.ESP"),
              std::string("Mods in it: TheSewers.esm, Weapons.esp, A.esp, B.esp (+1 more)"));
     CHECK(lm::sourceNamesLine(names, "Reading Other.esp (1.0 MB)").empty());
+    // Cut to fit between letters, not inside one ("\xC3\xA9" is one letter).
+    CHECK_EQ(lm::sourceNamesLine({{"x.esp", "a\xC3\xA9\xC3\xA9\xC3\xA9\xC3\xA9"}}, "Opened plugin X.esp", 19),
+             std::string("Mods in it: a\xC3\xA9..."));
     CHECK(lm::sourceNamesLine(names, "Opened archive Dummy_Plugin_02 - Main.ba2").empty());
     const auto dir = fo4mx::fixtures::tempDir("load_monitor_names");
     CHECK(dg::writeLoadMonitorNames(sources, "x", dir / "F4SE" / lm::kNamesFile));

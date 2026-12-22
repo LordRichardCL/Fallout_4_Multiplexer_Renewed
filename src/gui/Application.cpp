@@ -7,6 +7,7 @@
 #include <QMessageBox>
 #include <QPointer>
 #include <QScreen>
+#include <QThread>
 
 #include <algorithm>
 #include <exception>
@@ -55,7 +56,7 @@ Application::Application(int& argc, char** argv) : QApplication(argc, argv) {}
 
 bool Application::notify(QObject* receiver, QEvent* event)
 {
-    if (event->type() == QEvent::Show && !event->spontaneous())
+    if (event->type() == QEvent::Show && !event->spontaneous()) // widgets: always the main thread
         if (auto* dialog = qobject_cast<QDialog*>(receiver); dialog && dialog->isWindow())
             fitToScreen(dialog);
     QString what;
@@ -67,7 +68,8 @@ bool Application::notify(QObject* receiver, QEvent* event)
         what = "unknown error";
     }
     spdlog::error("Unexpected error: {}", what.toStdString());
-    showUnexpectedError(what);
+    if (QThread::currentThread() == thread()) // windows belong to the main thread; from another it is only logged
+        showUnexpectedError(what);
     return true;
 }
 

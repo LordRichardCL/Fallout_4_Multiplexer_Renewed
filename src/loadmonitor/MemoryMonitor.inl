@@ -1,5 +1,5 @@
-// The Memory edition's memory readings. Included by LoadMonitor.cpp (inside its anonymous namespace) when it
-// is built with FO4MX_LOADMON_MEMORY; the other editions have none of this.
+// The memory readings (Memory=1, the default). Included by LoadMonitor.cpp (inside its anonymous namespace) when
+// it is built with FO4MX_LOADMON_MEMORY.
 //
 // Everything is read from Windows, about once a second, from the watchdog thread; nothing is hooked and
 // the game's own memory manager is not touched:

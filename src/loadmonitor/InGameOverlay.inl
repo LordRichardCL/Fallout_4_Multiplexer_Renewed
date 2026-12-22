@@ -1,8 +1,9 @@
-// The ExclusiveFS edition's in-game overlay. Included by LoadMonitor.cpp (inside its anonymous namespace)
-// when it is built with FO4MX_LOADMON_IN_GAME; the standard edition has none of this.
+// The in-game overlay for exclusive full screen. Included by LoadMonitor.cpp (inside its anonymous namespace)
+// when it is built with FO4MX_LOADMON_IN_GAME; used only when the game is set to exclusive full screen, or
+// with DrawInGame=1.
 //
 // Why: in exclusive full screen Windows shows only the game's own picture, so the overlay's window can't
-// appear. This edition puts the same box into the game's picture instead.
+// appear. This puts the same box into the game's picture instead.
 //
 // How:
 //   - The game's Present (IDXGISwapChain v-table entry 8, the call that shows each finished frame) is

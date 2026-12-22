@@ -37,6 +37,7 @@
 #include <QTableWidget>
 #include <QTemporaryDir>
 #include <QTest>
+#include <QThread>
 #include <QTimer>
 
 #include <functional>
@@ -465,6 +466,23 @@ private slots:
         QCOMPARE(text.count("the drive is not ready"), 1);
         QVERIFY(text.contains("Support Bundle"));
         QVERIFY(window_->isEnabled());
+    }
+
+    // The same on another thread is only logged: windows belong to the main thread.
+    void unexpected_error_on_another_thread_shows_no_window()
+    {
+        struct Thrower : QObject {
+            bool event(QEvent*) override { throw std::runtime_error("from a worker"); }
+        };
+        std::unique_ptr<QThread> worker(QThread::create([] {
+            Thrower t;
+            QEvent e(QEvent::User);
+            QCoreApplication::sendEvent(&t, &e);
+        }));
+        worker->start();
+        QVERIFY(worker->wait(10000));
+        for (auto* w : QApplication::topLevelWidgets())
+            QVERIFY(w->objectName() != "unexpectedError");
     }
 
     // The support bundle written from what the app collected: a sound zip with the readings by name.
