@@ -4,7 +4,6 @@
 #include "Test.hpp"
 
 #include "../src/loadmonitor/MonitorCore.hpp"
-#include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "diagnostics/RecorderPackage.hpp"
 #include "vfs/VirtualFileSystem.hpp"
@@ -582,18 +581,8 @@ TEST(load_monitor_install_status_package_and_load_times_per_build)
     const auto folders = dg::loadMonitorFolders(nullptr, installed);
     CHECK(std::find(folders.begin(), folders.end(), (dir / "a" / "F4SE" / "Plugins")) != folders.end());
 
-    // The package: the DLL and ini under Data\F4SE\Plugins, a zip and the notes; removed again.
-    fo4mx::fixtures::writeFile(dir / "app" / dg::kLoadMonitorDll, "dll");
-    fo4mx::fixtures::writeFile(dir / "app" / dg::kLoadMonitorIni, "[Monitor]");
-    const auto out = dir / "out";
-    const auto lp = dg::writeLoadMonitorPackage(dir / "app" / dg::kLoadMonitorDll, dir / "app" / dg::kLoadMonitorIni, out);
-    CHECK(lp.written);
-    CHECK(std::filesystem::exists(lp.folder / "Data" / "F4SE" / "Plugins" / dg::kLoadMonitorDll));
-    CHECK(std::filesystem::exists(lp.zip));
-    dg::removeLoadMonitorPackage(out);
-    CHECK(!std::filesystem::exists(out / dg::kLoadMonitorFolderName));
-    const auto missing = dg::writeLoadMonitorPackage(dir / "none.dll", dir / "none.ini", out);
-    CHECK(!missing.written && !missing.problem.empty());
+    // Not installed: it is recommended as a mod of its own, which this app does not package.
+    CHECK(dg::loadMonitorSuggestion().find("separate F4SE mod on Nexus Mods") != std::string::npos);
 
     // The display mode from Fallout4Prefs.ini.
     fo4mx::fixtures::writeFile(dir / "full.ini", "[Display]\r\nbFull Screen=1\r\nbBorderless=0\r\n");
@@ -1011,52 +1000,6 @@ TEST(load_monitor_timeline_and_html_report)
     CHECK(dg::loadMonitorHtmlReport("x", dg::LoadMonitorTimeline{}, "y").find("<svg") == std::string::npos);
 }
 
-// Multiplexer DiagHelpers: both helpers, one, or none in one zip; the separate packages of earlier versions go.
-TEST(diaghelpers_package_holds_the_helpers_asked_for)
-{
-    namespace dg = fo4mx::diagnostics;
-    const auto dir = fo4mx::fixtures::tempDir("diaghelpers");
-    const auto app = dir / "app";
-    fo4mx::fixtures::writeFile(app / dg::kRecorderDllName, "rec");
-    fo4mx::fixtures::writeFile(app / dg::kLoadMonitorDll, "mon");
-    fo4mx::fixtures::writeFile(app / dg::kLoadMonitorIni, "[Monitor]");
-    const auto out = dir / "out";
-    // An earlier version's separate packages.
-    fo4mx::fixtures::writeFile(out / "Diagnostic Recorder" / "Multiplexer Diagnostic Recorder.zip", "old");
-    CHECK(dg::writeLoadMonitorPackage(app / dg::kLoadMonitorDll, app / dg::kLoadMonitorIni, out).written);
-
-    auto both = dg::writeDiagHelpersPackage(app / dg::kRecorderDllName, app / dg::kLoadMonitorDll,
-                                            app / dg::kLoadMonitorIni, out);
-    CHECK(both.written && both.recorder && both.monitor);
-    CHECK_EQ(both.folder, out / dg::kDiagHelpersFolderName);
-    const auto plugins = both.folder / "Data" / "F4SE" / "Plugins";
-    for (const char* f : {dg::kRecorderDllName, dg::kLoadMonitorDll, dg::kLoadMonitorIni})
-        CHECK(std::filesystem::exists(plugins / f));
-    CHECK(std::filesystem::is_regular_file(both.zip));
-    CHECK_EQ(both.zip.filename(), std::filesystem::path(dg::kDiagHelpersZipName));
-    CHECK(std::filesystem::exists(both.instructions));
-    CHECK(!std::filesystem::exists(out / "Diagnostic Recorder" / "Multiplexer Diagnostic Recorder.zip"));
-    CHECK(!std::filesystem::exists(out / dg::kLoadMonitorFolderName));
-    const auto text = dg::diagHelpersInstructions(true, true);
-    CHECK(text.find("Diagnostic Recorder") != std::string::npos && text.find("Load Monitor") != std::string::npos);
-
-    // The monitor alone: the recorder written before goes.
-    auto one = dg::writeDiagHelpersPackage({}, app / dg::kLoadMonitorDll, app / dg::kLoadMonitorIni, out);
-    CHECK(one.written && !one.recorder && one.monitor);
-    CHECK(!std::filesystem::exists(plugins / dg::kRecorderDllName));
-    CHECK(dg::diagHelpersInstructions(false, true).find("MultiplexerDiagnosticRecorder.dll") == std::string::npos);
-
-    // A missing DLL: the other is still written, and says why.
-    auto missing = dg::writeDiagHelpersPackage(dir / "none.dll", app / dg::kLoadMonitorDll, {}, out);
-    CHECK(missing.written && !missing.recorder && missing.monitor);
-    CHECK(!missing.recorderProblem.empty() && missing.monitorProblem.empty());
-
-    // Neither: nothing is left.
-    auto none = dg::writeDiagHelpersPackage({}, {}, {}, out);
-    CHECK(!none.written);
-    CHECK(!std::filesystem::exists(out / dg::kDiagHelpersFolderName));
-}
-
 // 0.9.3: the log's date, a log from another day or an older monitor, and a save the game refused then loaded.
 TEST(load_monitor_reading_dates_the_log_and_lists_refused_saves)
 {
@@ -1080,7 +1023,7 @@ TEST(load_monitor_reading_dates_the_log_and_lists_refused_saves)
     const auto text = dg::formatLoadMonitorReading(r);
     CHECK(text.find("Session started 2001-02-03 22:11:09") != std::string::npos);
     CHECK(text.find("This log is from 2001-02-03, not today") != std::string::npos);
-    CHECK(text.find("Written by Load Monitor 0.9.0; this app ships " + std::string(kMonitorVersionText)) !=
+    CHECK(text.find("Written by Load Monitor 0.9.0, and this app was made for " + std::string(kMonitorVersionText)) !=
           std::string::npos);
     CHECK(text.find("Save2_Commonwealth, refused after 0.2 s; a message box opened; the same save loaded") !=
           std::string::npos);

@@ -16,6 +16,7 @@
 #include "diagnostics/SaveGame.hpp"
 #include "diagnostics/PapyrusLog.hpp"
 #include "diagnostics/RecorderLog.hpp"
+#include "util/Log.hpp"
 #include "diagnostics/StartupCheck.hpp"
 #include "diagnostics/StartupRefs.hpp"
 #include "diagnostics/XEditCheck.hpp"
@@ -1071,6 +1072,63 @@ TEST(app_has_no_networking_code)
             }
     }
     CHECK(read > 100);
+}
+
+// A path becomes text only through pathToUtf8(): on Windows path::string() converts to the system code page and
+// throws for a letter outside it (a user folder with such a name stopped the app at start). The game plug-ins
+// are not checked: they have no pathToUtf8 of their own to use.
+TEST(paths_become_text_as_utf8_only)
+{
+    size_t files = 0;
+    for (const char* dir : {"core", "gui", "cli"})
+        for (const auto& e : std::filesystem::recursive_directory_iterator(std::filesystem::path(FO4MX_SOURCE_DIR) / "src" / dir)) {
+            const auto ext = e.path().extension();
+            if (!e.is_regular_file() || (ext != ".cpp" && ext != ".hpp"))
+                continue;
+            ++files;
+            std::ifstream in(e.path(), std::ios::binary);
+            const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+            for (const char* call : {".string()", ".generic_string()"})
+                if (text.find(call) != std::string::npos) {
+                    std::printf("  %s uses path%s\n", fo4mx::pathToUtf8(e.path()).c_str(), call);
+                    CHECK(false);
+                }
+        }
+    CHECK(files > 100);
+}
+
+// The log file: any folder name, older files kept, a full or missing folder never an exception.
+TEST(log_file_opens_in_any_folder_and_keeps_older_ones)
+{
+    const auto dir = fo4mx::fixtures::tempDir("logfile") / fo4mx::utf8ToPath("Пользователь 用户 é");
+    const auto file = dir / "logs" / "multiplexer.log";
+    {
+        auto sink = fo4mx::log::fileSink(file, 200, 2);
+        CHECK(sink != nullptr);
+        spdlog::logger logger("t", sink);
+        logger.set_pattern("%v");
+        for (int i = 0; i < 40; ++i)
+            logger.info("line {:02}", i); // 8 bytes each (9 on Windows)
+        logger.flush();
+    }
+    const auto read = [](const std::filesystem::path& p) {
+        std::ifstream in(p, std::ios::binary);
+        return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    };
+    CHECK(read(file).find("line 39") != std::string::npos);
+    CHECK(read(file).size() <= 200);
+    CHECK(!read(dir / "logs" / "multiplexer.1.log").empty());
+    CHECK(!std::filesystem::exists(dir / "logs" / "multiplexer.3.log"));
+    // Opened again: added to, not emptied.
+    const auto before = read(file).size();
+    {
+        auto sink = fo4mx::log::fileSink(file, 100000, 2);
+        spdlog::logger logger("t", sink);
+        logger.info("again");
+    }
+    CHECK(read(file).size() > before);
+    // A folder that cannot be made (a file is in the way): no log, no exception.
+    CHECK(fo4mx::log::fileSink(file / "below" / "x.log", 100, 2) == nullptr);
 }
 
 // MSVC refuses a single string literal over 16,380 bytes (C2026), which the Linux build never notices: every

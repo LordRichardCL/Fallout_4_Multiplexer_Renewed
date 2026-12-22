@@ -25,6 +25,7 @@ Utilities
 - F4SE (Fallout 4 Script Extender): needed for the optional archive loader and Diagnostic Recorder
 - An archive limit raiser such as BSA Limit Expander: needed when the build registers more than 255 archives
 - Recommended: Buffout 4, so crash logs can be read back to the original mods
+- Recommended for long loads and hangs: Multiplexer Load Monitor (a separate mod with its own page)
 - Recommended for very large load orders: Pointer Handle Limit Fix (Fallout 4 mod 108851), which doubles the game's 2,097,152 reference handles (the app says how many your build uses at start-up)
 
 
@@ -122,9 +123,10 @@ Keep the original mods installed. Only their plugins are switched off; their mes
 [list]
 [*][b]MultiplexerArchiveLoader.dll[/b] (F4SE plugin): supplies the full archive list to the game. It ships inside the output only when you turn it on in Settings → Archives.
 [*][b]Diagnostic Recorder[/b] (F4SE plugin): records what the game loads (archives, plugins, saves, normal or abnormal exit) for the Diagnostics page. It changes nothing in the game. While it is installed, Faster Loose Files logs a warning that file opens "now go to MultiplexerDiagnosticRecorder.dll first". That is expected and harmless.
-[*][b]Load Monitor[/b] (F4SE plugin): watches start-up and save loading, shows what is being read, and when loading stops says where it was and what the game was doing. It records load times per build, so a build that made loading slower is named. Diagnostics prepares its install package.
 [*][b]fo4mx.exe[/b]: the same engine from the command line, for scripting and automation.
 [/list]
+
+[b]Recommended separately:[/b] the [b]Multiplexer Load Monitor[/b], a mod of its own on Nexus Mods (not in this download). It is an F4SE plugin that shows what the game is loading and logs where a long load or a hang stopped. With it installed, this app reads its log and shows load times per build. Everything else works without it.
 
 [line]
 

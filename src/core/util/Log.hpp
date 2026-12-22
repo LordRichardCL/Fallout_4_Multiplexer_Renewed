@@ -15,6 +15,10 @@ namespace fo4mx::log {
 // Configure the default logger: console plus an optional rotating log file.
 void init(const std::filesystem::path& logFile = {}, bool verbose = false);
 
+// The log file's sink: older files kept as "name.1.log" to "name.<kept>.log" once it passes maxBytes. Null when
+// the file cannot be opened. Any folder name works, also with letters outside the system language.
+std::shared_ptr<spdlog::sinks::sink> fileSink(const std::filesystem::path& logFile, uint64_t maxBytes, int kept);
+
 // Attach an extra sink (the GUI uses this to stream log lines into the UI).
 void addSink(std::shared_ptr<spdlog::sinks::sink> sink);
 void removeSink(const std::shared_ptr<spdlog::sinks::sink>& sink);

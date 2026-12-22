@@ -53,7 +53,8 @@ SetupCheck checkInstall(const fo4mx::InstallConfig& config)
     SetupCheck c;
     try {
         c.install = fo4mx::resolveInstall(config);
-        bool hasGame = std::filesystem::exists(c.install.dataPath / "Fallout4.esm");
+        std::error_code ec; // a drive that is not ready is only "not found"
+        bool hasGame = std::filesystem::exists(c.install.dataPath / "Fallout4.esm", ec);
         bool hasPlugins = std::any_of(c.install.plugins.begin(), c.install.plugins.end(),
                                       [](const fo4mx::PluginListEntry& p) { return !p.implicit; });
         c.ok = hasGame && hasPlugins;
@@ -74,6 +75,7 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
     setWindowTitle("Fallout 4 Multiplexer Renewed — Setup");
     setWindowIcon(theme::appIcon());
     setMinimumSize(1040, 700);
+    resize(1240, 780);
 
     auto* outer = new QVBoxLayout(this);
     outer->setContentsMargins(0, 0, 0, 0);
@@ -270,8 +272,7 @@ SetupDialog::SetupDialog(AppController* app, QWidget* parent) : QDialog(parent),
             "<li><b>Export</b> writes the outputs to a new folder and a zip (or, if you choose, straight into your mod manager as a new mod), never over your mods.</li>"
             "<li><b>Apply to Game</b> (or installing the zip) switches the compiled plugins off and the outputs on. "
             "Every file it changes is backed up beside it first.</li>"
-            "<li><b>To undo</b>, switch the outputs off and the originals on, or copy a backup back "
-            "(Multiplexer_Instructions.txt has the steps). Your mods' files are never changed.</li>"
+            "<li><b>To undo</b>, press <b>Switch Back</b>: it puts those backups back. Your mods' files are never changed.</li>"
             "</ol><p style='color:#8aa196'>Start a new game after switching over.</p>");
         steps->setWordWrap(true);
         steps->setTextFormat(Qt::RichText);
@@ -509,10 +510,11 @@ void SetupDialog::validateNow()
     auto in = current();
     auto check = checkInstall(in);
     const auto& r = check.install;
+    std::error_code none; // half-typed paths and drives that are not ready: only "not found"
     valid_ = check.ok;
 
     // Game
-    if (!r.dataPath.empty() && std::filesystem::exists(r.dataPath / "Fallout4.esm")) {
+    if (!r.dataPath.empty() && std::filesystem::exists(r.dataPath / "Fallout4.esm", none)) {
         QString version = qs(r.gameVersion);
         setCheck(checkGame_, true,
                  "Fallout 4 found in " + toQString(r.gamePath) + (version.isEmpty() || version == "unknown" ? QString() : " (" + version + ")"));
@@ -568,7 +570,7 @@ void SetupDialog::validateNow()
         mo2Downloads_->setText(known ? "Mod downloads folder: Mod Organizer 2's own, " + toQString(r.downloadsPath) +
                                            " (set in Mod Organizer 2, Settings → Paths)"
                                      : QString("Mod downloads folder: Mod Organizer 2's own (set in Mod Organizer 2)"));
-        setCheck(checkDownloads_, known && std::filesystem::is_directory(r.downloadsPath),
+        setCheck(checkDownloads_, known && std::filesystem::is_directory(r.downloadsPath, none),
                  known ? "Mod downloads folder: " + toQString(r.downloadsPath)
                        : QString("Mod downloads folder: found once the MO2 instance is valid"));
     }
@@ -617,7 +619,7 @@ void SetupDialog::validateNow()
             (p.active ? active : inactive)++;
     }
     if (!in.pluginsFile.empty()) {
-        pluginsDefault_->setText(std::filesystem::exists(in.pluginsFile) ? "Using your file " + toQString(in.pluginsFile)
+        pluginsDefault_->setText(std::filesystem::exists(in.pluginsFile, none) ? "Using your file " + toQString(in.pluginsFile)
                                                                          : "File not found: " + toQString(in.pluginsFile));
     } else if (!r.pluginsFile.empty()) {
         pluginsDefault_->setText("Using " + toQString(r.pluginsFile));

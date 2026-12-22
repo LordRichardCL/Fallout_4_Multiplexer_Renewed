@@ -225,7 +225,7 @@ StartupCheck checkStartup(const StartupCheckInputs& in)
     std::map<ObjectKey, StartupMessage> boxes; // message-box MESG records
     std::vector<std::pair<StartupQuest, std::vector<ObjectKey>>> quests;
     for (const auto& name : outputs) {
-        const auto file = dir / name;
+        const auto file = dir / utf8ToPath(name);
         if (!std::filesystem::exists(file, ec))
             continue;
         if (numbers.has(name))

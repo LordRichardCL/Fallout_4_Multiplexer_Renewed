@@ -4,6 +4,7 @@
 #include "util/Text.hpp"
 #include "util/Version.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <fstream>
 #include <stdexcept>
@@ -31,9 +32,11 @@ std::string relativeTo(const fs::path& file, const fs::path& base)
     if (file.empty())
         return {};
     const auto rel = file.lexically_relative(base);
-    if (rel.empty() || rel.generic_string().rfind("..", 0) == 0)
+    std::string text = pathToUtf8(rel);
+    std::replace(text.begin(), text.end(), '\\', '/');
+    if (text.empty() || text.rfind("..", 0) == 0)
         return {};
-    return rel.generic_string();
+    return text;
 }
 
 json::Value strings(const std::vector<std::string>& v)
@@ -115,9 +118,9 @@ Record make(const Session& session, const CompiledOutput& c, const ExportResult&
     r.disableList = relativeTo(e.disableList, base);
     // Beside the export (a package), or in the output folder when the export is a mod in the mod manager's
     // folder: then its full path.
-    r.diagHelpersFolder = relativeTo(e.diagHelpersFolder, base);
-    if (r.diagHelpersFolder.empty() && !e.diagHelpersFolder.empty())
-        r.diagHelpersFolder = pathToUtf8(e.diagHelpersFolder);
+    r.recorderFolder = relativeTo(e.recorderFolder, base);
+    if (r.recorderFolder.empty() && !e.recorderFolder.empty())
+        r.recorderFolder = pathToUtf8(e.recorderFolder);
     for (const auto& f : e.archiveLoaderFiles)
         r.archiveLoaderFiles.push_back(relativeTo(f, base));
     for (const auto& f : e.archiveLoaders)
@@ -156,7 +159,7 @@ void write(const fs::path& exportFolder, const Record& r)
     files.set("directory", r.directory);
     files.set("zip", r.zip);
     files.set("disableList", r.disableList);
-    files.set("diagHelpersFolder", r.diagHelpersFolder);
+    files.set("recorderFolder", r.recorderFolder);
     files.set("archiveLoaderFiles", strings(r.archiveLoaderFiles));
     files.set("loaderPlugins", strings(r.loaderPlugins));
     v.set("files", std::move(files));
@@ -203,7 +206,7 @@ Record read(const fs::path& exportFolder)
     r.directory = files["directory"].asString();
     r.zip = files["zip"].asString();
     r.disableList = files["disableList"].asString();
-    r.diagHelpersFolder = files["diagHelpersFolder"].asString();
+    r.recorderFolder = files["recorderFolder"].asString();
     r.archiveLoaderFiles = strings(files["archiveLoaderFiles"]);
     r.loaderPlugins = strings(files["loaderPlugins"]);
     r.snapshot = InstallSnapshot::fromJson(v["snapshot"]);

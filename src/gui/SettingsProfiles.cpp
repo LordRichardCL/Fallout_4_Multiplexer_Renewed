@@ -33,7 +33,7 @@ const QStringList& keys()
         "analysis/excluded",           "analysis/compileCreationClub",
         "analysis/onlySelected",       "analysis/selected",
         "analysis/allTypes",           "diagnostics/recorder",
-        "diagnostics/loadMonitor",     "archives/f4seLoader",
+        "archives/f4seLoader",
     };
     return k;
 }

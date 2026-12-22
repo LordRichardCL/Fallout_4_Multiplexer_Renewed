@@ -1,5 +1,6 @@
 #include "diagnostics/RecorderPackage.hpp"
 
+#include "util/Text.hpp"
 #include "util/Zip.hpp"
 
 #include <fstream>
@@ -66,14 +67,14 @@ RecorderPackage writeRecorderPackage(const fs::path& recorderDll, const fs::path
     std::error_code ec;
     if (recorderDll.empty() || !fs::exists(recorderDll, ec)) {
         p.problem = "MultiplexerDiagnosticRecorder.dll was not found next to the application (" +
-                    recorderDll.string() + "); it is part of the Windows build";
+                    pathToUtf8(recorderDll) + "); it is part of the Windows build";
         return p;
     }
     p.folder = packageRoot / kRecorderFolderName;
     const fs::path plugins = p.folder / "Data" / "F4SE" / "Plugins";
     fs::create_directories(plugins, ec);
     if (ec) {
-        p.problem = "could not create " + plugins.string() + ": " + ec.message();
+        p.problem = "could not create " + pathToUtf8(plugins) + ": " + ec.message();
         return p;
     }
     p.dll = plugins / kRecorderDllName;

@@ -7,6 +7,7 @@
 #endif
 
 #include "AppController.hpp"
+#include "Application.hpp"
 #include "Format.hpp"
 #include "MainWindow.hpp"
 #include "TestSessionState.hpp"
@@ -27,6 +28,7 @@
 #include <QElapsedTimer>
 #include <QLabel>
 #include <QMessageBox>
+#include <QMouseEvent>
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QAction>
@@ -432,6 +434,39 @@ private slots:
         QVERIFY(!dg::readCrashBisect(file).active());
     }
 
+    // An exception from a click is shown and the app goes on; more of them do not pile up windows.
+    void unexpected_error_is_shown_and_the_app_goes_on()
+    {
+        QPushButton broken;
+        connect(&broken, &QPushButton::clicked, &broken, [] { throw std::runtime_error("the drive is not ready"); });
+        QString text;
+        {
+            Answers answers([&](QWidget* w) {
+                if (auto* box = qobject_cast<QMessageBox*>(w)) {
+                    text += box->text();
+                    box->close();
+                }
+            });
+            broken.show();
+            // As a user's click arrives: through the event loop.
+            const auto click = [&] {
+                const QPointF at = broken.rect().center();
+                for (const auto type : {QEvent::MouseButtonPress, QEvent::MouseButtonRelease})
+                    QCoreApplication::postEvent(&broken, new QMouseEvent(type, at, broken.mapToGlobal(at), Qt::LeftButton,
+                                                                         type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                                                                         Qt::NoModifier));
+            };
+            click();
+            click();
+            QTRY_VERIFY(!text.isEmpty());
+            QTest::qWait(100);
+            QVERIFY(answers.stuck.isEmpty());
+        }
+        QCOMPARE(text.count("the drive is not ready"), 1);
+        QVERIFY(text.contains("Support Bundle"));
+        QVERIFY(window_->isEnabled());
+    }
+
     // The support bundle written from what the app collected: a sound zip with the readings by name.
     void support_bundle_is_written()
     {
@@ -459,7 +494,7 @@ int main(int argc, char** argv)
         qputenv(v, home.path().toUtf8());
     QSettings::setDefaultFormat(QSettings::IniFormat);
     QSettings::setPath(QSettings::IniFormat, QSettings::UserScope, home.path());
-    QApplication app(argc, argv);
+    gui::Application app(argc, argv);
     GuiFlowTest test;
     return QTest::qExec(&test, argc, argv);
 }

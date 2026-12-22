@@ -2,7 +2,7 @@
 #include "widgets/MovedCellsDialog.hpp"
 #include "widgets/FlowLayout.hpp"
 
-#include "diagnostics/DiagHelpers.hpp"
+#include "diagnostics/RecorderPackage.hpp"
 #include "diagnostics/DumpDiver.hpp"
 #include "diagnostics/HandleLimit.hpp"
 #include "diagnostics/CrashBisect.hpp"
@@ -311,7 +311,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     optionalTools_ = section("optionalTools", "diagnostics", "Optional tools", "");
     layoutTools(1200);
 
-    // The Load Monitor: installed or not, the 0.7 editions left behind, and its package.
+    // The Load Monitor: installed or not, and the 0.7 editions left behind. It is a mod of its own (Nexus): never packaged here.
     QVBoxLayout* lm = nullptr;
     auto* lmCard = makeSectionCard("diagnostics", "Load Monitor: watches loading, says where it stops", &lm);
     lm->setSpacing(8);
@@ -322,11 +322,6 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
     lm->addWidget(loadMonitor_);
     auto* lmButtons = new FlowLayout; // wraps in a small window
     auto* lmRead = makeButton("Read Log", nullptr, "diagnostics");
-    auto* lmPrepare = makeButton("Prepare Install Package", nullptr, "export");
-    lmPrepare->setObjectName("prepareLoadMonitor");
-    lmPrepare->setToolTip("Puts Multiplexer DiagHelpers.zip (the Load Monitor, and the Diagnostic Recorder when it is "
-                          "turned on in Settings), with install notes, in the output folder's \"DiagHelpers\" folder, "
-                          "then opens it.");
     auto* lmOld = makeButton("Remove Old Editions…", nullptr, "warning");
     lmOld->setObjectName("removeOldLoadMonitors");
     lmOld->setToolTip("Deletes the 0.7 editions (MultiplexerLoadMonitorMemory.dll and the others) the scanned mods "
@@ -338,13 +333,12 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
                           "the slowest plugins.");
     auto* lmFolder = makeButton("Log Folder", nullptr, "folder");
     lmFolder->setAccessibleName("Open Load Monitor Log Folder");
-    for (auto* b : {lmRead, lmCompare, lmPrepare, lmOld, lmFolder})
+    for (auto* b : {lmRead, lmCompare, lmOld, lmFolder})
         lmButtons->addWidget(b);
     lm->addLayout(lmButtons);
     optionalTools_->body()->addWidget(lmCard);
     connect(loadLog, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
     connect(lmRead, &QPushButton::clicked, this, [this] { readLoadMonitorLog({}); });
-    connect(lmPrepare, &QPushButton::clicked, this, [this] { prepareLoadMonitor(); });
     connect(lmCompare, &QPushButton::clicked, this, [this] { compareLoadMonitorSessions({}); });
     // After the game closes: a session that ended in a hang or a crash is offered for reading.
     auto* poll = new QTimer(this);
@@ -405,7 +399,7 @@ DiagnosticsPage::DiagnosticsPage(AppController* app, QWidget* parent) : Page(app
         recButtons->addWidget(b);
     auto* how = makeHelpLink("How to record",
                                  "Turn on \"Prepare the Diagnostic Recorder\" in Settings, export, and install "
-                                 "Multiplexer Output\\DiagHelpers\\Multiplexer DiagHelpers.zip as its own "
+                                 "Multiplexer Output\\Diagnostic Recorder\\Multiplexer Diagnostic Recorder.zip as its own "
                                  "mod. Start the game through F4SE; each session writes a log. Findings are likely "
                                  "causes with their evidence, not certainties; for crashes, keep a crash logger such "
                                  "as Buffout 4 as well. When a Multiplexer build is found, the game's load order is "
@@ -586,7 +580,7 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
                 !note.empty())
                 buildNote += "\n" + note;
     }
-    *text = toQString(std::filesystem::path(ss(file)).filename()) + "\n" + qs(buildNote) + "\n\n" +
+    *text = QFileInfo(file).fileName() + "\n" + qs(buildNote) + "\n\n" +
             qs(dg::formatCrashReport(report));
     // Dump Diver's report of the same crash (within 5 minutes): every thread's stack, which a Buffout 4 log
     // does not have.
@@ -780,7 +774,7 @@ QString DiagnosticsPage::pickPlugin(QWidget* parent) const
     auto* p = app_->pipeline();
     QStringList names;
     for (auto pi : p->session().loadOrder)
-        names << toQString(p->session().plugins[pi].name);
+        names << qs(p->session().plugins[pi].name);
     QDialog dlg(parent);
     dlg.setWindowTitle("Check a mod");
     dlg.setMinimumWidth(460);
@@ -1563,6 +1557,18 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
 {
     const auto files = dg::findLoadMonitorFiles(app_->loadMonitorFolders());
     if (file.isEmpty()) {
+        if (files.log.empty()) {
+            // No log: usually the monitor is not installed. Say what it is before asking for a file.
+            QMessageBox box(QMessageBox::Information, "Load Monitor",
+                            "No Load Monitor log was found.\n\nIf you do not have it: " +
+                                qs(dg::loadMonitorSuggestion()),
+                            QMessageBox::Close, this);
+            box.setObjectName("noLoadMonitorLog");
+            auto* choose = box.addButton("Choose a Log File…", QMessageBox::AcceptRole);
+            box.exec();
+            if (box.clickedButton() != choose)
+                return;
+        }
         file = files.log.empty()
                    ? QFileDialog::getOpenFileName(this, "Open a Load Monitor log",
                                                   toQString(fo4mx::platform::fallout4DocumentsDir() / "F4SE"),
@@ -1821,8 +1827,7 @@ void DiagnosticsPage::showLoadMonitorStatus()
     if (!app_->pipeline() || !app_->pipeline()->scanned())
         lines << "<b>Installed:</b> run Scan to see whether your mods install it.";
     else if (!current)
-        lines << "<b>Not installed.</b> Prepare Install Package puts it, ready to install as a mod, in the output "
-                 "folder (or turn it on in Settings to ship it with each export).";
+        lines << "<b>Not installed.</b> Recommended for long loads and hangs: " + qs(dg::loadMonitorSuggestion());
     if (optionalTools_)
         optionalTools_->setSummary(QString("Load Monitor, xEdit, Diagnostic Recorder") +
                                    (old.isEmpty() ? "" : " · old Load Monitor editions are installed: open to remove them"));
@@ -1857,27 +1862,6 @@ void DiagnosticsPage::showLoadMonitorStatus()
     if (!files.log.empty())
         lines << "<b>Newest log:</b> " + toQString(files.log).toHtmlEscaped();
     loadMonitor_->setText(lines.join("<br>"));
-}
-
-void DiagnosticsPage::prepareLoadMonitor()
-{
-    // Multiplexer DiagHelpers: the Load Monitor, with the Diagnostic Recorder when it is turned on in Settings.
-    const auto& cfg = app_->config();
-    const auto root = app_->diagHelpersRoot();
-    if (root.empty()) {
-        QMessageBox::information(this, "Load Monitor", "Choose the output folder in Settings first.");
-        return;
-    }
-    const auto hp = dg::writeDiagHelpersPackage(cfg.diagnosticRecorder ? cfg.diagnosticRecorderDll : std::filesystem::path(),
-                                                cfg.loadMonitorDll, cfg.loadMonitorIni, root);
-    if (!hp.monitor) {
-        QMessageBox::warning(this, "Load Monitor", "The Load Monitor was not prepared: " + qs(hp.monitorProblem));
-        return;
-    }
-    QMessageBox::information(this, "Load Monitor",
-                             "Ready to install as its own mod: " + toQString(hp.zip) + "\n\n" +
-                                 qs(dg::diagHelpersInstructions(hp.recorder, hp.monitor)));
-    QDesktopServices::openUrl(QUrl::fromLocalFile(toQString(hp.folder)));
 }
 
 void DiagnosticsPage::removeOldLoadMonitors()

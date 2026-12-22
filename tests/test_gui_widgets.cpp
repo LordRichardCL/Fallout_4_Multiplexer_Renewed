@@ -6,6 +6,7 @@
 #include "Format.hpp"
 #include "MainWindow.hpp"
 #include "SetupDialog.hpp"
+#include "Application.hpp"
 #include "pages/SettingsPage.hpp"
 #include "SettingsProfiles.hpp"
 #include <QPlainTextEdit>
@@ -143,6 +144,46 @@ private slots:
         QCOMPARE(gui::tidyPlurals("Up To Date — 0 change(s) since"), QString("Up To Date — 0 changes since"));
         QCOMPARE(gui::tidyPlurals("Validation: 1 error(s), 21 warning(s)."), QString("Validation: 1 error, 21 warnings."));
         QCOMPARE(gui::tidyPlurals("1,201 plugin(s)"), QString("1,201 plugins"));
+    }
+
+    // A laptop at 150% scaling has 1280 x 720 with the taskbar: the windows get smaller than they ask for, and
+    // the setup screen's buttons and every page still have room.
+    void windows_fit_a_small_laptop_screen()
+    {
+        const QSize largest = gui::largestWindow({1280, 672});
+        const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        if (!shots.isEmpty())
+            gui::theme::apply(*qobject_cast<QApplication*>(QCoreApplication::instance()));
+        gui::SetupDialog dialog(app_.get());
+        gui::fitToSize(&dialog, largest);
+        dialog.show();
+        QTest::qWait(50);
+        QVERIFY2(dialog.height() <= largest.height(), qPrintable(QString::number(dialog.height())));
+        auto* go = childWithText<QPushButton>(&dialog, "Save and Continue");
+        QVERIFY(go);
+        QVERIFY(dialog.rect().contains(QRect(go->mapTo(&dialog, QPoint(0, 0)), go->size())));
+        if (!shots.isEmpty())
+            dialog.grab().save(shots + "/setup-small.png");
+        dialog.close();
+
+        QVERIFY(gui::fitToSize(window_.get(), largest));
+        window_->show();
+        QTest::qWait(50);
+        QVERIFY(window_->width() <= largest.width() && window_->height() <= largest.height());
+        auto* pages = window_->findChild<QStackedWidget*>();
+        QStringList tooSmall;
+        for (int i = 0; i < pages->count(); ++i) {
+            pages->setCurrentIndex(i);
+            QCoreApplication::processEvents();
+            const QSize need = pages->widget(i)->minimumSizeHint();
+            if (need.height() > pages->height() || need.width() > pages->width())
+                tooSmall << QString("%1 needs %2 x %3, has %4 x %5").arg(pages->widget(i)->metaObject()->className())
+                                .arg(need.width()).arg(need.height()).arg(pages->width()).arg(pages->height());
+            if (!shots.isEmpty())
+                window_->grab().save(shots + QString("/small-%1.png").arg(i));
+        }
+        QVERIFY2(tooSmall.isEmpty(), qPrintable(tooSmall.join("; ")));
+        QVERIFY(!gui::fitToSize(window_.get(), {4000, 3000})); // a large screen changes nothing
     }
 
     // Moving precombined cells needs their previs files translated: neither switch leaves the other doing nothing.
@@ -1317,11 +1358,11 @@ private slots:
         auto* mod = childWithText<QPushButton>(currentPage(), "Check a Mod…");
         QVERIFY(mod);
         QVERIFY(mod->toolTip().contains("later plugins"));
-        // The Load Monitor: its log reader, its status and its package.
+        // The Load Monitor: its log reader and its status.
         QVERIFY(currentPage()->findChild<QPushButton*>("readLoadMonitorLog"));
         QVERIFY(currentPage()->findChild<QPushButton*>("lastSessionSummary"));
         QVERIFY(currentPage()->findChild<QPushButton*>("crashSearch"));
-        QVERIFY(currentPage()->findChild<QPushButton*>("prepareLoadMonitor"));
+        QVERIFY(!currentPage()->findChild<QPushButton*>("prepareLoadMonitor")); // a mod of its own: never packaged here
         QVERIFY(currentPage()->findChild<QPushButton*>("compareLoadMonitorSessions"));
         QVERIFY(currentPage()->findChild<QPushButton*>("removeOldLoadMonitors"));
         auto* lmStatus = currentPage()->findChild<QLabel*>("loadMonitorStatus");

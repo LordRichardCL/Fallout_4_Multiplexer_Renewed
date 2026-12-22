@@ -30,7 +30,6 @@ add_library(fo4mx_core STATIC
     engine/CacheVersions.cpp
     diagnostics/RecorderLog.cpp
     diagnostics/RecorderPackage.cpp
-    diagnostics/DiagHelpers.cpp
     diagnostics/DumpDiver.cpp
     diagnostics/LastSession.cpp
     diagnostics/CrashBisect.cpp

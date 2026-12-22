@@ -13,7 +13,7 @@ Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has
 - **More plugins compile with Cell Offset Generator installed:** its cache folders no longer keep plugins in your load order.
 - **Move precombined new cells (experimental, off by default):** new interior cells can compile with their precombined meshes. **More → Cells to Walk Through** lists each one with the console command to go there.
 - **Merge NPCs and other whole records (experimental, off by default).**
-- **Load Monitor 0.9:** one edition instead of four. The app reads its log: where the loading time went, by plugin, what stopped it, and how two sessions compare.
+- **Reads the Load Monitor's log.** The Load Monitor is now a separate mod on Nexus Mods. With it installed, the app shows where the loading time went, by plugin, what stopped it, and how two sessions compare.
 - **Settings profiles:** save your build choices under a name, switch between them, or share them as a file.
 - **Straight into the mod manager:** an export can go in as a mod, with no zip to install.
 - **Clearer pages:** Validation says *Fix before playing*, *Check in game* or *Nothing to do*; the button for the next step stands out; text can be larger; the Dashboard's buttons no longer run off the edge.

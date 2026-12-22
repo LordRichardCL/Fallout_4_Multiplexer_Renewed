@@ -588,11 +588,11 @@ TEST(archive_loaders_keep_archive_priority_in_mo2)
         CHECK(std::filesystem::exists(result.packageRoot / "Multiplexer Output.zip"));
         CHECK(std::filesystem::exists(result.packageRoot / "Multiplexer_DisablePlugins.txt"));
         CHECK(!std::filesystem::exists(result.directory / "Multiplexer_DisablePlugins.txt"));
-        CHECK(result.diagHelpersFolder.empty()); // the Diagnostic Recorder and Load Monitor are off by default
-        CHECK(!std::filesystem::exists(result.packageRoot / "DiagHelpers"));
+        CHECK(result.recorderFolder.empty()); // the Diagnostic Recorder is off by default
+        CHECK(!std::filesystem::exists(result.packageRoot / "Diagnostic Recorder"));
     }
     {
-        // Multiplexer DiagHelpers (here the Diagnostic Recorder alone): beside the package in the export's
+        // The Diagnostic Recorder: beside the package in the export's
         // folder, never in its Data folder; an export with it turned off has none.
         writeFile(root / "app" / "MultiplexerDiagnosticRecorder.dll", "MZ dll");
         auto recorder = cfg;
@@ -606,15 +606,13 @@ TEST(archive_loaders_keep_archive_priority_in_mo2)
             p.analyse();
             CHECK(p.compile());
             auto result = p.exportOutputs();
-            folder = result.packageRoot / "DiagHelpers";
-            CHECK(result.diagHelpersFolder == folder);
+            folder = result.packageRoot / "Diagnostic Recorder";
+            CHECK(result.recorderFolder == folder);
             CHECK(result.recorderProblem.empty());
-            CHECK(result.diagHelpersRecorder);
-            CHECK(!result.diagHelpersMonitor);
             CHECK(std::filesystem::exists(folder / "Data" / "F4SE" / "Plugins" / "MultiplexerDiagnosticRecorder.dll"));
             CHECK(!std::filesystem::exists(folder / "Data" / "F4SE" / "Plugins" / "MultiplexerLoadMonitor.dll"));
-            CHECK(std::filesystem::exists(folder / "Multiplexer DiagHelpers.zip"));
-            CHECK(std::filesystem::exists(folder / "Multiplexer DiagHelpers - Install.txt"));
+            CHECK(std::filesystem::exists(folder / "Multiplexer Diagnostic Recorder.zip"));
+            CHECK(std::filesystem::exists(folder / "Multiplexer Diagnostic Recorder - Install.txt"));
             CHECK(!std::filesystem::exists(result.directory / "F4SE"));
         }
         {
@@ -625,7 +623,7 @@ TEST(archive_loaders_keep_archive_priority_in_mo2)
             p.analyse();
             CHECK(p.compile());
             auto result = p.exportOutputs();
-            CHECK(result.diagHelpersFolder.empty());
+            CHECK(result.recorderFolder.empty());
             CHECK(!result.recorderProblem.empty());
         }
         {
@@ -636,7 +634,7 @@ TEST(archive_loaders_keep_archive_priority_in_mo2)
             p.analyse();
             CHECK(p.compile());
             auto result = p.exportOutputs();
-            CHECK(!std::filesystem::exists(result.packageRoot / "DiagHelpers"));
+            CHECK(!std::filesystem::exists(result.packageRoot / "Diagnostic Recorder"));
             CHECK(std::filesystem::exists(folder)); // an earlier export is never changed
         }
     }
@@ -645,14 +643,13 @@ TEST(archive_loaders_keep_archive_priority_in_mo2)
     cfg.exportOptions.outputDirectory = inst / "mods" / "Fallout 4 Multiplexer Output";
     std::string exportMod;
     {
-        // With both helpers on: Multiplexer DiagHelpers is still a zip, outside MO2's mods folder (the
-        // game folder's Multiplexer Output here), while the archive loader stays in the exported mod.
+        // The Diagnostic Recorder is still a zip, outside MO2's mods folder (the game folder's Multiplexer
+        // Output here), while the archive loader stays in the exported mod. The Load Monitor beside the
+        // application is never packaged: it is a mod of its own.
         writeFile(root / "app" / "MultiplexerLoadMonitor.dll", "MZ dll");
         auto helpers = cfg;
         helpers.diagnosticRecorder = true;
         helpers.diagnosticRecorderDll = root / "app" / "MultiplexerDiagnosticRecorder.dll";
-        helpers.loadMonitorPackage = true;
-        helpers.loadMonitorDll = root / "app" / "MultiplexerLoadMonitor.dll";
         Pipeline p(helpers);
         p.scan();
         p.analyse();
@@ -675,12 +672,11 @@ TEST(archive_loaders_keep_archive_priority_in_mo2)
         std::ifstream proposed(result.pluginsTxt);
         std::string text((std::istreambuf_iterator<char>(proposed)), std::istreambuf_iterator<char>());
         CHECK(text.find("*ModWeap.esp") != std::string::npos); // stays enabled: it is the loader now
-        const auto helpersFolder = game / "Multiplexer Output" / "DiagHelpers";
-        CHECK_EQ(result.diagHelpersFolder, helpersFolder);
-        CHECK(result.diagHelpersRecorder && result.diagHelpersMonitor);
-        CHECK(std::filesystem::exists(helpersFolder / "Multiplexer DiagHelpers.zip"));
-        CHECK(std::filesystem::exists(helpersFolder / "Data" / "F4SE" / "Plugins" / "MultiplexerLoadMonitor.dll"));
-        for (const char* name : {"DiagHelpers", "Diagnostic Recorder", "Load Monitor"})
+        const auto helpersFolder = game / "Multiplexer Output" / "Diagnostic Recorder";
+        CHECK_EQ(result.recorderFolder, helpersFolder);
+        CHECK(std::filesystem::exists(helpersFolder / "Multiplexer Diagnostic Recorder.zip"));
+        CHECK(!std::filesystem::exists(helpersFolder / "Data" / "F4SE" / "Plugins" / "MultiplexerLoadMonitor.dll"));
+        for (const char* name : {"Diagnostic Recorder", "Load Monitor"})
             CHECK(!std::filesystem::exists(result.packageRoot / name));
         CHECK(!std::filesystem::exists(result.directory / "F4SE" / "Plugins" / "MultiplexerLoadMonitor.dll"));
         CHECK(!std::filesystem::exists(result.directory / "F4SE" / "Plugins" / "MultiplexerDiagnosticRecorder.dll"));

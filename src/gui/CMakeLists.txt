@@ -4,6 +4,7 @@ set(CMAKE_AUTOMOC ON)
 
 # The application's code as a library, so the GUI tests drive the same pages the app shows.
 add_library(fo4mx_gui STATIC
+    Application.cpp
     AppController.cpp
     MainWindow.cpp
     ViewState.cpp

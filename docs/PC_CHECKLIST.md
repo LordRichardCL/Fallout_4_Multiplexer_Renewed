@@ -96,7 +96,7 @@ Off by default. Try it on a copy of a save, or a new game.
 
 ## 10. Load Monitor 0.9
 
-Install the 0.9 monitor (Diagnostics → Load Monitor → **Prepare Install Package**, then install it as a mod, replacing any earlier edition). Scan the load order in the app before reading the log, so it can name files.
+Only with the Load Monitor installed (a separate mod on Nexus Mods; replace any earlier edition with 0.9.4). Scan the load order in the app before reading the log, so it can name files.
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|

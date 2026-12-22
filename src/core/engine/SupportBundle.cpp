@@ -149,7 +149,7 @@ SupportBundleResult writeSupportBundle(const SupportBundleInputs& in, const fs::
     secrets.insert(secrets.end(), in.redact.begin(), in.redact.end());
 
     std::error_code ec;
-    const fs::path stage = zip.parent_path() / (pathToUtf8(zip.stem()) + ".staging");
+    const fs::path stage = zip.parent_path() / utf8ToPath(pathToUtf8(zip.stem()) + ".staging");
     fs::remove_all(stage, ec);
     fs::create_directories(stage, ec);
     // The staging folder goes whatever happens (it sits beside the zip, on the Desktop by default).

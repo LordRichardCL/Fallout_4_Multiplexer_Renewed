@@ -288,18 +288,8 @@ bool writeLoadMonitorNames(const OutputSources& sources, const std::string& buil
 // "2026-12-19 14:10:05" (local time) to Unix seconds; 0 when not a time.
 std::time_t loadTimeWhen(const std::string& when);
 
-// The monitor, ready to install with a mod manager: <root>\Load Monitor\Data\F4SE\Plugins\ (the DLL and
-// its ini), a zip of Data\ and an instructions file.
-struct LoadMonitorPackage {
-    bool written = false;
-    std::filesystem::path folder, zip, instructions;
-    std::string problem;
-};
-constexpr const char* kLoadMonitorFolderName = "Load Monitor";
-constexpr const char* kLoadMonitorZipName = "Multiplexer Load Monitor.zip";
-LoadMonitorPackage writeLoadMonitorPackage(const std::filesystem::path& dll, const std::filesystem::path& ini,
-                                           const std::filesystem::path& root);
-void removeLoadMonitorPackage(const std::filesystem::path& root);
-std::string loadMonitorInstructions();
+// Why to install it, for the places that say it is missing. It is a mod of its own: the app never installs,
+// packages or downloads it. Starts in lower case ("... : the Multiplexer Load Monitor, ...").
+std::string loadMonitorSuggestion();
 
 } // namespace fo4mx::diagnostics

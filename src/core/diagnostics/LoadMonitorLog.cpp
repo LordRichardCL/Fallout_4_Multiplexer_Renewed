@@ -943,9 +943,8 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
                  "newer log here (not installed, an older edition ran instead, or it writes to another folder).\n";
     }
     if (!r.version.empty() && loadmon::compareVersions(r.version, loadmon::kMonitorVersionText) < 0)
-        o << "Written by Load Monitor " << r.version << "; this app ships " << loadmon::kMonitorVersionText
-          << ". Install the newer one (Diagnostics > Load Monitor > Prepare Install Package: Multiplexer "
-             "DiagHelpers) and remove the older one (Remove Old Editions).\n";
+        o << "Written by Load Monitor " << r.version << ", and this app was made for " << loadmon::kMonitorVersionText
+          << ". Update the Multiplexer Load Monitor mod (Nexus Mods) if you can; an older one logs less.\n";
     if (r.stayedOff) {
         o << "\n" << r.stayedOffLine << "\n";
         return o.str();
@@ -1829,85 +1828,11 @@ std::vector<BuildLoadTimes> loadTimesPerBuild(const std::vector<std::time_t>& ex
     return out;
 }
 
-std::string loadMonitorInstructions()
+std::string loadMonitorSuggestion()
 {
-    return "Multiplexer Load Monitor (optional)\n"
-           "===================================\n"
-           "\n"
-           "An F4SE plugin that only watches the game's start-up and loads: it logs and shows which stage the game\n"
-           "is in, which file it was last seen reading, its memory, and how long each load took. It changes\n"
-           "nothing. Use it to narrow down a long load or a hang; the app's Diagnostics > Read Load Monitor Log\n"
-           "reads its log.\n"
-           "\n"
-           "Install\n"
-           "-------\n"
-           "Mod Organizer 2: Install a new mod from archive, choose \"Multiplexer Load Monitor.zip\", enable it.\n"
-           "Vortex: drag \"Multiplexer Load Monitor.zip\" onto the Mods page, enable it and Deploy.\n"
-           "By hand: copy Data\\F4SE\\Plugins\\MultiplexerLoadMonitor.dll (and its .ini) into the game's\n"
-           "Data\\F4SE\\Plugins. Start the game through F4SE.\n"
-           "\n"
-           "Remove any older edition first (MultiplexerLoadMonitorExclusiveFS.dll, MultiplexerLoadMonitorMemory.dll,\n"
-           "MultiplexerLoadMonitorMemoryExclusiveFS.dll): one of them would run instead.\n"
-           "\n"
-           "Its log is Documents\\My Games\\Fallout4\\F4SE\\MultiplexerLoadMonitor.log, beside the other F4SE\n"
-           "logs (Data\\F4SE\\Plugins when that folder cannot be written), the five logs before it are in the\n"
-           "\"MultiplexerLoadMonitor Logs\" folder beside it, and the load times in\n"
-           "\"MultiplexerLoadMonitor Load Times.tsv\".\n"
-           "\n"
-           "Uninstall: disable or remove the mod, or delete the DLL.\n";
-}
-
-LoadMonitorPackage writeLoadMonitorPackage(const fs::path& dll, const fs::path& ini, const fs::path& root)
-{
-    LoadMonitorPackage p;
-    std::error_code ec;
-    if (dll.empty() || !fs::is_regular_file(dll, ec)) {
-        p.problem = std::string(kLoadMonitorDll) + " was not found next to the application (" + pathToUtf8(dll) +
-                    "); it is part of the Windows release";
-        return p;
-    }
-    p.folder = root / kLoadMonitorFolderName;
-    const fs::path plugins = p.folder / "Data" / "F4SE" / "Plugins";
-    fs::create_directories(plugins, ec);
-    if (ec) {
-        p.problem = "could not create " + pathToUtf8(plugins) + ": " + ec.message();
-        return p;
-    }
-    fs::copy_file(dll, plugins / kLoadMonitorDll, fs::copy_options::overwrite_existing, ec);
-    if (ec) {
-        p.problem = "could not copy the DLL: " + ec.message();
-        return p;
-    }
-    if (!ini.empty() && fs::is_regular_file(ini, ec))
-        fs::copy_file(ini, plugins / kLoadMonitorIni, fs::copy_options::overwrite_existing, ec);
-    p.instructions = p.folder / "Multiplexer Load Monitor - Install.txt";
-    {
-        std::ofstream out(p.instructions, std::ios::binary | std::ios::trunc);
-        out << loadMonitorInstructions();
-    }
-    p.zip = p.folder / kLoadMonitorZipName;
-    try {
-        writeZip(p.zip, p.folder / "Data", "Data/");
-    } catch (const std::exception& e) {
-        p.problem = std::string("could not write the zip: ") + e.what();
-        return p;
-    }
-    p.written = true;
-    return p;
-}
-
-void removeLoadMonitorPackage(const fs::path& root)
-{
-    const fs::path folder = root / kLoadMonitorFolderName;
-    std::error_code ec;
-    const fs::path plugins = folder / "Data" / "F4SE" / "Plugins";
-    fs::remove(plugins / kLoadMonitorDll, ec);
-    fs::remove(plugins / kLoadMonitorIni, ec);
-    fs::remove(folder / kLoadMonitorZipName, ec);
-    fs::remove(folder / "Multiplexer Load Monitor - Install.txt", ec);
-    for (const fs::path& f : {plugins, folder / "Data" / "F4SE", folder / "Data", folder})
-        if (fs::is_directory(f, ec) && fs::is_empty(f, ec))
-            fs::remove(f, ec);
+    return "the Multiplexer Load Monitor, a separate F4SE mod on Nexus Mods, shows what the game is loading and logs "
+           "where a long load or a hang stopped. Install it with your mod manager like any other mod; this app then "
+           "reads its log.";
 }
 
 } // namespace fo4mx::diagnostics

@@ -197,16 +197,21 @@ jobs:
           Copy-Item build/windows-msvc/src/recorder/MultiplexerDiagnosticRecorder.dll $out
           # The F4SE archive loader: Multiplexer ships it in the package when the setting is on.
           Copy-Item build/windows-msvc/src/archiveloader/MultiplexerArchiveLoader.dll $out
-          # The optional Load Monitor (F4SE plugin, observation only): one edition since 0.8. The app can write
-          # it as a package to install with the mod manager (Diagnostics > Load Monitor).
-          Copy-Item build/windows-msvc/src/loadmonitor/MultiplexerLoadMonitor.dll $out
-          Copy-Item src/loadmonitor/MultiplexerLoadMonitor.ini $out
           # Everything else is inside the programs: Qt, its plug-ins, SQLite, the C++ runtime (all static) and
           # the FormID reference (embedded). The game plug-ins stay files: F4SE loads them from
           # Data\F4SE\Plugins.
           Copy-Item README.md, CHANGELOG.md, LICENSE, LICENSE.txt, THIRD_PARTY_NOTICES.md, docs -Destination $out -Recurse
           $files = Get-ChildItem $out -Recurse -File
           "Package: {0} files, {1:N1} MB" -f $files.Count, (($files | Measure-Object Length -Sum).Sum / 1MB)
+          # The Load Monitor (F4SE plugin, observation only) is a mod of its own on Nexus: built here, never in the
+          # app's package. This folder is that mod, ready for a mod manager: Data\ at its root.
+          $lm = "package/MultiplexerLoadMonitor"
+          New-Item -ItemType Directory -Force -Path "$lm/Data/F4SE/Plugins" | Out-Null
+          Copy-Item build/windows-msvc/src/loadmonitor/MultiplexerLoadMonitor.dll "$lm/Data/F4SE/Plugins"
+          Copy-Item src/loadmonitor/MultiplexerLoadMonitor.ini "$lm/Data/F4SE/Plugins"
+          $lmVersion = (Select-String -Path src/loadmonitor/MonitorCore.hpp -Pattern 'kMonitorVersionText\s*=\s*"([^"]+)"' | Select-Object -First 1).Matches[0].Groups[1].Value
+          if (-not $lmVersion) { Write-Output "::error::The Load Monitor's version was not found"; exit 1 }
+          "LM_VERSION=$lmVersion" >> $env:GITHUB_ENV
       # Code signing, when a certificate is set up (repository secrets WINDOWS_SIGNING_PFX: the .pfx in base64,
       # and WINDOWS_SIGNING_PASSWORD). Without them this step does nothing and the package is unsigned, as before.
       # Signed programs and plug-ins get far fewer SmartScreen and antivirus warnings. docs/release/CODE_SIGNING.md.
@@ -223,8 +228,7 @@ jobs:
             $signtool = Get-ChildItem "${env:ProgramFiles(x86)}\Windows Kits\10\bin\*\x64\signtool.exe" |
                         Sort-Object FullName -Descending | Select-Object -First 1
             if (-not $signtool) { Write-Output "::error::signtool.exe not found"; exit 1 }
-            $out = (Resolve-Path "package/Fallout4MultiplexerRenewed").Path
-            $files = Get-ChildItem $out -File | Where-Object { $_.Extension -in '.exe', '.dll' } | ForEach-Object FullName
+            $files = Get-ChildItem package -Recurse -File | Where-Object { $_.Extension -in '.exe', '.dll' } | ForEach-Object FullName
             & $signtool.FullName sign /fd SHA256 /f $pfx /p $env:SIGNING_PASSWORD /tr http://timestamp.digicert.com /td SHA256 $files
             if ($LASTEXITCODE -ne 0) { Write-Output "::error::Signing failed"; exit 1 }
             & $signtool.FullName verify /pa $files
@@ -240,7 +244,7 @@ jobs:
           # at once with 0xC0000135). The tests above ran from the build tree, which has more DLLs.
           $out = (Resolve-Path "package/Fallout4MultiplexerRenewed").Path
           # Only the game plug-ins are DLLs: anything else means a library was not linked in.
-          $expected = 'MultiplexerArchiveLoader.dll', 'MultiplexerDiagnosticRecorder.dll', 'MultiplexerLoadMonitor.dll'
+          $expected = 'MultiplexerArchiveLoader.dll', 'MultiplexerDiagnosticRecorder.dll'
           $extra = Get-ChildItem $out -Recurse -File -Filter *.dll | Where-Object { $expected -notcontains $_.Name }
           if ($extra) { $extra | ForEach-Object { Write-Output "::error::Unexpected DLL in the package: $($_.FullName)" }; exit 1 }
           # And the programs need none beside them (only Windows' own): dumpbin lists what each one imports.
@@ -252,8 +256,10 @@ jobs:
           }
           # Each program and plug-in carries its version resource (Properties -> Details): name, description,
           # version and publisher, from cmake/VersionInfo.rc.in.
-          foreach ($name in @('Fallout4MultiplexerRenewed.exe', 'fo4mx.exe') + $expected) {
-            $vi = (Get-Item "$out/$name").VersionInfo
+          $monitor = (Resolve-Path "package/MultiplexerLoadMonitor/Data/F4SE/Plugins/MultiplexerLoadMonitor.dll").Path
+          foreach ($file in (@('Fallout4MultiplexerRenewed.exe', 'fo4mx.exe') + $expected | ForEach-Object { "$out/$_" }) + $monitor) {
+            $name = Split-Path $file -Leaf
+            $vi = (Get-Item $file).VersionInfo
             "{0}: {1} | {2} | {3} | {4}" -f $name, $vi.ProductName, $vi.FileDescription, $vi.ProductVersion, $vi.CompanyName
             if ($vi.ProductName -ne 'Fallout 4 Multiplexer Renewed' -or -not $vi.FileDescription -or -not $vi.FileVersion) {
               Write-Output "::error::$name has no version resource"; exit 1
@@ -270,6 +276,11 @@ jobs:
         with:
           name: Fallout4MultiplexerRenewed-windows-x64
           path: package/Fallout4MultiplexerRenewed
+      # The separate mod: this artifact is the zip to upload to its own Nexus page (Data\ at its root).
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MultiplexerLoadMonitor-${{ env.LM_VERSION }}
+          path: package/MultiplexerLoadMonitor
       - name: Release (version tags only)
         id: release
         if: startsWith(github.ref, 'refs/tags/v')
@@ -298,11 +309,20 @@ jobs:
             "Hotfix: {0} file(s): {1}" -f $listed.Count, ($listed -join ', ')
           } else {
             Compress-Archive -Path package/Fallout4MultiplexerRenewed/* -DestinationPath $zip
+            # The Load Monitor is a mod of its own: its own zip beside the app's, for its own Nexus page.
+            $lmZip = "MultiplexerLoadMonitor-$env:LM_VERSION.zip"
+            Compress-Archive -Path package/MultiplexerLoadMonitor/* -DestinationPath $lmZip
           }
           # SHA-256 of the zip, uploaded beside it (SHA256SUMS.txt, as sha256sum writes it) and named in the
           # release text, so a download can be checked: Get-FileHash <zip> -Algorithm SHA256.
           $sha = (Get-FileHash $zip -Algorithm SHA256).Hash.ToLower()
-          Set-Content -Path SHA256SUMS.txt -Value "$sha  $zip" -NoNewline
+          $sums = "$sha  $zip"
+          $assets = @($zip, 'SHA256SUMS.txt')
+          if ($lmZip) {
+            $sums += "`n" + (Get-FileHash $lmZip -Algorithm SHA256).Hash.ToLower() + "  $lmZip"
+            $assets += $lmZip
+          }
+          Set-Content -Path SHA256SUMS.txt -Value $sums -NoNewline
           "SHA-256 {0}  {1}" -f $sha, $zip
           # The tag's section of CHANGELOG.md is the release text: the section whose heading starts with it.
           $ver = $tag.TrimStart('v')
@@ -310,14 +330,16 @@ jobs:
           if (-not $notes) { $notes = "See CHANGELOG.md." }
           $check = "`n`n---`n**SHA-256** of ``$zip``:`n``$sha```n`nCheck a download in PowerShell: ``(Get-FileHash <zip> -Algorithm SHA256).Hash`` (case does not matter).`n"
           $check += "`nThis zip was built by this repository's GitHub Actions from tag ``$tag``, which GitHub signed (build provenance). To check it with the GitHub CLI: ``gh attestation verify $zip --repo ${{ github.repository }}```n"
+          if ($lmZip) { $check += "`n``$lmZip`` is the Multiplexer Load Monitor, a separate mod: install it with your mod manager.`n" }
           "zip=$zip" >> $env:GITHUB_OUTPUT
+          "monitor=$lmZip" >> $env:GITHUB_OUTPUT
           Set-Content -Path release-notes.md -Value ("## " + $notes.TrimEnd() + $check)
           # A release made by hand on GitHub (which creates the tag) gets the package attached; its text is kept.
           gh release view $tag *> $null
           if ($LASTEXITCODE -eq 0) {
-            gh release upload $tag $zip SHA256SUMS.txt --clobber
+            gh release upload $tag @assets --clobber
           } else {
-            gh release create $tag $zip SHA256SUMS.txt --prerelease --title "Fallout 4 Multiplexer Renewed $tag" --notes-file release-notes.md
+            gh release create $tag @assets --prerelease --title "Fallout 4 Multiplexer Renewed $tag" --notes-file release-notes.md
           }
       # Signed build provenance for the zip: GitHub records that this workflow, at this commit, built exactly these
       # bytes. Anyone (Nexus moderators, antivirus vendors, users) can check it: gh attestation verify <zip> --repo
@@ -327,4 +349,6 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: actions/attest-build-provenance@v2
         with:
-          subject-path: ${{ steps.release.outputs.zip }}
+          subject-path: |
+            ${{ steps.release.outputs.zip }}
+            ${{ steps.release.outputs.monitor }}

@@ -827,7 +827,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         // Vortex / Mod Organizer 2: the package first.
         QCheckBox* copyZip = nullptr;
         QCheckBox* enableMod = nullptr;
-        QCheckBox* copyDiagHelpers = nullptr;
+        QCheckBox* copyRecorder = nullptr;
         if (preview.vortex || preview.mo2) {
             const QString manager = preview.vortex ? "Vortex" : "Mod Organizer 2";
             auto* box = new QGroupBox("1. The package in " + manager);
@@ -887,25 +887,24 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                 where->setStyleSheet("color: palette(placeholder-text);");
                 bl->addWidget(where);
             }
-            // Multiplexer DiagHelpers (when this export prepared it): into the same downloads folder, to be
+            // The Diagnostic Recorder (when this export prepared it): into the same downloads folder, to be
             // installed as its own mod (always a zip, also for an export straight into the mod manager).
             const bool downloadsUsable = !preview.downloadsFolder.isEmpty() && preview.downloadsProblem.isEmpty();
-            if (preview.diagHelpersAvailable && downloadsUsable) {
-                copyDiagHelpers = new QCheckBox("Also copy Multiplexer DiagHelpers (Multiplexer DiagHelpers.zip) to " +
+            if (preview.recorderAvailable && downloadsUsable) {
+                copyRecorder = new QCheckBox("Also copy the Diagnostic Recorder (Multiplexer Diagnostic Recorder.zip) to " +
                                              manager + "'s downloads folder");
-                copyDiagHelpers->setChecked(true);
-                bl->addWidget(copyDiagHelpers);
-                auto* rnote = new QLabel(QString("Install it as its own mod. It holds the Diagnostic Recorder and/or Load "
-                                                 "Monitor you turned on in Settings; they record what the game loads for "
-                                                 "the reports and change nothing in the game.") +
-                                         (preview.diagHelpersInDownloads ? " The copy already there is replaced (backed up "
+                copyRecorder->setChecked(true);
+                bl->addWidget(copyRecorder);
+                auto* rnote = new QLabel(QString("Install it as its own mod. It records what happens while you play, for the "
+                                                 "Diagnostics page, and changes nothing in the game.") +
+                                         (preview.recorderInDownloads ? " The copy already there is replaced (backed up "
                                                                         "first)."
                                                                       : ""));
                 rnote->setWordWrap(true);
                 rnote->setStyleSheet("color: palette(placeholder-text);");
                 bl->addWidget(rnote);
-            } else if (preview.diagHelpersAvailable) {
-                auto* rnote = new QLabel("Multiplexer DiagHelpers is ready to install as its own mod: " + preview.diagHelpersZipPath);
+            } else if (preview.recorderAvailable) {
+                auto* rnote = new QLabel("The Diagnostic Recorder is ready to install as its own mod: " + preview.recorderZipPath);
                 rnote->setWordWrap(true);
                 rnote->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 bl->addWidget(rnote);
@@ -919,8 +918,8 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                            : "In Vortex: press Refresh on the Mods page (or restart Vortex) so it lists \"" +
                                  preview.directMod +
                                  "\", enable it" +
-                                 (preview.diagHelpersAvailable
-                                      ? QString(" (install Multiplexer DiagHelpers from the Downloads page too)")
+                                 (preview.recorderAvailable
+                                      ? QString(" (install the Diagnostic Recorder from the Downloads page too)")
                                       : QString()) +
                                  ", let it win every file conflict and Deploy. Then close Vortex and "
                                  "press Apply to Game again to switch your load order over.")
@@ -928,7 +927,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                     ? QString("In Vortex: install and enable the package from the Downloads page (restart Vortex if it "
                               "is not listed)%1, let it win every file conflict and Deploy. Then close Vortex and press "
                               "Apply to Game again to switch your load order over.")
-                          .arg(preview.diagHelpersAvailable ? " and Multiplexer DiagHelpers" : "")
+                          .arg(preview.recorderAvailable ? " and the Diagnostic Recorder" : "")
                     : "In Mod Organizer 2: install the package from the Downloads tab (or Install a new mod from an "
                       "archive), enable it and keep it at the bottom of the left pane. Then close Mod Organizer 2 and "
                       "press Apply to Game again to switch your load order over. Your mods stay enabled.");
@@ -983,15 +982,15 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                                       QDialogButtonBox::AcceptRole);
         auto updateGo = [&] {
             go->setEnabled(preview.ready || (copyZip && copyZip->isChecked()) ||
-                           (copyDiagHelpers && copyDiagHelpers->isChecked()));
+                           (copyRecorder && copyRecorder->isChecked()));
         };
         if (enableMod)
             connect(enableMod, &QCheckBox::toggled, &dlg, updateGo);
         updateGo();
         if (copyZip)
             connect(copyZip, &QCheckBox::toggled, &dlg, updateGo);
-        if (copyDiagHelpers)
-            connect(copyDiagHelpers, &QCheckBox::toggled, &dlg, updateGo);
+        if (copyRecorder)
+            connect(copyRecorder, &QCheckBox::toggled, &dlg, updateGo);
         v->addWidget(buttons);
         connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
         connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
@@ -1002,7 +1001,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         choice.ghost = ghost && ghost->isChecked();
         choice.copyZip = copyZip && copyZip->isChecked();
         choice.enableOutputMod = enableMod && enableMod->isChecked();
-        choice.copyDiagHelpers = copyDiagHelpers && copyDiagHelpers->isChecked();
+        choice.copyRecorder = copyRecorder && copyRecorder->isChecked();
         choice.backupSaves = !backupSaves || backupSaves->isChecked();
         if (choice.copyZip && preview.zipInDownloads) {
             QMessageBox ask(QMessageBox::Question, "Multiplexer Output.zip is already there",

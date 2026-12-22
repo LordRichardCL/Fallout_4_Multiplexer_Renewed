@@ -7,7 +7,6 @@
 #include "engine/PluginSwitch.hpp"
 
 #include "diagnostics/RecorderPackage.hpp"
-#include "diagnostics/DiagHelpers.hpp"
 #include "diagnostics/LoadMonitorLog.hpp"
 #include "engine/BuildHistory.hpp"
 
@@ -400,9 +399,6 @@ void AppController::loadSettings()
     // MultiplexerDiagnosticRecorder.dll ships next to the application.
     config_.diagnosticRecorderDll =
         toPath(QCoreApplication::applicationDirPath()) / fo4mx::diagnostics::kRecorderDllName;
-    config_.loadMonitorPackage = s.value("diagnostics/loadMonitor", false).toBool();
-    config_.loadMonitorDll = toPath(QCoreApplication::applicationDirPath()) / fo4mx::diagnostics::kLoadMonitorDll;
-    config_.loadMonitorIni = toPath(QCoreApplication::applicationDirPath()) / fo4mx::diagnostics::kLoadMonitorIni;
     config_.f4seArchiveLoader = s.value("archives/f4seLoader", false).toBool();
     config_.archiveLoaderDll = toPath(QCoreApplication::applicationDirPath()) / fo4mx::Exporter::kArchiveLoaderDll;
     config_.formIdReference = toPath(QCoreApplication::applicationDirPath()) / fo4mx::FormIdReference::kFileName;
@@ -493,7 +489,6 @@ void AppController::saveSettings()
     s.setValue("analysis/onlySelected", config_.analysis.onlySelected);
     s.setValue("analysis/selected", chosenPlugins());
     s.setValue("diagnostics/recorder", config_.diagnosticRecorder);
-    s.setValue("diagnostics/loadMonitor", config_.loadMonitorPackage);
     s.setValue("archives/f4seLoader", config_.f4seArchiveLoader);
     s.setValue("analysis/allTypes", config_.conflicts.analyseAllRecordTypes);
     s.setValue("advanced/threads", config_.scan.threads);
@@ -820,7 +815,6 @@ void AppController::ensurePipeline(bool fresh)
         pc.conflicts = cfg.conflicts;
         pc.reportDirectory = cfg.reportDirectory;
         pc.diagnosticRecorder = cfg.diagnosticRecorder;
-        pc.loadMonitorPackage = cfg.loadMonitorPackage;
         pc.f4seArchiveLoader = cfg.f4seArchiveLoader;
     }
 }
@@ -1088,14 +1082,12 @@ void AppController::runExport()
     runTask("Export", [this](ProgressSink& p) {
         auto r = pipeline_->exportOutputs(p);
         QString recorder;
-        if (!r.diagHelpersFolder.empty())
-            recorder = QString(". Multiplexer DiagHelpers ready to install as its own mod (optional, see the Install "
+        if (!r.recorderFolder.empty())
+            recorder = QString(". Diagnostic Recorder ready to install as its own mod (optional, see the Install "
                                "notes): %1")
-                           .arg(toQString(r.diagHelpersFolder / fo4mx::diagnostics::kDiagHelpersZipName));
+                           .arg(toQString(r.recorderFolder / fo4mx::diagnostics::kRecorderZipName));
         if (!r.recorderProblem.empty())
             recorder += QString(". Diagnostic Recorder not prepared: %1").arg(QString::fromStdString(r.recorderProblem));
-        if (!r.loadMonitorProblem.empty())
-            recorder += QString(". Load Monitor not prepared: %1").arg(QString::fromStdString(r.loadMonitorProblem));
         if (!r.runName.empty())
             recorder += QString(". This export is %1 in %2%3")
                             .arg(qs(r.runName))
@@ -1706,8 +1698,8 @@ fo4mx::ApplyOptions applyOptions(const fo4mx::Session& s, const AppController::A
             o.zipTo = fo4mx::vortex::uniqueName(folder, name);
         }
     }
-    if (choice.copyDiagHelpers && !folder.empty() && !result.diagHelpersZip.empty())
-        o.diagHelpersZipTo = folder / result.diagHelpersZip.filename(); // one copy: an older one is replaced
+    if (choice.copyRecorder && !folder.empty() && !result.recorderZip.empty())
+        o.recorderZipTo = folder / result.recorderZip.filename(); // one copy: an older one is replaced
     if (choice.enableOutputMod && kind == fo4mx::InstallKind::ModOrganizer2)
         o.enableOutputMod = fo4mx::mo2::outputModName(s, result.packageRoot); // the export's own folder
     return o;
@@ -1757,8 +1749,8 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         std::error_code ec;
         preview->zipAvailable = !result.zipPath.empty() && std::filesystem::is_regular_file(result.zipPath, ec);
         preview->zipPath = toQString(result.zipPath);
-        preview->diagHelpersAvailable = !result.diagHelpersZip.empty();
-        preview->diagHelpersZipPath = toQString(result.diagHelpersZip);
+        preview->recorderAvailable = !result.recorderZip.empty();
+        preview->recorderZipPath = toQString(result.recorderZip);
         if (result.zipPath.empty() && (isVortex || isMo2))
             preview->directMod = qs(fo4mx::output::modManagerModName(s.install, src.exported->packageRoot));
         if (isMo2) {
@@ -1793,8 +1785,8 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
                     preview->downloadsNote = qs(fo4mx::join(fc.notes, "; "));
                 preview->zipInDownloads = preview->zipAvailable &&
                                           std::filesystem::exists(folder / result.zipPath.filename(), ec);
-                preview->diagHelpersInDownloads = !result.diagHelpersZip.empty() &&
-                                               std::filesystem::exists(folder / result.diagHelpersZip.filename(), ec);
+                preview->recorderInDownloads = !result.recorderZip.empty() &&
+                                               std::filesystem::exists(folder / result.recorderZip.filename(), ec);
             }
         }
 
@@ -1879,8 +1871,8 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
             QStringList why;
             if (!plan.zipProblem.empty())
                 why << "  \u2022 " + qs(plan.zipProblem);
-            if (!plan.diagHelpersZipProblem.empty())
-                why << "  \u2022 DiagHelpers: " + qs(plan.diagHelpersZipProblem);
+            if (!plan.recorderZipProblem.empty())
+                why << "  \u2022 Diagnostic Recorder: " + qs(plan.recorderZipProblem);
             why << bullet(plan.check.blockers);
             *message = "Nothing was changed:\n" + why.join("\n");
             return false;
@@ -1923,8 +1915,8 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
             if (op.kind == fo4mx::FileTransaction::Kind::Rename)
                 ++ghosted;
             else if (op.kind == fo4mx::FileTransaction::Kind::Copy)
-                done << (op.target.filename() == fo4mx::diagnostics::kDiagHelpersZipName
-                             ? "  \u2022 copied Multiplexer DiagHelpers to " + toQString(op.target) +
+                done << (op.target.filename() == fo4mx::diagnostics::kRecorderZipName
+                             ? "  \u2022 copied the Diagnostic Recorder to " + toQString(op.target) +
                                    "\n    Install it in your mod manager as its own mod (enable it and deploy); "
                                    "it records what the game loads and changes nothing in the game."
                              : "  \u2022 copied the package to " + toQString(op.target));
@@ -2003,22 +1995,6 @@ fo4mx::output::Location AppController::outputLocation() const
     const auto& game = config_.install.gamePath;
     return fo4mx::output::locate(config_.exportOptions.outputDirectory, game,
                                  game.empty() ? std::filesystem::path() : game / "Data", {});
-}
-
-std::filesystem::path AppController::diagHelpersRoot() const
-{
-    const auto loc = outputLocation();
-    if (loc.layout == fo4mx::output::Layout::Package)
-        return loc.root;
-    try {
-        const auto packages =
-            fo4mx::output::locate(fo4mx::resolveInstall(config_.install), config_.exportOptions.outputDirectory, false);
-        if (packages.layout == fo4mx::output::Layout::Package)
-            return packages.root;
-    } catch (const std::exception&) {
-    }
-    const auto& game = config_.install.gamePath;
-    return game.empty() ? std::filesystem::path() : game / "Multiplexer Output";
 }
 
 std::filesystem::path AppController::latestExportFolder() const

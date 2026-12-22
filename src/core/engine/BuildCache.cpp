@@ -213,7 +213,7 @@ void BuildCache::compact(const std::filesystem::path& file)
 std::filesystem::path BuildCache::defaultPathFor(const std::filesystem::path& databasePath)
 {
     auto dir = databasePath.has_parent_path() ? databasePath.parent_path() : std::filesystem::current_path();
-    return dir / (pathToUtf8(databasePath.stem()) + ".cache.sqlite");
+    return dir / utf8ToPath(pathToUtf8(databasePath.stem()) + ".cache.sqlite");
 }
 
 void BuildCache::fail(const char* doing, const std::exception& e)

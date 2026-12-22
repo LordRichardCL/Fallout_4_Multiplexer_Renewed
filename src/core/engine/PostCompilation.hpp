@@ -83,9 +83,9 @@ struct ApplyOptions {
     bool managerRunning = false; // the mod manager (Vortex) is running right now (the caller checks)
     std::filesystem::path zipTo; // copy the package zip here (a full file path); empty: no copy
     bool replaceZip = false;     // zipTo exists and the user chose to replace it (it is backed up)
-    // The DiagHelpers zip (when this export prepared it) into the same downloads folder, so
+    // The Diagnostic Recorder's zip (when this export prepared it) into the same downloads folder, so
     // the mod manager installs it like the package. An older copy of the same name is replaced (backed up).
-    std::filesystem::path diagHelpersZipTo;
+    std::filesystem::path recorderZipTo;
     // Mod Organizer 2: enable this mod (the output folder inside MO2's mods folder) in the profile.
     std::string enableOutputMod;
 };
@@ -95,8 +95,8 @@ struct ApplyPlan {
     DeploymentCheck check;
     bool copiesZip = false;
     std::string zipProblem; // why the zip is not copied although it was asked for
-    bool copiesDiagHelpersZip = false;
-    std::string diagHelpersZipProblem; // why the recorder's zip is not copied although it was asked for
+    bool copiesRecorderZip = false;
+    std::string recorderZipProblem; // why the recorder's zip is not copied although it was asked for
     std::vector<GhostCheck> ghosts; // every compiled plugin, whether or not ghosting was asked for
     bool writesLoadOrder = false;   // plugins.txt (MO2 profile or Standalone) is part of the plan
     bool enablesMod = false;        // MO2: the output mod is enabled in modlist.txt

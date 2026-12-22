@@ -818,9 +818,9 @@ TEST(outputs_load_last_and_a_resort_that_moves_them_is_reported)
     CHECK(expected > 3);
 }
 
-// With Multiplexer DiagHelpers prepared, Apply to Game can copy its zip into the mod manager's downloads
+// With Multiplexer Diagnostic Recorder prepared, Apply to Game can copy its zip into the mod manager's downloads
 // folder beside the package (one copy: an older one is replaced, backed up), and the guide mentions it.
-TEST(apply_copies_diaghelpers_to_the_downloads_folder)
+TEST(apply_copies_the_recorder_to_the_downloads_folder)
 {
     auto b = buildAndExport("deploy_recorder");
     writeFile(b.root / "app" / "MultiplexerDiagnosticRecorder.dll", "MZ dll");
@@ -832,32 +832,32 @@ TEST(apply_copies_diaghelpers_to_the_downloads_folder)
     CHECK(p.compile());
     p.exportOutputs();
     auto r = resultOf(p);
-    CHECK(!r.diagHelpersZip.empty());
-    CHECK(std::filesystem::is_regular_file(r.diagHelpersZip));
+    CHECK(!r.recorderZip.empty());
+    CHECK(std::filesystem::is_regular_file(r.recorderZip));
     const auto downloads = b.root / "downloads";
     std::filesystem::create_directories(downloads);
-    writeFile(downloads / "Multiplexer DiagHelpers.zip", "older");
+    writeFile(downloads / "Multiplexer Diagnostic Recorder.zip", "older");
 
     ApplyOptions o;
     o.switchLoadOrder = false;
-    o.diagHelpersZipTo = downloads / "Multiplexer DiagHelpers.zip";
+    o.recorderZipTo = downloads / "Multiplexer Diagnostic Recorder.zip";
     FileTransaction tx("Apply to Game");
     auto plan = PostCompilation::planApply(tx, p.session(), *p.compiledOutput(), r, p.exportResult()->directory, o);
-    CHECK(plan.copiesDiagHelpersZip);
-    CHECK(plan.diagHelpersZipProblem.empty());
+    CHECK(plan.copiesRecorderZip);
+    CHECK(plan.recorderZipProblem.empty());
     tx.apply();
-    CHECK(slurp(downloads / "Multiplexer DiagHelpers.zip") == slurp(r.diagHelpersZip));
-    CHECK_EQ(countBackups(downloads, "Multiplexer DiagHelpers.zip"), size_t(1));
+    CHECK(slurp(downloads / "Multiplexer Diagnostic Recorder.zip") == slurp(r.recorderZip));
+    CHECK_EQ(countBackups(downloads, "Multiplexer Diagnostic Recorder.zip"), size_t(1));
     const auto guide = PostCompilation::instructions(p.session(), r, plan.check);
-    CHECK(guide.find("Multiplexer DiagHelpers") != std::string::npos);
+    CHECK(guide.find("Multiplexer Diagnostic Recorder") != std::string::npos);
 
     // Without the recorder prepared, asking for it changes nothing and says why.
     auto none = r;
-    none.diagHelpersZip.clear();
+    none.recorderZip.clear();
     FileTransaction tx2("Apply to Game");
     plan = PostCompilation::planApply(tx2, p.session(), *p.compiledOutput(), none, p.exportResult()->directory, o);
-    CHECK(!plan.copiesDiagHelpersZip);
-    CHECK(!plan.diagHelpersZipProblem.empty());
+    CHECK(!plan.copiesRecorderZip);
+    CHECK(!plan.recorderZipProblem.empty());
 }
 
 TEST(standalone_apply_switches_plugins_txt_and_ghosts_on_request)

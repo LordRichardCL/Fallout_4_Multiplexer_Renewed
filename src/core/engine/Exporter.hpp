@@ -52,18 +52,16 @@ struct ExportResult {
     size_t archiveWinnerFiles = 0;
     size_t precombinedFiles = 0; // stage PC2: new cells' meshes and previs files moved (Multiplexer_Precombined.tsv)
     size_t previsFiles = 0; // previs files translated into an output's numbering (Multiplexer_Previs.tsv)
-    // The optional F4SE plugins' zip, "Multiplexer DiagHelpers", when prepared (Pipeline): its folder (beside
-    // the package, or in the output folder for an export into the mod manager), and which helpers it holds.
-    std::filesystem::path diagHelpersFolder;
-    bool diagHelpersRecorder = false, diagHelpersMonitor = false;
+    // The optional Diagnostic Recorder's package, when prepared (Pipeline): its folder, beside the package, or in
+    // the output folder for an export into the mod manager.
+    std::filesystem::path recorderFolder;
     // The export's own folder: its name ("Multiplexer Output DDMMYY HHMMSS"; empty when written straight
     // into the game's Data folder), the folder holding the exports, and whether "Multiplexer
     // Latest.txt" now names it.
     std::string runName;
     std::filesystem::path outputRoot;
     bool latestRecorded = false;
-    std::string recorderProblem;    // why the Diagnostic Recorder asked for is not in it
-    std::string loadMonitorProblem; // why the Load Monitor asked for is not in it
+    std::string recorderProblem; // why the Diagnostic Recorder asked for was not prepared
 };
 
 // Stage Export: writes the output plugins and everything needed to switch

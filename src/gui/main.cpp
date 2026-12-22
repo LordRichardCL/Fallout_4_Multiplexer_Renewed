@@ -1,6 +1,7 @@
 // Fallout 4 Multiplexer Renewed - desktop application.
 
 #include "AppController.hpp"
+#include "Application.hpp"
 #include "Format.hpp"
 #include "MainWindow.hpp"
 #include <spdlog/spdlog.h>
@@ -285,11 +286,30 @@ int runScreenshots(gui::AppController& controller, gui::MainWindow& window, cons
     return 0;
 }
 
+int runApp(gui::Application& app);
+
 } // namespace
 
 int main(int argc, char** argv)
 {
-    QApplication app(argc, argv);
+    gui::Application app(argc, argv);
+    try {
+        return runApp(app);
+    } catch (const std::exception& e) {
+        // Starting up failed (a folder that cannot be read, the settings, ...): say so instead of closing.
+        spdlog::error("Could not start: {}", e.what());
+        QMessageBox::critical(nullptr, "Fallout 4 Multiplexer Renewed",
+                              "The app could not start:\n\n" + QString::fromUtf8(e.what()) +
+                                  "\n\nIts log is in " +
+                                  gui::toQString(fo4mx::platform::applicationDataDir() / "logs") + ".");
+        return 1;
+    }
+}
+
+namespace {
+
+int runApp(gui::Application& app)
+{
     QApplication::setOrganizationName("Romewolf");
     QApplication::setApplicationName("Fallout4MultiplexerRenewed");
     QApplication::setApplicationDisplayName("Fallout 4 Multiplexer Renewed");
@@ -318,7 +338,10 @@ int main(int argc, char** argv)
             return 0;
     }
     gui::MainWindow window(&controller);
-    window.show();
+    if (!args.isSet("screenshots") && gui::fitToScreen(&window))
+        window.showMaximized();
+    else
+        window.show();
     if (args.isSet("screenshots"))
         return runScreenshots(controller, window, args);
     if (const QString notice = controller.takeDatabaseNotice(); !notice.isEmpty())
@@ -326,3 +349,5 @@ int main(int argc, char** argv)
     QTimer::singleShot(400, &controller, &gui::AppController::checkOnStartup);
     return app.exec();
 }
+
+} // namespace

@@ -9,7 +9,6 @@
 #include "engine/OutputRuns.hpp"
 #include "engine/Session.hpp"
 #include "diagnostics/RecorderPackage.hpp"
-#include "diagnostics/DiagHelpers.hpp"
 #include "util/FileTransaction.hpp"
 #include "util/Text.hpp"
 #include "vfs/GameInstall.hpp"
@@ -538,14 +537,13 @@ std::string PostCompilation::instructions(const Session& session, const Compilat
                      "   no tool enables them again by accident."};
             break;
         }
-    if (!r.diagHelpersZip.empty())
-        steps.push_back(std::string("Optional: install \"") + diagnostics::kDiagHelpersZipName + "\" (" +
-                        pathToUtf8(r.diagHelpersZip.parent_path()) + ")\n   as its own mod" +
+    if (!r.recorderZip.empty())
+        steps.push_back(std::string("Optional: install the Diagnostic Recorder, \"") + diagnostics::kRecorderZipName +
+                        "\"\n   (" +
+                        pathToUtf8(r.recorderZip.parent_path()) + "),\n   as its own mod" +
                         (kind == InstallKind::Standalone ? std::string(" or by hand (see its Install.txt)")
                                                          : std::string(" (Apply to Game can copy it into the downloads folder too)")) +
-                        ": the Diagnostic\n   Recorder and/or the Load Monitor. They record what the game loads, for "
-                        "the reports, and change\n   nothing in the game. Remove the older \"Multiplexer Diagnostic "
-                        "Recorder\" and \"Multiplexer Load\n   Monitor\" mods if you installed them: this one replaces them.");
+                        ".\n   It records what happens while you play, for the Diagnostics page, and changes nothing in the game.");
     steps.push_back("Keep the original mods installed: only their plugins are switched off; meshes, textures, archives,\n"
                     "   scripts and sounds are still used.");
     steps.push_back("Start a new game. Saves made before switching refer to the old plugins. Restart the game first if\n"
@@ -692,16 +690,16 @@ ApplyPlan PostCompilation::planApply(FileTransaction& tx, const Session& session
             plan.copiesZip = true;
         }
     }
-    // The DiagHelpers zip beside it, when asked for: installed the same way, as its own mod.
-    if (!o.diagHelpersZipTo.empty()) {
+    // The Diagnostic Recorder beside it, when asked for: installed the same way, as its own mod.
+    if (!o.recorderZipTo.empty()) {
         std::error_code ec;
-        if (result.diagHelpersZip.empty() || !fs::is_regular_file(result.diagHelpersZip, ec))
-            plan.diagHelpersZipProblem = "this export did not prepare the DiagHelpers (Settings: Diagnostic Recorder "
-                                         "or Load Monitor, then export again)";
+        if (result.recorderZip.empty() || !fs::is_regular_file(result.recorderZip, ec))
+            plan.recorderZipProblem = "this export did not prepare the Diagnostic Recorder (Settings: Diagnostic "
+                                         "Recorder, then export again)";
         else {
-            tx.copy(result.diagHelpersZip, o.diagHelpersZipTo, "Multiplexer DiagHelpers, for the mod manager to install",
-                    fs::exists(o.diagHelpersZipTo, ec));
-            plan.copiesDiagHelpersZip = true;
+            tx.copy(result.recorderZip, o.recorderZipTo, "the Diagnostic Recorder, for the mod manager to install",
+                    fs::exists(o.recorderZipTo, ec));
+            plan.copiesRecorderZip = true;
         }
     }
     // The load order as it is now against the one scanned: Apply writes the scanned order and states, so a

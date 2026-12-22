@@ -12,6 +12,7 @@
 #include <knownfolders.h>
 #include <tlhelp32.h>
 #include <psapi.h>
+#include <shellapi.h>
 #pragma comment(lib, "version.lib")
 #pragma comment(lib, "shell32.lib")
 #pragma comment(lib, "ole32.lib")
@@ -42,6 +43,23 @@ std::filesystem::path envPath(const char* name)
 std::string environmentText(const char* name)
 {
     return pathToUtf8(envPath(name));
+}
+
+std::vector<std::string> commandLineArguments(int argc, const char* const* argv)
+{
+    std::vector<std::string> out;
+#ifdef _WIN32
+    int count = 0;
+    if (wchar_t** wide = CommandLineToArgvW(GetCommandLineW(), &count)) {
+        for (int i = 0; i < count; ++i)
+            out.push_back(pathToUtf8(std::filesystem::path(wide[i])));
+        LocalFree(wide);
+        return out;
+    }
+#endif
+    for (int i = 0; i < argc; ++i)
+        out.emplace_back(argv[i]);
+    return out;
 }
 
 std::filesystem::path fallout4DocumentsDir()
@@ -157,7 +175,8 @@ std::optional<std::filesystem::path> detectGamePath()
         DWORD size = sizeof(buf);
         if (RegGetValueW(HKEY_LOCAL_MACHINE, keys[i], values[i], RRF_RT_REG_SZ, nullptr, buf, &size) == ERROR_SUCCESS) {
             std::filesystem::path p(buf);
-            if (std::filesystem::exists(p / "Fallout4.exe"))
+            std::error_code ec;
+            if (std::filesystem::exists(p / "Fallout4.exe", ec))
                 return p;
         }
     }

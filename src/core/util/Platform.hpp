@@ -4,6 +4,7 @@
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace fo4mx::platform {
 
@@ -15,6 +16,9 @@ std::filesystem::path fallout4LocalAppDataDir();
 std::filesystem::path localAppDataDir();
 // An environment variable as UTF-8 (std::getenv gives the ANSI code page on Windows); empty when not set.
 std::string environmentText(const char* name);
+// main()'s arguments as UTF-8. (Windows hands them to main() in the system code page, which loses every letter
+// outside it: a game folder or plugin name typed there would not be found.)
+std::vector<std::string> commandLineArguments(int argc, const char* const* argv);
 // Install path from the registry (Steam / GOG), if any.
 std::optional<std::filesystem::path> detectGamePath();
 // File version of Fallout4.exe ("1.10.163.0"), or a best guess.

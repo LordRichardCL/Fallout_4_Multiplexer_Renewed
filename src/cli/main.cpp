@@ -264,9 +264,8 @@ Compile options:
   --archive-loader  load compiled plugins' archives with the F4SE archive loader (shipped in
                  the package; no 1,023-character limit; the game must start through F4SE)
   --diagnostic-recorder  also prepare the optional Diagnostic Recorder (F4SE plugin) in
-                       Multiplexer DiagHelpers.zip, in "Multiplexer Output\DiagHelpers"
-  --load-monitor  also prepare the Load Monitor (F4SE plugin that watches loading) in the same
-                 Multiplexer DiagHelpers.zip (always a zip, also with --into-mod-manager)
+                       Multiplexer Diagnostic Recorder.zip, in "Multiplexer Output\Diagnostic Recorder"
+                       (always a zip, also with --into-mod-manager)
   --dry-run            compile and validate without writing files
   --no-cache           ignore the build cache (full rescan, analysis and merge)
   --full-rebuild       from scratch: empty the build cache and assign FormIDs anew (the previous build's
@@ -298,19 +297,19 @@ struct Args {
     }
 };
 
-Args parseArgs(int argc, char** argv)
+Args parseArgs(const std::vector<std::string>& argv)
 {
     static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--move-precombined-cells", "--merge-cell-config", "--merge-whole-types", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
                                                    "--diagnostic-recorder", "--load-monitor", "--times", "--compare", "--install", "--archive-loader",
                                                    "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
                                                    "--yes", "--verbose", "-v"};
     Args a;
-    for (int i = 1; i < argc; ++i) {
-        std::string s = argv[i];
+    for (size_t i = 1; i < argv.size(); ++i) {
+        const std::string& s = argv[i];
         if (s.rfind("-", 0) == 0) {
             if (std::find(flags.begin(), flags.end(), s) != flags.end()) {
                 a.options.emplace(s, "1");
-            } else if (i + 1 < argc) {
+            } else if (i + 1 < argv.size()) {
                 a.options.emplace(s, argv[++i]);
             } else {
                 throw std::runtime_error("missing value for " + s);
@@ -447,10 +446,9 @@ PipelineConfig makeConfig(const Args& a)
     cfg.analysis.selectedPlugins = a.all("--only");
     cfg.analysis.onlySelected = !cfg.analysis.selectedPlugins.empty();
     cfg.diagnosticRecorder = a.has("--diagnostic-recorder");
+    if (a.has("--load-monitor")) // prepared it before 0.6 was released; still accepted, so scripts keep working
+        std::fputs("note: --load-monitor does nothing any more: the Load Monitor is a separate mod on Nexus Mods.\n", stderr);
     cfg.diagnosticRecorderDll = g_exeDir / diagnostics::kRecorderDllName;
-    cfg.loadMonitorPackage = a.has("--load-monitor");
-    cfg.loadMonitorDll = g_exeDir / diagnostics::kLoadMonitorDll;
-    cfg.loadMonitorIni = g_exeDir / diagnostics::kLoadMonitorIni;
     cfg.f4seArchiveLoader = a.has("--archive-loader");
     cfg.archiveLoaderDll = g_exeDir / Exporter::kArchiveLoaderDll;
     cfg.formIdReference = g_exeDir / FormIdReference::kFileName;
@@ -1170,7 +1168,8 @@ int cmdLoadLog(const Args& a)
         std::string where;
         for (const auto& f : folders)
             where += "\n  " + pathToUtf8(f);
-        throw std::runtime_error("load-log: no MultiplexerLoadMonitor.log found in:" + where);
+        throw std::runtime_error("load-log: no MultiplexerLoadMonitor.log found in:" + where +
+                                     "\nIf it is not installed: " + diagnostics::loadMonitorSuggestion());
     }
     const auto sources = diagnostics::outputSourcesOf(build);
     const auto text = diagnostics::loadMonitorReadingOf(file, &sources, a.positional.empty() ? files.loadTimes
@@ -1329,7 +1328,7 @@ int cmdPrevisCheck(const Args& a)
     const auto out = a.has("--out") ? utf8ToPath(a.get("--out")) : std::filesystem::current_path() / "Multiplexer_CellCheck.tsv";
     atomicWriteText(out, worldCheckTsv(r));
     auto byMod = out;
-    byMod.replace_filename(pathToUtf8(out.stem()) + "_ByMod.tsv");
+    byMod.replace_filename(utf8ToPath(pathToUtf8(out.stem()) + "_ByMod.tsv"));
     atomicWriteText(byMod, worldCheckSummaryTsv(r));
     std::printf("\nEvery finding: %s\nBy mod: %s\n", pathToUtf8(out).c_str(), pathToUtf8(byMod).c_str());
     return r.crashRisks() ? 2 : 0;
@@ -1665,9 +1664,10 @@ int main(int argc, char** argv)
 {
     try {
         const platform::KeepAwake awake; // a compile of a large load order runs for half an hour or more
-        if (argc > 0)
-            g_exeDir = std::filesystem::absolute(utf8ToPath(argv[0])).parent_path();
-        Args a = parseArgs(argc, argv);
+        const auto argv8 = platform::commandLineArguments(argc, argv);
+        if (!argv8.empty())
+            g_exeDir = std::filesystem::absolute(utf8ToPath(argv8[0])).parent_path();
+        Args a = parseArgs(argv8);
         log::init(platform::applicationDataDir() / "logs" / "fo4mx.log", a.has("--verbose") || a.has("-v"));
         if (a.command == "version" || a.has("--version")) {
             std::printf("Fallout 4 Multiplexer Renewed %s\n", versionString().c_str());

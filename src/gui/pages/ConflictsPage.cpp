@@ -19,6 +19,7 @@
 #include <QMap>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QScrollArea>
 #include <QSplitter>
 #include <QSqlQuery>
 #include <QTableView>
@@ -322,7 +323,18 @@ ConflictsPage::ConflictsPage(AppController* app, QWidget* parent) : Page(app, pa
     resolutionNote_ = new QLabel;
     resolutionNote_->setObjectName("PageSubtitle");
     dl->addWidget(resolutionNote_);
-    split->addWidget(detail);
+    // On a short screen it scrolls instead of its rows overlapping.
+    auto* detailScroll = new QScrollArea;
+    detailScroll->setWidgetResizable(true);
+    detailScroll->setFrameShape(QFrame::NoFrame);
+    detailScroll->setHorizontalScrollBarPolicy(Qt::ScrollBarAlwaysOff);
+    detailScroll->setObjectName("ConflictDetailScroll");
+    detailScroll->viewport()->setObjectName("ConflictDetailViewport");
+    detail->setObjectName("ConflictDetailPane");
+    detailScroll->setStyleSheet("#ConflictDetailScroll, #ConflictDetailViewport, #ConflictDetailPane { background: transparent; }");
+    detailScroll->setWidget(detail);
+    detailScroll->setMinimumWidth(detail->minimumSizeHint().width());
+    split->addWidget(detailScroll);
     // The list gets the larger share: it is where records are found; the detail scrolls within its tabs.
     split->setStretchFactor(0, 1);
     split->setStretchFactor(1, 1);

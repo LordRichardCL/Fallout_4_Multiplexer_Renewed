@@ -95,10 +95,9 @@ private:
     std::filesystem::path packageRoot() const;
 
     void showInstallStatus();
-    // The Load Monitor: its newest log read in plain words, its install status, and its package.
+    // The Load Monitor: its newest log read in plain words, and its install status.
     QString pickLoadMonitorSessions(QWidget* parent) const;
     void showLoadMonitorStatus();
-    void prepareLoadMonitor();
     void removeOldLoadMonitors();
     QLabel* loadMonitor_ = nullptr;
     // xEdit as a second check: which copy is found and how it starts, starting it, and its Check for Errors

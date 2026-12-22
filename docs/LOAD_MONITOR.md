@@ -7,9 +7,9 @@
 
 ## Install
 
-The easiest way is from the app: **Diagnostics → Load Monitor → Prepare Install Package** puts it in `Multiplexer DiagHelpers.zip` (with the Diagnostic Recorder when that is turned on in Settings) and install notes, in the output folder's `DiagHelpers` folder (Settings → Diagnostics → *Prepare the Load Monitor with each export* does the same with each export, also when exporting straight into the mod manager). Install `Multiplexer DiagHelpers.zip` as its own mod with your mod manager (remove an older *Multiplexer Load Monitor* mod) and start the game through F4SE.
+The Load Monitor is a mod of its own on Nexus Mods, separate from Fallout 4 Multiplexer Renewed: the app does not include, package or download it. Install its zip with your mod manager like any other mod, and start the game through F4SE. The app then finds it, reads its log and records load times per build. Without it, everything else in the app works the same.
 
-By hand: copy `MultiplexerLoadMonitor.dll` (and optionally `MultiplexerLoadMonitor.ini`, see Settings) from the release package into `Data\F4SE\Plugins\`.
+By hand: copy the files in the zip's `Data\F4SE\Plugins` (`MultiplexerLoadMonitor.dll`, and optionally `MultiplexerLoadMonitor.ini`, see Settings) into `Data\F4SE\Plugins\` in the game folder. Builds from the source are on GitHub: the *MultiplexerLoadMonitor* download of a build, and its own zip in each release.
 
 The log is written to `Documents\My Games\Fallout4\F4SE\MultiplexerLoadMonitor.log` at each start, beside the Archive Loader's, the Diagnostic Recorder's and F4SE's own logs; the earlier logs and the load times file are in the same folder. Only if that folder can't be written to does the log go beside the DLL (`Data\F4SE\Plugins`). Up to 0.9.0 the log was beside the DLL; 0.9.1 moves the load times file over the first time it runs, and the app still reads the older logs in either folder.
 
@@ -59,7 +59,7 @@ Each start-up (from the process starting to the main menu) and each save load (f
 
 ## The mods behind each output, in the overlay (0.8)
 
-With each export, when the Load Monitor is installed (or *Prepare the Load Monitor with each export* is on), the app writes `Documents\My Games\Fallout4\F4SE\MultiplexerLoadMonitor Names.tsv`: each output plugin of the build with the plugins most of its records come from. The monitor reads it at start (the log says so), and while the game reads an output plugin the overlay adds a line: *Mods in it: TheSewers.esm, Weapons.esp, … (+3 more)*. It describes the latest export; if the game runs an older build, the names can be off.
+With each export, when the Load Monitor is installed, the app writes `Documents\My Games\Fallout4\F4SE\MultiplexerLoadMonitor Names.tsv`: each output plugin of the build with the plugins most of its records come from. The monitor reads it at start (the log says so), and while the game reads an output plugin the overlay adds a line: *Mods in it: TheSewers.esm, Weapons.esp, … (+3 more)*. It describes the latest export; if the game runs an older build, the names can be off.
 
 ## In the app (0.8)
 
@@ -69,7 +69,7 @@ With each export, when the Load Monitor is installed (or *Prepare the Load Monit
 - **Compare Sessions…** (and `fo4mx load-log --compare [A.log B.log]`) puts two sessions side by side, by default the one before the newest and the newest: each stage's time and the change, the time to the main menu, the silences new in the later one, the slowest plugins with the earlier session's time, memory warnings and load times.
 - **A build that made loading slower** is named in Build History and on the Dashboard (and by `fo4mx history`): when the latest exported build's typical start-up or save load is at least a quarter, and 10 s, slower than the build exported before it with load times, with the plugins it added, updated, compiled for the first time or returned. The slower cells are marked in Build History.
 - **After the game closes**, the app (while it is open) checks the newest log every 20 s. When a new session ended in a hang or a likely crash, it offers to read it; for a crash, the crash log written within 5 minutes of the log's end is read with it. A session that closed normally is not offered.
-- **Ready to Test?** warns about a 0.7 edition left installed, says where the monitor's logs will be (Mod Organizer 2's overwrite, or Data\F4SE\Plugins), and with 500 plugins or more suggests it when it is not installed.
+- **Ready to Test?** warns about a 0.7 edition left installed, says where the monitor's logs will be (Mod Organizer 2's overwrite, or Data\F4SE\Plugins), and with 500 plugins or more recommends it when it is not installed.
 - **The support bundle** includes the newest log and the two before it, the load times file, any 0.7 editions' logs, and the reading (`load monitor.txt`).
 - **0.9 readings** (the file inside an archive, missing files, loose overrides, file access, video memory, loading during play) and the time line with its HTML report: see the section above. Names of files need the load order scanned in the app; without a scan the reading says so.
 
@@ -177,7 +177,7 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 
 ## Reading the log
 
-- `Started: …` (0.9.3) is the date and time the session started; the other lines carry only the time of day. The app says when a log is from an earlier day (with the file's date for older logs) or written by an older monitor than the one it ships, so an old log left beside an old DLL is not taken for the latest session's.
+- `Started: …` (0.9.3) is the date and time the session started; the other lines carry only the time of day. The app says when a log is from an earlier day (with the file's date for older logs) or written by an older monitor than the one it was made for, so an old log left beside an old DLL is not taken for the latest session's.
 - `Stage: …` lines are milestones, each with the event that caused it. `Stage: Save load failed` is a save the game refused: the app lists each one, how soon it was refused, whether a message box opened right after (usually *This save relies on content that is no longer present*) and whether the same save then loaded. When that save is still in the saves folder, the reading has **Check Refused Save**, which runs Check a Save on it: the plugins it needs that are missing, and what it loses with the build.
 - `Stage: In a new game` (0.9.4) is a new game taken as loaded, with the reason. From then on quiet minutes are not logged as silences, the overlay goes, and loading during play and the heartbeat work as after loading a save. Before 0.9.4 a new game counted as loading until the first save was loaded.
 - `Observing the game's imports: …` and `F4SE interfaces: …` show which sources are active. A `NO` means that source sees nothing in this game version or setup.
