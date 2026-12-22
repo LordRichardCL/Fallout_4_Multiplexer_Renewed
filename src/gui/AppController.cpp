@@ -385,7 +385,6 @@ void AppController::loadSettings()
             c.rules.push_back({ss(parts[0].trimmed()), parts[1].trimmed().toInt()});
     }
     config_.exportOptions.outputDirectory = toPath(s.value("compile/outputDirectory").toString());
-    config_.exportOptions.intoModManager = s.value("compile/intoModManager", false).toBool();
 
     config_.analysis.excludedPlugins.clear();
     for (const auto& p : s.value("analysis/excluded").toStringList())
@@ -483,7 +482,6 @@ void AppController::saveSettings()
         rules << qs(r.pattern) + "=" + QString::number(r.output);
     s.setValue("compile/rules", rules);
     s.setValue("compile/outputDirectory", toQString(config_.exportOptions.outputDirectory));
-    s.setValue("compile/intoModManager", config_.exportOptions.intoModManager);
     s.setValue("analysis/excluded", excludedPlugins());
     s.setValue("analysis/compileCreationClub", config_.analysis.compileCreationClub);
     s.setValue("analysis/onlySelected", config_.analysis.onlySelected);
@@ -1098,18 +1096,6 @@ void AppController::runExport()
                 .arg(r.pluginFiles.size())
                 .arg(toQString(r.zipPath))
                 .arg(recorder);
-        // Exported straight into the mod manager: the export is a mod there, to enable.
-        if (const auto mod = fo4mx::output::modManagerModName(pipeline_->session().install, r.packageRoot); !mod.empty()) {
-            const bool vortex = pipeline_->session().install.config.kind == fo4mx::InstallKind::Vortex;
-            return QString("Wrote %1 plugins into the mod \"%2\" (no zip). %3%4")
-                .arg(r.pluginFiles.size())
-                .arg(qs(mod))
-                .arg(vortex ? QString("In Vortex: restart it or press Refresh on its Mods page, enable the mod and "
-                                      "Deploy; close Vortex, then Apply to Game")
-                            : QString("In Mod Organizer 2: press Refresh (F5), close it, then Apply to Game (it "
-                                      "enables the mod)"))
-                .arg(recorder);
-        }
         return QString("Wrote %1 plugins to %2%3").arg(r.pluginFiles.size()).arg(toQString(r.directory)).arg(recorder);
     });
 }
@@ -1705,6 +1691,32 @@ fo4mx::ApplyOptions applyOptions(const fo4mx::Session& s, const AppController::A
     return o;
 }
 
+// Whether the zip in the downloads folder is this export's: the same size and not older (reading both through
+// would take minutes on a large build).
+bool isCopyOf(const std::filesystem::path& copy, const std::filesystem::path& zip)
+{
+    std::error_code a, b, c, d;
+    const auto size = std::filesystem::file_size(copy, a);
+    const auto own = std::filesystem::file_size(zip, b);
+    const auto written = std::filesystem::last_write_time(copy, c);
+    const auto exported = std::filesystem::last_write_time(zip, d);
+    return !a && !b && !c && !d && size == own && written + std::chrono::seconds(2) >= exported;
+}
+
+// This export's zip in the downloads folder, also under the name "keep both" gave it.
+bool alreadyInFolder(const std::filesystem::path& folder, const std::filesystem::path& zip)
+{
+    std::error_code ec;
+    const auto stem = toQString(zip.stem());
+    for (std::filesystem::directory_iterator it(folder, ec), end; !ec && it != end; it.increment(ec)) {
+        const auto name = toQString(it->path().filename());
+        if (name.startsWith(stem, Qt::CaseInsensitive) && name.endsWith(".zip", Qt::CaseInsensitive) &&
+            isCopyOf(it->path(), zip))
+            return true;
+    }
+    return false;
+}
+
 AppController::ApplyChoice previewChoice(const AppController::ApplyPreview& p)
 {
     AppController::ApplyChoice c;
@@ -1723,6 +1735,32 @@ bool managerIsRunning(const fo4mx::Session& s)
 }
 
 } // namespace
+
+QString installSteps(bool vortex, bool copied, bool recorder, const QString& zip)
+{
+    QStringList s;
+    const QString where = zip.isEmpty() ? QString("Multiplexer Output.zip") : "Multiplexer Output.zip (" + zip + ")";
+    if (vortex) {
+        s << (copied ? QString("In Vortex, open the Downloads page and install Multiplexer Output.zip (restart Vortex if "
+                               "it is not listed).")
+                     : "In Vortex, drag " + where + " onto the Mods page to install it.");
+        s << "Enable it, and disable or remove any earlier Multiplexer Output mod.";
+        s << "Let it win every file conflict, then Deploy.";
+        s << "Close Vortex and press Apply to Game again: that switches your load order over.";
+    } else {
+        s << (copied ? QString("In Mod Organizer 2, open the Downloads tab and install Multiplexer Output.zip (press "
+                               "Refresh there if it is not listed).")
+                     : "In Mod Organizer 2, use Install a new mod from an archive and pick " + where + ".");
+        s << "Enable it and keep it at the bottom of the left pane, and disable any earlier Multiplexer Output mod. "
+             "Your other mods stay enabled.";
+        s << "Close Mod Organizer 2 and press Apply to Game again: that switches your load order over.";
+    }
+    if (recorder)
+        s.insert(1, "Install and enable Multiplexer Diagnostic Recorder.zip the same way, as its own mod (optional).");
+    for (int i = 0; i < s.size(); ++i)
+        s[i] = QString("%1. %2").arg(i + 1).arg(s[i]);
+    return s.join("\n");
+}
 
 bool AppController::previewApply(ApplyPreview* preview, QString* message)
 {
@@ -1751,8 +1789,6 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         preview->zipPath = toQString(result.zipPath);
         preview->recorderAvailable = !result.recorderZip.empty();
         preview->recorderZipPath = toQString(result.recorderZip);
-        if (result.zipPath.empty() && (isVortex || isMo2))
-            preview->directMod = qs(fo4mx::output::modManagerModName(s.install, src.exported->packageRoot));
         if (isMo2) {
             const auto out = src.exported->packageRoot; // the export's own folder
             const auto mod = fo4mx::mo2::outputModName(s, out);
@@ -1785,6 +1821,7 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
                     preview->downloadsNote = qs(fo4mx::join(fc.notes, "; "));
                 preview->zipInDownloads = preview->zipAvailable &&
                                           std::filesystem::exists(folder / result.zipPath.filename(), ec);
+                preview->zipAlreadyCopied = preview->zipAvailable && alreadyInFolder(folder, result.zipPath);
                 preview->recorderInDownloads = !result.recorderZip.empty() &&
                                                std::filesystem::exists(folder / result.recorderZip.filename(), ec);
             }
@@ -1931,25 +1968,14 @@ bool AppController::applyToProfile(const ApplyChoice& choice, QString* message)
                         .arg(toQString(savesBackup.folder)));
         *message = done.isEmpty() ? QString("Nothing needed to change.")
                                   : "Done (backups kept next to each changed file):\n" + done.join("\n");
-        if (!plan.check.blockers.empty() && isMo2) {
-            *message += "\n\nNext, in Mod Organizer 2: install the package (Downloads tab, or Install a new mod from "
-                        "an archive), enable it and keep it at the bottom of the left pane. Then close Mod Organizer 2 "
-                        "and press Apply to Game again. Still to do:\n" +
+        if (!plan.check.blockers.empty() && plan.check.missingOutputs.empty()) {
+            *message += "\n\nYour load order was not switched over yet. Fix this, then press Apply to Game again:\n" +
                         bullet(plan.check.blockers);
-        } else if (!plan.check.blockers.empty()) {
-            // Only the package was copied: switching over is the next step.
-            const auto direct = result.zipPath.empty()
-                                    ? fo4mx::output::modManagerModName(s.install, src.exported->packageRoot)
-                                    : std::string();
-            *message += QString(plan.copiesZip ? "\n\nNext, in Vortex: install and enable the package from the Downloads "
-                                                 "page (restart Vortex if it is not listed), "
-                                : !direct.empty() ? "\n\nNext, in Vortex: enable the mod \"" + qs(direct) +
-                                                        "\" (press Refresh on the Mods page, or restart Vortex, if it is "
-                                                        "not listed), "
-                                                  : "\n\nNext, in Vortex: install and enable Multiplexer Output.zip, ") +
-                        "let it win every file conflict and Deploy. Then close Vortex and press Apply to Game again to "
-                        "switch your load order over. Still to do:\n" +
-                        bullet(plan.check.blockers);
+        } else if (!plan.check.blockers.empty() && (isMo2 || isVortex)) {
+            // Only the package was copied: installing it is the next step.
+            *message += "\n\nYour load order was not switched over yet. Next:\n" +
+                        installSteps(isVortex, plan.copiesZip, plan.copiesRecorderZip, toQString(result.zipPath)) +
+                        "\n\nWhy it waits:\n" + bullet(plan.check.blockers);
         } else if (isMo2) {
             *message += "\n\nStart Mod Organizer 2: the compiled plugins are unticked and the outputs ticked; every "
                         "mod stays enabled.";
@@ -1982,13 +2008,11 @@ fo4mx::output::Location AppController::outputLocation() const
         return pipeline_->outputLocation();
     // Before a scan: the install's folders as configured (MO2's mods folder decides the layout).
     const auto& outDir = config_.exportOptions.outputDirectory;
-    const bool into = config_.exportOptions.intoModManager;
-    if (cachedLocation_ && cachedLocation_->install == config_.install && cachedLocation_->outputDirectory == outDir &&
-        cachedLocation_->intoModManager == into)
+    if (cachedLocation_ && cachedLocation_->install == config_.install && cachedLocation_->outputDirectory == outDir)
         return cachedLocation_->location;
     try {
         const auto in = fo4mx::resolveInstall(config_.install);
-        cachedLocation_ = CachedLocation{config_.install, outDir, into, fo4mx::output::locate(in, outDir, into)};
+        cachedLocation_ = CachedLocation{config_.install, outDir, fo4mx::output::locate(in, outDir)};
         return cachedLocation_->location;
     } catch (const std::exception&) {
     }
@@ -2144,10 +2168,6 @@ void AppController::deleteOlderBuilds(int keep)
         if (b.inUse)
             protect.push_back(b.folder);
     keep = std::max(1, keep);
-    if (const auto why = fo4mx::output::cleanupRefused(config_.install.kind, loc); !why.empty()) {
-        emit taskFinished("Delete older builds", false, QString("Nothing deleted: %1.").arg(qs(why)));
-        return;
-    }
     runTask("Delete older builds", [loc, keep, protect](ProgressSink&) {
         const auto r = fo4mx::output::cleanupRuns(loc, size_t(keep), true, protect);
         QString text = tidyPlurals(QString("Deleted %1 older build(s).").arg(r.removed.size()));

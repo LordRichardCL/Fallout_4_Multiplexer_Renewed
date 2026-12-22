@@ -58,16 +58,13 @@ Every file these write is now flushed to disk, written through, retried for a mo
 | ☐ | Optional: Plugins → *Redundant* → **Switch Off…** for one plugin, mod manager closed. Open the mod manager, look, close it, then **Switch Back On…**. | The mod manager shows the plugin off, and on again afterwards; nothing else in its list moved. | the log |
 | ☐ | Optional: **Switch Back…**, then **Apply to Game…** again. | Both finish; the game starts after each. | the log |
 
-## 6. Export straight into the mod manager (no zip)
-
-Only if you want to try it. The zip package stays the default.
+## 6. Install an export through the mod manager
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
-| ☐ | Compilation page, Output, **Exports**: choose *Straight into the mod manager as a mod (no zip)*. With Vortex, check its staging folder in Settings > Installation (*Vortex staging folder*; leave empty to use the one from Vortex's last deployment). | The choice is kept after restarting the app. | a screenshot |
-| ☐ | **Export.** | A mod `Multiplexer Output DDMMYY HHMMSS` appears in Vortex's staging folder or Mod Organizer 2's mods folder, with no zip. It is much quicker than the zip export. | the log |
-| ☐ | Vortex: press Refresh on its Mods page (or restart it), enable the new mod, Deploy, then **Apply to Game…**. Mod Organizer 2: Refresh, close it, then **Apply to Game…**. | The game starts and your save loads, as with the zip. | the log, and a screenshot of the mod manager |
-| ☐ | Switch **Exports** back to the package and Export. | The FormIDs stay the same: Validation shows no *FormID Stability* error. | the Validation report |
+| ☐ | **Export**, then **Apply to Game…** with the downloads folder set (Vortex: Settings → Installation). | `Multiplexer Output.zip` is copied to the downloads folder, and the message lists the next steps in order. | a screenshot of the message |
+| ☐ | Follow the steps: install and enable the package, disable any earlier Multiplexer Output mod, Deploy (Vortex), close the mod manager. | The mod manager lists the zip and installs it. | a screenshot of the mod manager |
+| ☐ | **Apply to Game…** again. | It says *Installed*, does not offer to copy the zip again, and switches the load order over. The game starts. | a screenshot, and the log |
 
 ## 7. Recommendations
 

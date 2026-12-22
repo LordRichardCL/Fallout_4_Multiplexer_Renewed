@@ -43,17 +43,14 @@ struct Location {
 // - anything else: that folder.
 Location locate(const std::filesystem::path& configured, const std::filesystem::path& gamePath,
                 const std::filesystem::path& gameData, const std::filesystem::path& modsPath);
-// Exporting straight into the mod manager (`intoModManager`): its own folder of mods, each export a mod
-// there with no zip (ModFolder). Used when that folder is known; otherwise as without it.
-Location locate(const ResolvedInstall& install, const std::filesystem::path& configured, bool intoModManager);
-Location locate(const Session& session, const std::filesystem::path& configured, bool intoModManager = false);
+Location locate(const ResolvedInstall& install, const std::filesystem::path& configured);
+Location locate(const Session& session, const std::filesystem::path& configured);
 
-// The mod manager's own folder of mods: Mod Organizer 2's mods folder, Vortex's staging folder (when it
-// exists). Empty for a Standalone install or when it is unknown.
-std::filesystem::path modManagerFolder(const ResolvedInstall& install);
-// The mod an export folder is to the mod manager (its name, when it is a folder directly in
-// modManagerFolder()); empty otherwise.
-std::string modManagerModName(const ResolvedInstall& install, const std::filesystem::path& exportFolder);
+// Test builds of 0.6 could export straight into the mod manager's own folder of mods (Mod Organizer 2's mods
+// folder, Vortex's staging folder), each export a mod there without a zip. No longer offered, but such an
+// export is still read as an earlier build, so its FormIDs and archive records carry on. Empty for a
+// Standalone install or when that folder is unknown.
+std::optional<Location> modManagerExports(const ResolvedInstall& install);
 
 // "Multiplexer Output DDMMYY HHMMSS" or "... (n)": an export folder's name (without .tmp).
 bool isRunName(const std::string& name);
@@ -101,9 +98,6 @@ struct CleanupResult {
 };
 // `protect`: exports never deleted besides the latest, each given by its folder or any path inside it (the
 // one the game uses, when that is not the latest).
-// Why older exports under `location` must not be deleted by this app (empty: they may be): exported
-// straight into Vortex's staging folder, each is a mod Vortex manages, which it removes with its folder.
-std::string cleanupRefused(InstallKind kind, const Location& location);
 CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished,
                           const std::vector<std::filesystem::path>& protect = {});
 

@@ -251,20 +251,6 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         body->addWidget(nameRow);
         body->addWidget(makeOptionRow("Output folder", "A Mod Organizer 2 mod or any folder", outputDir_->toolTip(),
                                       {outputDir_, browse}));
-        exportMode_ = new QComboBox;
-        exportMode_->addItem("Package with Multiplexer Output.zip", false);
-        exportMode_->addItem("Straight into the mod manager as a mod (no zip)", true);
-        exportMode_->setToolTip(
-            "Package (the default): every export gets \"Multiplexer Output.zip\", the one archive any mod manager "
-            "installs; Apply to Game can copy it into Vortex's or Mod Organizer 2's downloads folder.\n\n"
-            "Straight into the mod manager: every export is written as a mod into Mod Organizer 2's mods folder or "
-            "Vortex's staging folder (set in Settings, or the one Vortex's last deployment names), and no zip is made. "
-            "On a large load order that saves writing tens of gigabytes a second time, and installing them again. "
-            "Mod Organizer 2: Apply to Game enables the new mod. Vortex: restart Vortex or press Refresh on its Mods "
-            "page, enable the new mod and Deploy, then Apply to Game. Without a mod manager (Standalone), or while "
-            "its folder is unknown, exports are the package.");
-        body->addWidget(makeOptionRow("Exports", "How the export reaches your mod manager", exportMode_->toolTip(),
-                                      {exportMode_}));
     }
 
     merge_ = new ToggleSwitch("Merge compatible edits (keyword lists, leveled lists, form lists, different fields)");
@@ -838,9 +824,10 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                                      ? "Review what will change. Every file is backed up first, and if any step "
                                        "fails everything already done is undone."
                                      : "<b>Your load order cannot be switched over yet</b> (see below)." +
-                                           QString((preview.vortex || preview.mo2) && preview.directMod.isEmpty()
-                                                       ? " You can still put the package where your mod manager "
-                                                         "installs it from."
+                                           QString((preview.vortex || preview.mo2) && !preview.outputsDeployed &&
+                                                           preview.zipAvailable
+                                                       ? " First install the package in your mod manager: the steps "
+                                                         "are below."
                                                        : ""));
         intro->setWordWrap(true);
         if (!preview.rebuildWarning.isEmpty()) {
@@ -880,20 +867,13 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                     note->setStyleSheet("color: palette(placeholder-text);");
                     bl->addWidget(note);
                 }
-            } else if (preview.vortex && !preview.directMod.isEmpty()) {
-                // Exported straight into Vortex's staging folder: the export is a mod there, no zip to install.
-                auto* what = new QLabel(
-                    "This export is the mod \"" + preview.directMod.toHtmlEscaped() +
-                    "\" in Vortex's staging folder (no zip to install).<br>" +
-                    (preview.outputsDeployed
-                         ? QString("<b>Deployed:</b> the game's Data folder has this build's output plugins.")
-                         : QString("<b>Not deployed yet:</b> the game's Data folder does not have this build's output "
-                                   "plugins (or has another build's).")));
-                what->setWordWrap(true);
-                what->setTextFormat(Qt::RichText);
-                bl->addWidget(what);
+            } else if (preview.outputsDeployed && !preview.zipAvailable) {
+                bl->addWidget(new QLabel("<b>Installed:</b> the game has this build's output plugins."));
             } else if (!preview.zipAvailable) {
-                bl->addWidget(new QLabel("This export did not write Multiplexer Output.zip. Export again."));
+                auto* none = new QLabel("This export has no Multiplexer Output.zip to install. Run an Update Build: it "
+                                        "writes one.");
+                none->setWordWrap(true);
+                bl->addWidget(none);
             } else if (preview.downloadsFolder.isEmpty() || !preview.downloadsProblem.isEmpty()) {
                 auto* how = new QLabel(
                     (preview.downloadsFolder.isEmpty()
@@ -907,25 +887,32 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                 how->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 bl->addWidget(how);
             } else {
+                // Not again when it is there already. The same plugins alone do not count: a build can change
+                // only other files.
+                if (preview.outputsDeployed)
+                    bl->addWidget(new QLabel("<b>Installed:</b> the game has this build's output plugins."));
                 copyZip = new QCheckBox("Copy Multiplexer Output.zip to " + manager + "'s downloads folder");
-                copyZip->setChecked(true);
+                copyZip->setObjectName("copyZip");
+                copyZip->setChecked(!preview.zipAlreadyCopied);
                 bl->addWidget(copyZip);
                 auto* where = new QLabel(preview.downloadsFolder +
-                                         (preview.zipInDownloads ? "\nAn archive of that name is already there: you will "
-                                                                   "be asked whether to replace it or keep both."
-                                                                 : QString()) +
+                                         (preview.zipAlreadyCopied ? "\nThis export's zip is already there."
+                                          : preview.zipInDownloads ? "\nAn archive of that name is already there: you will "
+                                                                     "be asked whether to replace it or keep both."
+                                                                   : QString()) +
                                          (preview.downloadsNote.isEmpty() ? QString() : "\nNote: " + preview.downloadsNote));
                 where->setWordWrap(true);
                 where->setStyleSheet("color: palette(placeholder-text);");
                 bl->addWidget(where);
             }
             // The Diagnostic Recorder (when this export prepared it): into the same downloads folder, to be
-            // installed as its own mod (always a zip, also for an export straight into the mod manager).
+            // installed as its own mod.
             const bool downloadsUsable = !preview.downloadsFolder.isEmpty() && preview.downloadsProblem.isEmpty();
             if (preview.recorderAvailable && downloadsUsable) {
                 copyRecorder = new QCheckBox("Also copy the Diagnostic Recorder (Multiplexer Diagnostic Recorder.zip) to " +
                                              manager + "'s downloads folder");
-                copyRecorder->setChecked(true);
+                copyRecorder->setChecked(!preview.recorderInDownloads ||
+                                         !preview.zipAlreadyCopied);
                 bl->addWidget(copyRecorder);
                 auto* rnote = new QLabel(QString("Install it as its own mod. It records what happens while you play, for the "
                                                  "Diagnostics page, and changes nothing in the game.") +
@@ -941,30 +928,15 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                 rnote->setTextInteractionFlags(Qt::TextSelectableByMouse);
                 bl->addWidget(rnote);
             }
-            const bool vortexDirect = preview.vortex && !preview.directMod.isEmpty();
-            auto* steps = new QLabel(
-                vortexDirect
-                    ? (preview.outputsDeployed
-                           ? QString("Close Vortex before switching over: it keeps plugins.txt in step with its "
-                                     "Plugins page.")
-                           : "In Vortex: press Refresh on the Mods page (or restart Vortex) so it lists \"" +
-                                 preview.directMod +
-                                 "\", enable it" +
-                                 (preview.recorderAvailable
-                                      ? QString(" (install the Diagnostic Recorder from the Downloads page too)")
-                                      : QString()) +
-                                 ", let it win every file conflict and Deploy. Then close Vortex and "
-                                 "press Apply to Game again to switch your load order over.")
-                : preview.vortex
-                    ? QString("In Vortex: install and enable the package from the Downloads page (restart Vortex if it "
-                              "is not listed)%1, let it win every file conflict and Deploy. Then close Vortex and press "
-                              "Apply to Game again to switch your load order over.")
-                          .arg(preview.recorderAvailable ? " and the Diagnostic Recorder" : "")
-                    : "In Mod Organizer 2: install the package from the Downloads tab (or Install a new mod from an "
-                      "archive), enable it and keep it at the bottom of the left pane. Then close Mod Organizer 2 and "
-                      "press Apply to Game again to switch your load order over. Your mods stay enabled.");
-            steps->setWordWrap(true);
-            bl->addWidget(steps);
+            const bool ownMod = preview.mo2 && !preview.outputMod.isEmpty();
+            if (!preview.outputsDeployed && preview.zipAvailable && !ownMod) {
+                auto* steps = new QLabel("After this:\n" + installSteps(preview.vortex, copyZip != nullptr,
+                                                                        preview.recorderAvailable && downloadsUsable,
+                                                                        QString()));
+                steps->setObjectName("installSteps");
+                steps->setWordWrap(true);
+                bl->addWidget(steps);
+            }
             if (preview.managerRunning) {
                 auto* running = new QLabel("<b>" + manager + " is running.</b> Close it before switching your load "
                                            "order over.");
@@ -1143,7 +1115,6 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
     connect(prefix_, &QLineEdit::textChanged, this, [this] { storeOptions(); });
     connect(outputDir_, &QLineEdit::textChanged, this, [this] { storeOptions(); });
     connect(strategy_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
-    connect(exportMode_, &QComboBox::currentIndexChanged, this, [this] { storeOptions(); });
     connect(rules_, &QPlainTextEdit::textChanged, this, [this] { storeOptions(); });
     for (auto* c : {autoOutputs_, merge_, mergeWholeTypes_, light_, translatePrevis_, mergeCellConfig_, applyPlan_, brokenAsNull_, patch_,
                     patchOnly_, masterPlaceholders_, newQuestsNpcs_, redirectMasters_, movePrecombined_})
@@ -1360,7 +1331,6 @@ void CompilationPage::loadOptions()
     patch_->setEnabled(!c.patchOnly);
     if (toPath(outputDir_->text().trimmed()) != app_->config().exportOptions.outputDirectory)
         outputDir_->setText(toQString(app_->config().exportOptions.outputDirectory));
-    exportMode_->setCurrentIndex(app_->config().exportOptions.intoModManager ? 1 : 0);
     loading_ = false;
     updatePresetState();
     updateSummaries();
@@ -1394,7 +1364,6 @@ void CompilationPage::storeOptions()
     c.patchOnly = patchOnly_->isChecked();
     c.buildPatch = c.patchOnly || patch_->isChecked();
     app_->config().exportOptions.outputDirectory = toPath(outputDir_->text().trimmed());
-    app_->config().exportOptions.intoModManager = exportMode_->currentData().toBool();
     app_->settingsEdited();
 }
 

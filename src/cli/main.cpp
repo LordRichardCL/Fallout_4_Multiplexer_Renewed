@@ -258,14 +258,11 @@ Compile options:
                        load order
   --out DIR            folder holding the exports (default: <game>\\Multiplexer Output); every export
                        goes into "Multiplexer Output DDMMYY HHMMSS" in it, with Multiplexer Output.zip
-  --into-mod-manager   export straight into the mod manager's own folder of mods (MO2's mods folder,
-                       Vortex's staging folder) as a mod, without Multiplexer Output.zip
   --reports DIR        report folder
   --archive-loader  load compiled plugins' archives with the F4SE archive loader (shipped in
                  the package; no 1,023-character limit; the game must start through F4SE)
   --diagnostic-recorder  also prepare the optional Diagnostic Recorder (F4SE plugin) in
                        Multiplexer Diagnostic Recorder.zip, in "Multiplexer Output\Diagnostic Recorder"
-                       (always a zip, also with --into-mod-manager)
   --dry-run            compile and validate without writing files
   --no-cache           ignore the build cache (full rescan, analysis and merge)
   --full-rebuild       from scratch: empty the build cache and assign FormIDs anew (the previous build's
@@ -301,7 +298,7 @@ Args parseArgs(const std::vector<std::string>& argv)
 {
     static const std::vector<std::string> flags = {"--vortex", "--no-merge", "--no-esm-outputs", "--light", "--no-previs-translation", "--move-precombined-cells", "--merge-cell-config", "--merge-whole-types", "--apply-patch-plan", "--broken-references-as-null", "--master-placeholders", "--redirect-masters", "--no-new-quests-npcs", "--accept-formid-changes", "--patch", "--patch-only", "--auto-merge", "--dry-run", "--replace", "--no-cache", "--full-rebuild", "--all-plugins", "--enabled-only",
                                                    "--diagnostic-recorder", "--load-monitor", "--times", "--compare", "--install", "--archive-loader",
-                                                   "--values", "--tree", "--help", "--unfinished", "--into-mod-manager",
+                                                   "--values", "--tree", "--help", "--unfinished", 
                                                    "--yes", "--verbose", "-v"};
     Args a;
     for (size_t i = 1; i < argv.size(); ++i) {
@@ -390,7 +387,6 @@ PipelineConfig makeConfig(const Args& a)
         cfg.reportDirectory = utf8ToPath(a.get("--reports"));
     if (a.has("--out"))
         cfg.exportOptions.outputDirectory = utf8ToPath(a.get("--out"));
-    cfg.exportOptions.intoModManager = a.has("--into-mod-manager");
     if (a.has("--vortex-staging"))
         in.vortexStaging = utf8ToPath(a.get("--vortex-staging"));
     in.keepSwitchedOff = a.all("--keep-off");
@@ -720,7 +716,7 @@ int cmdCleanOutputs(const Args& a)
 {
     auto cfg = makeConfig(a);
     const auto install = resolveInstall(cfg.install);
-    const auto loc = output::locate(install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+    const auto loc = output::locate(install, cfg.exportOptions.outputDirectory);
     const size_t keep = std::stoul(a.get("--keep", "5"));
     std::printf("Exports in %s (keeping the newest %zu)\n", pathToUtf8(loc.root).c_str(), keep);
     // The build Apply to Game last switched the game to (and not switched back) is kept as well.
@@ -728,10 +724,6 @@ int cmdCleanOutputs(const Args& a)
     if (auto applied = switch_back::latest(loc.root); applied && !applied->switchedBack && !applied->build.empty()) {
         protect.push_back(loc.root / utf8ToPath(applied->build));
         std::printf("  in use by the game: %s (kept)\n", applied->build.c_str());
-    }
-    if (const auto why = output::cleanupRefused(install.config.kind, loc); !why.empty()) {
-        std::printf("  nothing deleted: %s\n", why.c_str());
-        return 1;
     }
     const auto r = output::cleanupRuns(loc, keep, a.has("--unfinished"), protect);
     for (const auto& p : r.removed)
@@ -903,7 +895,7 @@ int cmdPapyrusLog(const Args& a)
     std::vector<FormMapping> map;
     std::set<std::string> redirected;
     const auto& install = p.session().install;
-    const auto loc = output::locate(install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+    const auto loc = output::locate(install, cfg.exportOptions.outputDirectory);
     const auto root = output::latestRun(loc).value_or(loc.root);
     std::string note = "No build found: compiled records are not translated.";
     if (diagnostics::readBuildMap(root, map, redirected)) {
@@ -1017,7 +1009,7 @@ int cmdStartupCheck(const Args& a)
         const auto& install = p.session().install;
         gameDir = install.gamePath;
         if (in.exportRoot.empty()) {
-            const auto loc = output::locate(install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+            const auto loc = output::locate(install, cfg.exportOptions.outputDirectory);
             in.exportRoot = output::latestRun(loc).value_or(loc.root);
         }
         if (!a.has("--f4se-log"))
@@ -1134,7 +1126,7 @@ int cmdLoadLog(const Args& a)
     std::filesystem::path build;
     try {
         install = resolveInstall(cfg.install);
-        const auto loc = output::locate(*install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+        const auto loc = output::locate(*install, cfg.exportOptions.outputDirectory);
         build = output::latestRun(loc).value_or(loc.root);
     } catch (const std::exception&) {
     }
@@ -1223,7 +1215,7 @@ int cmdSupportBundle(const Args& a)
     auto cfg = makeConfig(a);
     try {
         const auto install = resolveInstall(cfg.install);
-        const auto loc = output::locate(install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+        const auto loc = output::locate(install, cfg.exportOptions.outputDirectory);
         in.packageRoot = output::latestRun(loc).value_or(loc.root);
         std::error_code ec;
         for (const auto& f : {install.pluginsFile, install.profilePath / "loadorder.txt", install.profilePath / "modlist.txt"})
@@ -1291,7 +1283,7 @@ int cmdSwitchBack(const Args& a)
 {
     auto cfg = makeConfig(a);
     const auto install = resolveInstall(cfg.install);
-    const auto loc = output::locate(install, cfg.exportOptions.outputDirectory, cfg.exportOptions.intoModManager);
+    const auto loc = output::locate(install, cfg.exportOptions.outputDirectory);
     FileTransaction tx("Switch back");
     const auto plan = switch_back::plan(tx, loc.root);
     if (!plan.nothing.empty()) {

@@ -137,9 +137,9 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     dlHelp->setObjectName("OptionDescription");
     vortexForm->addWidget(dlHelp);
     auto* stagingHelp = new QLabel(
-        "Where Vortex keeps each installed mod (Vortex: Settings → Mods → Mod Staging Folder). Used to export "
-        "straight into Vortex as a mod, without the zip (Compilation page: Exports). Empty: the folder Vortex's last "
-        "deployment names in vortex.deployment.json.");
+        "Where Vortex keeps each installed mod (Vortex: Settings → Mods → Mod Staging Folder). Used to read a "
+        "mod's own script or settings file when an earlier build's changed copy is the one in the game's Data folder. "
+        "Empty: the folder Vortex's last deployment names in vortex.deployment.json; most people can leave it empty.");
     stagingHelp->setWordWrap(true);
     stagingHelp->setObjectName("OptionDescription");
     vortexForm->addWidget(stagingHelp);
@@ -383,8 +383,8 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
         "start-up, game data, new game, load and save messages, the active plugins, which F4SE plugins loaded, and "
         "whether the game exited normally) so the Diagnostics page can point to likely causes. It changes no "
         "plugin, save or game data and installs no hooks. Export writes \"Multiplexer Diagnostic Recorder.zip\", with install notes, in "
-        "\"Multiplexer Output\\Diagnostic Recorder\" (beside the package, never inside it, and a zip also when exporting "
-        "straight into the mod manager); install that zip as its own mod to use it. Its logs: Documents\\My Games\\Fallout4\\F4SE\\MultiplexerDiagnosticRecorder.",
+        "\"Multiplexer Output\\Diagnostic Recorder\" (beside the package, never inside it); "
+        "install that zip as its own mod to use it. Its logs: Documents\\My Games\\Fallout4\\F4SE\\MultiplexerDiagnosticRecorder.",
         {recorder_}));
     // xEdit, for the second check of a build (Diagnostics -> xEdit).
     {

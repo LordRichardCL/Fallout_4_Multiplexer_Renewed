@@ -115,48 +115,28 @@ Location locate(const fs::path& configured, const fs::path& gamePath, const fs::
     return loc;
 }
 
-fs::path modManagerFolder(const ResolvedInstall& install)
+std::optional<Location> modManagerExports(const ResolvedInstall& install)
 {
     std::error_code ec;
+    fs::path folder;
     switch (install.config.kind) {
-    case InstallKind::ModOrganizer2: return install.modsPath;
-    case InstallKind::Vortex:
-        return !install.vortexStaging.empty() && fs::is_directory(install.vortexStaging, ec) ? install.vortexStaging
-                                                                                              : fs::path();
+    case InstallKind::ModOrganizer2: folder = install.modsPath; break;
+    case InstallKind::Vortex: folder = install.vortexStaging; break;
     case InstallKind::Standalone: break;
     }
-    return {};
+    if (folder.empty() || !fs::is_directory(folder, ec))
+        return std::nullopt;
+    return Location{fs::absolute(folder).lexically_normal(), Layout::ModFolder};
 }
 
-std::string modManagerModName(const ResolvedInstall& install, const fs::path& exportFolder)
+Location locate(const ResolvedInstall& install, const fs::path& configured)
 {
-    const auto folder = modManagerFolder(install);
-    if (folder.empty() || exportFolder.empty())
-        return {};
-    const fs::path f = fs::absolute(exportFolder).lexically_normal();
-    const fs::path name = f.filename().empty() ? f.parent_path().filename() : f.filename();
-    const fs::path parent = f.filename().empty() ? f.parent_path().parent_path() : f.parent_path();
-    if (norm(parent) != norm(fs::absolute(folder).lexically_normal()))
-        return {};
-    std::string mod = pathToUtf8(name);
-    // While the export is written: "<name>.tmp", the mod being "<name>".
-    if (mod.size() > std::strlen(kTmpSuffix) && iendsWith(mod, kTmpSuffix) &&
-        isRunName(mod.substr(0, mod.size() - std::strlen(kTmpSuffix))))
-        mod.resize(mod.size() - std::strlen(kTmpSuffix));
-    return mod;
-}
-
-Location locate(const ResolvedInstall& install, const fs::path& configured, bool intoModManager)
-{
-    if (intoModManager)
-        if (const auto folder = modManagerFolder(install); !folder.empty())
-            return {fs::absolute(folder).lexically_normal(), Layout::ModFolder};
     return locate(configured, install.gamePath, install.dataPath, install.modsPath);
 }
 
-Location locate(const Session& session, const fs::path& configured, bool intoModManager)
+Location locate(const Session& session, const fs::path& configured)
 {
-    return locate(session.install, configured, intoModManager);
+    return locate(session.install, configured);
 }
 
 fs::path dataDir(const fs::path& runFolder, Layout layout)
@@ -285,14 +265,6 @@ std::vector<fs::path> finishedRuns(const Location& location)
     for (auto& f : found)
         out.push_back(std::move(f.second));
     return out;
-}
-
-std::string cleanupRefused(InstallKind kind, const Location& location)
-{
-    if (kind == InstallKind::Vortex && location.layout == Layout::ModFolder)
-        return "these exports are mods in Vortex's staging folder: remove older \"Multiplexer Output\" mods in Vortex "
-               "(Mods page, Remove), which deletes their folders too";
-    return {};
 }
 
 CleanupResult cleanupRuns(const Location& location, size_t keep, bool removeUnfinished,

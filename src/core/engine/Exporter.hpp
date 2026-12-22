@@ -20,9 +20,6 @@ struct ExportOptions {
     bool archiveWinnerCopies = true;
     // Also write "Multiplexer Output.zip" next to Data: one archive any mod manager installs.
     bool writeZip = true;
-    // Export straight into the mod manager's own folder of mods (Mod Organizer 2's mods folder, Vortex's
-    // staging folder): each export is a mod there, ready to enable, and no zip is written.
-    bool intoModManager = false;
     bool operator==(const ExportOptions&) const = default;
 };
 
@@ -53,7 +50,7 @@ struct ExportResult {
     size_t precombinedFiles = 0; // stage PC2: new cells' meshes and previs files moved (Multiplexer_Precombined.tsv)
     size_t previsFiles = 0; // previs files translated into an output's numbering (Multiplexer_Previs.tsv)
     // The optional Diagnostic Recorder's package, when prepared (Pipeline): its folder, beside the package, or in
-    // the output folder for an export into the mod manager.
+    // the game folder's "Multiplexer Output" when the output folder is in Mod Organizer 2's mods folder.
     std::filesystem::path recorderFolder;
     // The export's own folder: its name ("Multiplexer Output DDMMYY HHMMSS"; empty when written straight
     // into the game's Data folder), the folder holding the exports, and whether "Multiplexer

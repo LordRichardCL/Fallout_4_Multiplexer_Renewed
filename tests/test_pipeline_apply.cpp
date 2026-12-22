@@ -2406,178 +2406,74 @@ TEST(mo2_instances_are_listed_never_chosen)
     }
 }
 
-// ---- Exporting straight into the mod manager (no zip) ----
+// ---- Exports a test build of 0.6 put straight into the mod manager's folder of mods ----
 
-TEST(exports_go_straight_into_the_mod_managers_folder_when_chosen)
+TEST(exports_are_packages_and_the_mod_managers_folder_is_only_read)
 {
     const auto root = buildInstall("into_manager_locate");
     const auto staging = root / "Vortex" / "staging";
     ResolvedInstall in;
     in.gamePath = root / "Game";
     in.dataPath = root / "Game" / "Data";
-    // Vortex: its staging folder once it exists; before that, the package as without the choice.
     in.config.kind = InstallKind::Vortex;
     in.vortexStaging = staging;
-    CHECK(output::modManagerFolder(in).empty());
-    CHECK(output::locate(in, {}, true).layout == output::Layout::Package);
+    CHECK(!output::modManagerExports(in)); // not there yet
     std::filesystem::create_directories(staging);
-    CHECK_EQ(output::modManagerFolder(in), staging);
-    auto loc = output::locate(in, {}, true);
-    CHECK(loc.layout == output::Layout::ModFolder);
-    CHECK_EQ(loc.root, std::filesystem::absolute(staging).lexically_normal());
-    CHECK(output::locate(in, {}, false).layout == output::Layout::Package); // the zip stays the default
-    CHECK(!output::cleanupRefused(InstallKind::Vortex, loc).empty()); // Vortex removes its own mods
-    CHECK(output::cleanupRefused(InstallKind::Vortex, output::locate(in, {}, false)).empty());
-    // The export's name as a mod, also while it is still being written ("<name>.tmp").
-    CHECK_EQ(output::modManagerModName(in, staging / "Multiplexer Output 151226 101010"),
-             std::string("Multiplexer Output 151226 101010"));
-    CHECK_EQ(output::modManagerModName(in, staging / "Multiplexer Output 151226 101010.tmp"),
-             std::string("Multiplexer Output 151226 101010"));
-    CHECK(output::modManagerModName(in, root / "elsewhere" / "Multiplexer Output 151226 101010").empty());
-    // Mod Organizer 2: its mods folder. Standalone: there is no mod manager, always the package.
-    in.config.kind = InstallKind::ModOrganizer2;
-    in.modsPath = root / "MO2" / "mods";
-    CHECK(output::locate(in, {}, true).layout == output::Layout::ModFolder);
-    CHECK(output::cleanupRefused(InstallKind::ModOrganizer2, output::locate(in, {}, true)).empty());
+    CHECK(output::modManagerExports(in) && output::modManagerExports(in)->layout == output::Layout::ModFolder);
+    CHECK_EQ(output::modManagerExports(in)->root, std::filesystem::absolute(staging).lexically_normal());
+    CHECK(output::locate(in, {}).layout == output::Layout::Package);
     in.config.kind = InstallKind::Standalone;
-    CHECK(output::locate(in, {}, true).layout == output::Layout::Package);
+    CHECK(!output::modManagerExports(in));
 }
 
-TEST(vortex_export_straight_into_staging_is_a_mod_without_a_zip)
+// Such an export is read as the previous build, so its FormIDs carry on; the next one is a package with its zip.
+TEST(an_export_in_vortex_staging_is_still_the_previous_build)
 {
-    auto b = buildAndExport("vortex_into_staging");
+    namespace fs = std::filesystem;
+    auto b = buildAndExport("vortex_staging_previous");
     b.cfg.install.kind = InstallKind::Vortex;
     const auto staging = b.root / "Vortex" / "staging";
-    std::filesystem::create_directories(staging);
-    writeFile(staging / "__vortex_staging_folder", "");
-    b.cfg.install.vortexStaging = staging; // set on the start-up screen
-    b.cfg.exportOptions.intoModManager = true;
-    Pipeline p(b.cfg);
-    p.scan();
-    p.analyse();
-    CHECK(p.compile());
-    p.exportOutputs();
-    auto r = resultOf(p);
-    CHECK(r.success);
-    // A mod folder in the staging folder, its files at the top (no Data folder), and no zip.
-    const auto mod = output::modManagerModName(p.session().install, p.exportResult()->packageRoot);
-    CHECK(output::isRunName(mod));
-    CHECK_EQ(p.exportResult()->packageRoot.parent_path(), std::filesystem::absolute(staging).lexically_normal());
-    CHECK(r.zipPath.empty());
-    CHECK(!std::filesystem::exists(p.exportResult()->packageRoot / "Multiplexer Output.zip"));
-    CHECK(!std::filesystem::exists(p.exportResult()->packageRoot / "Data"));
-    CHECK(!r.outputPlugins.empty());
-    for (const auto& f : r.outputPlugins)
-        CHECK(std::filesystem::exists(p.exportResult()->packageRoot / f.filename()));
-
-    // Not deployed yet: switching waits, and says to enable the mod in Vortex (not to install a zip).
-    auto d = PostCompilation::check(p.session(), *p.compiledOutput(), r);
-    CHECK(!d.blockers.empty());
-    bool namesMod = false;
-    for (const auto& bl : d.blockers)
-        namesMod |= bl.find("enable the mod \"" + mod + "\" in Vortex") != std::string::npos &&
-                    bl.find(".zip") == std::string::npos;
-    CHECK(namesMod);
-    const auto guide = PostCompilation::instructions(p.session(), r, d);
-    CHECK(guide.find("already a mod in Vortex's staging folder: \"" + mod + "\"") != std::string::npos);
-    CHECK(guide.find("Refresh") != std::string::npos);
-    CHECK(guide.find("Install the package") == std::string::npos);
-    // Older exports there are Vortex's mods: this app does not delete them.
-    CHECK(!output::cleanupRefused(InstallKind::Vortex, p.outputLocation()).empty());
-
-    // Deployed and Vortex closed: switched over as with the package.
-    installOutputs(p, b.root);
-    {
-        FileTransaction tx("Apply to Game");
-        auto plan = PostCompilation::planApply(tx, p.session(), *p.compiledOutput(), r, p.exportResult()->outputRoot,
-                                               ApplyOptions{});
-        CHECK(plan.check.blockers.empty());
-        CHECK(plan.writesLoadOrder);
-        CHECK(!plan.copiesZip);
-    }
-
-    // Back to the package: the next build still reads this export's records (FormIDs kept).
-    auto cfg2 = b.cfg;
-    cfg2.exportOptions.intoModManager = false;
-    Pipeline p2(cfg2);
-    p2.scan();
-    CHECK_EQ(p2.session().buildRecordsDirectory, p.exportResult()->packageRoot);
-    p2.analyse();
-    CHECK(p2.compile());
-    p2.exportOutputs();
-    CHECK(!resultOf(p2).zipPath.empty()); // the package again, with its zip
-    CHECK_EQ(slurp(p2.exportResult()->formMap), slurp(p.exportResult()->formMap));
-}
-
-// Exported straight into Vortex's staging folder, the app closed, the mod enabled and deployed in Vortex
-// (which also ticks the outputs in plugins.txt): the reopened build switches over without any zip.
-TEST(vortex_export_into_staging_applies_after_reopening_and_deploying)
-{
-    auto b = buildAndExport("vortex_into_staging_reopen");
-    b.cfg.install.kind = InstallKind::Vortex;
-    const auto staging = b.root / "Vortex" / "staging";
-    std::filesystem::create_directories(staging);
-    writeFile(staging / "__vortex_staging_folder", "");
+    fs::create_directories(staging);
     b.cfg.install.vortexStaging = staging;
-    b.cfg.exportOptions.intoModManager = true;
-    std::filesystem::path exported;
-    std::vector<std::string> outputs;
+    fs::path mod;
+    std::string formMap;
     {
         Pipeline p(b.cfg);
         p.scan();
         p.analyse();
         CHECK(p.compile());
         p.exportOutputs();
-        exported = p.exportResult()->packageRoot;
-        CHECK(resultOf(p).zipPath.empty());
-        installOutputs(p, b.root); // Vortex deploys the mod
-        for (const auto& f : p.exportResult()->pluginFiles)
-            outputs.push_back(pathToUtf8(f.filename()));
+        const auto root = p.exportResult()->packageRoot;
+        formMap = slurp(p.exportResult()->formMap);
+        // As those test builds wrote it: a mod folder, its files at the top, no zip.
+        mod = staging / root.filename();
+        fs::copy(root / "Data", mod, fs::copy_options::recursive);
+        for (const auto& e : fs::directory_iterator(root))
+            if (e.is_regular_file() && e.path().extension() != ".zip")
+                fs::copy_file(e.path(), mod / e.path().filename(), fs::copy_options::skip_existing);
+        fs::remove_all(root.parent_path());
     }
-    {
-        std::string txt = slurp(b.root / "plugins.txt");
-        for (const auto& o : outputs)
-            txt += "*" + o + "\n";
-        writeFile(b.root / "plugins.txt", txt);
-    }
-    std::filesystem::remove(b.cfg.databasePath);
-
-    Pipeline q(b.cfg);
-    q.scan();
-    if (!q.restoredBuild()) {
-        std::printf("    %s\n", q.restoreProblem().c_str());
-        for (const auto& d : q.restoreDetails())
-            std::printf("      %s\n", d.c_str());
-    }
-    const auto src = q.applySource();
-    CHECK(src.restored);
-    if (!src)
-        return;
-    CHECK_EQ(src.exported->packageRoot, exported);
-    auto r = makeCompilationResult(q.session(), src.compiled, src.exported, src.validation);
-    CHECK(r.zipPath.empty());
-    FileTransaction tx("Apply to Game");
-    auto plan = PostCompilation::planApply(tx, q.session(), *src.compiled, r, src.exported->outputRoot, ApplyOptions{});
-    for (const auto& bl : plan.check.blockers)
-        std::printf("    blocker: %s\n", bl.c_str());
-    CHECK(plan.check.blockers.empty());
-    CHECK(plan.writesLoadOrder);
-    CHECK(!plan.copiesZip);
-    CHECK(plan.zipProblem.empty());
-}
-
-TEST(into_mod_manager_without_its_folder_exports_the_package)
-{
-    auto b = buildAndExport("vortex_into_unknown");
-    b.cfg.install.kind = InstallKind::Vortex; // no deployment and no staging folder set
-    b.cfg.exportOptions.intoModManager = true;
+    fs::remove(b.cfg.databasePath);
     Pipeline p(b.cfg);
     p.scan();
+    CHECK_EQ(p.session().buildRecordsDirectory, fs::absolute(mod).lexically_normal());
     p.analyse();
     CHECK(p.compile());
     p.exportOutputs();
     CHECK(p.outputLocation().layout == output::Layout::Package);
-    CHECK(!resultOf(p).zipPath.empty());
+    const auto r = resultOf(p);
+    CHECK(!r.zipPath.empty());
+    CHECK_EQ(slurp(p.exportResult()->formMap), formMap);
+
+    // Not installed yet: it says to install the zip; without one, how to get one.
+    auto d = PostCompilation::check(p.session(), *p.compiledOutput(), r);
+    CHECK(!d.blockers.empty() && d.blockers.front().find("install Multiplexer Output.zip first") != std::string::npos);
+    auto noZip = r;
+    noZip.zipPath.clear();
+    d = PostCompilation::check(p.session(), *p.compiledOutput(), noZip);
+    CHECK(!d.blockers.empty() && d.blockers.front().find("run an Update Build") != std::string::npos);
+    const auto guide = PostCompilation::instructions(p.session(), r, d);
+    CHECK(guide.find("remove any earlier Multiplexer Output mod") != std::string::npos);
 }
 
 // Apply to Game changes plugins.txt only where the build needs it: every other line stays as it was, in its

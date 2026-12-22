@@ -98,7 +98,6 @@ private:
     QCheckBox* patch_;
     QCheckBox* patchOnly_;
     QLineEdit* outputDir_;
-    QComboBox* exportMode_ = nullptr; // the package with its zip, or straight into the mod manager
     QPushButton* compile_;
     QPushButton* export_;
     QPushButton* ready_ = nullptr;

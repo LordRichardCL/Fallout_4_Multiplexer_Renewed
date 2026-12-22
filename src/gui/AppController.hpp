@@ -31,6 +31,10 @@ namespace gui {
 
 class QtProgress;
 
+// What to do in Vortex or Mod Organizer 2 to install the exported package, numbered. `copied`: it is in the mod
+// manager's downloads folder (else `zip` says where it is).
+QString installSteps(bool vortex, bool copied, bool recorder, const QString& zip);
+
 // Owns the compiler pipeline and runs its stages on a worker thread.
 // Pages read results from the SQLite database through readDb().
 class AppController : public QObject {
@@ -232,7 +236,6 @@ public:
         QString outputMod;           // MO2: the output folder is this mod in MO2's mods folder
         bool outputModEnabled = false;
         QString ownership;           // MO2: which mods provide the compiled plugins
-        QString directMod;           // exported straight into the mod manager: the mod it is (no zip)
         bool outputsDeployed = false; // the game sees this build's output plugins (Vortex: deployed)
         bool zipAvailable = false;  // this export wrote Multiplexer Output.zip
         QString zipPath;
@@ -240,6 +243,7 @@ public:
         QString downloadsProblem;   // why it cannot be used (empty: usable)
         QString downloadsNote;
         bool zipInDownloads = false; // a file of the same name is already there
+        bool zipAlreadyCopied = false; // this export's zip is there (perhaps under a "keep both" name)
         bool recorderAvailable = false; // this export prepared the Diagnostic Recorder's zip
         QString recorderZipPath;
         bool recorderInDownloads = false; // an older copy is there (it is replaced, backed up)
@@ -381,7 +385,6 @@ private:
     struct CachedLocation {
         fo4mx::InstallConfig install;
         std::filesystem::path outputDirectory;
-        bool intoModManager = false;
         fo4mx::output::Location location;
     };
     mutable std::optional<CachedLocation> cachedLocation_;

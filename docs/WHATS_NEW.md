@@ -15,7 +15,7 @@ Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has
 - **Merge NPCs and other whole records (experimental, off by default).**
 - **Reads the Load Monitor's log.** The Load Monitor is now a separate mod on Nexus Mods. With it installed, the app shows where the loading time went, by plugin, what stopped it, and how two sessions compare.
 - **Settings profiles:** save your build choices under a name, switch between them, or share them as a file.
-- **Straight into the mod manager:** an export can go in as a mod, with no zip to install.
+- **Apply to Game says what is next:** it puts the zip in your mod manager's downloads folder, then lists the steps to install it, in order.
 - **Clearer pages:** Validation says *Fix before playing*, *Check in game* or *Nothing to do*; the button for the next step stands out; text can be larger; the Dashboard's buttons no longer run off the edge.
 - **Faster on a large load order,** and updating the app keeps the build cache.
 - **xEdit as a second check:** Diagnostics starts FO4Edit and reads its results with the original mod behind each error.

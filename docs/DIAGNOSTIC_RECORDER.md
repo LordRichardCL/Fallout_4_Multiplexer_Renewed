@@ -119,9 +119,8 @@ is used.
 1. Settings → Diagnostics: **Prepare the Diagnostic Recorder with each export**.
 2. Export. Multiplexer writes `Multiplexer Output\Diagnostic Recorder\` beside the package (never inside
    its `Data` folder, so installing the package never installs the recorder): the DLL under
-   `Data\F4SE\Plugins`, `Multiplexer Diagnostic Recorder.zip` and the install notes. An export straight into the
-   mod manager's folder of mods still writes it as a zip, in the output folder for packages (or the game folder's
-   `Multiplexer Output`), never as a mod folder there. Turning the setting off removes it at the next export.
+   `Data\F4SE\Plugins`, `Multiplexer Diagnostic Recorder.zip` and the install notes. With an output
+   folder inside Mod Organizer 2's mods folder it goes to the game folder's `Multiplexer Output` instead. Turning the setting off removes it at the next export.
 3. Install the zip as its own mod (Vortex, MO2), or copy the DLL into `<game>\Data\F4SE\Plugins`. F4SE reads
    plugins from that folder only: a copy in the game folder (next to `Fallout4.exe`) is never loaded.
 4. Start the game through F4SE and play.

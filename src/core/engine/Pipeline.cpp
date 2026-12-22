@@ -1360,9 +1360,6 @@ std::string Pipeline::loaderMod(std::string* off) const
     std::string mod;
     if (!config_.archiveLoaders) {
         why = "archive loaders are turned off";
-    } else if (session_->install.config.kind != InstallKind::ModOrganizer2 && config_.exportOptions.intoModManager) {
-        why = std::string("archive loaders are only written into a mod in Mod Organizer 2's mods folder (") +
-              installKindName(session_->install.config.kind) + " here)";
     } else if (session_->install.config.kind != InstallKind::ModOrganizer2) {
         why = std::string("the output is the installable package, the same for every mod manager (") +
               installKindName(session_->install.config.kind) +
@@ -2297,19 +2294,17 @@ std::vector<std::filesystem::path> Pipeline::workingFiles() const
 
 output::Location Pipeline::outputLocation() const
 {
-    return output::locate(*session_, config_.exportOptions.outputDirectory, config_.exportOptions.intoModManager);
+    return output::locate(*session_, config_.exportOptions.outputDirectory);
 }
 
 std::vector<output::Location> Pipeline::exportLocations() const
 {
     std::vector<output::Location> out{outputLocation()};
-    const auto other =
-        output::locate(*session_, config_.exportOptions.outputDirectory, !config_.exportOptions.intoModManager);
     auto key = [](const std::filesystem::path& p) {
         return toLower(pathToUtf8(std::filesystem::absolute(p).lexically_normal().generic_u8string()));
     };
-    if (!other.root.empty() && key(other.root) != key(out.front().root))
-        out.push_back(other);
+    if (const auto other = output::modManagerExports(session_->install); other && key(other->root) != key(out.front().root))
+        out.push_back(*other);
     return out;
 }
 
@@ -2318,8 +2313,8 @@ std::filesystem::path Pipeline::previousBuildDirectory() const
     const auto loc = outputLocation();
     if (loc.layout == output::Layout::GameData)
         return loc.root;
-    // The latest export of either choice (package, or straight into the mod manager): the newest FormID
-    // map, so switching between them keeps every FormID.
+    // The latest export of either place (exportLocations): the one with the newest FormID map, so every FormID
+    // is kept.
     {
         std::filesystem::path best;
         std::filesystem::file_time_type bestTime{};
@@ -2561,19 +2556,8 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
     }
     // Every file is in Data now: zip it into the installable package. Not when the output folder is the
     // game's own Data folder: a package of it would hold the whole game.
-    if (config_.exportOptions.intoModManager && location.layout != output::Layout::ModFolder)
-        spdlog::warn("Export straight into the mod manager is on, but {}: exported as the package with its zip "
-                     "instead",
-                     session_->install.config.kind == InstallKind::Standalone
-                         ? std::string("there is no mod manager (Standalone)")
-                     : session_->install.config.kind == InstallKind::Vortex
-                         ? "Vortex's staging folder is unknown (set it in Settings, or deploy once in Vortex)"
-                         : std::string("Mod Organizer 2's mods folder is unknown"));
     if (location.layout == output::Layout::GameData)
         spdlog::warn("No Multiplexer Output.zip: the output folder is the game's Data folder");
-    else if (config_.exportOptions.intoModManager && location.layout == output::Layout::ModFolder)
-        spdlog::info("No Multiplexer Output.zip: exported straight into {}'s mods as the mod \"{}\"",
-                     installKindName(session_->install.config.kind), result.runName);
     else if (config_.exportOptions.writeZip) {
         try {
             Exporter::writePackageZip(result, workingFiles());
@@ -2581,22 +2565,17 @@ ExportResult Pipeline::exportOutputs(ProgressSink& progress)
             spdlog::error("Could not write Multiplexer Output.zip: {}", e.what());
         }
     }
-    // The optional Diagnostic Recorder as a zip, beside the package (installing the package never installs it). An
-    // export straight into the mod manager's folder of mods puts it in the output folder instead: always a zip,
-    // never a mod folder there. (The F4SE archive loader is part of the build itself; the Load Monitor is a mod of
+    // The optional Diagnostic Recorder as a zip, beside the package (installing the package never installs it). With
+    // an output folder inside Mod Organizer 2's mods folder it goes to the game folder's "Multiplexer Output"
+    // instead, never a mod folder there. (The F4SE archive loader is part of the build itself; the Load Monitor is a mod of
     // its own and never prepared here.)
     {
         const auto base = result.packageRoot == result.directory ? result.directory.parent_path() : result.packageRoot;
         auto recorderRoot = base;
         if (location.layout == output::Layout::ModFolder) {
             diagnostics::removeRecorderPackage(base);
-            const auto packages = output::locate(session_->install, config_.exportOptions.outputDirectory, false);
-            // The output folder set for packages; when that is itself the mods or Data folder, the default
-            // one in the game folder.
-            recorderRoot = packages.layout == output::Layout::Package ? packages.root
-                           : session_->install.gamePath.empty()
-                               ? std::filesystem::path()
-                               : session_->install.gamePath / "Multiplexer Output";
+            recorderRoot = session_->install.gamePath.empty() ? std::filesystem::path()
+                                                              : session_->install.gamePath / "Multiplexer Output";
         }
         if (!recorderRoot.empty())
             diagnostics::removeRecorderPackage(recorderRoot); // afresh, or gone when it is turned off

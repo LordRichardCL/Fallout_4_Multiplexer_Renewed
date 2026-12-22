@@ -296,11 +296,10 @@ public:
 
     // The folder holding the exports (where Apply to Game records what it changed, for Switch back).
     std::filesystem::path outputRoot() const;
-    // Where exports go (the Output folder setting, or the mod manager's own folder of mods when exporting
-    // straight into it).
+    // Where exports go (the Output folder setting).
     output::Location outputLocation() const;
-    // Where exports are looked for: outputLocation() first, then where the other export choice (package
-    // or straight into the mod manager) puts them, so changing it keeps the previous build.
+    // Where earlier exports are looked for: outputLocation() first, then the mod manager's folder of mods,
+    // where test builds of 0.6 could put them (output::modManagerExports).
     std::vector<output::Location> exportLocations() const;
 
 private:

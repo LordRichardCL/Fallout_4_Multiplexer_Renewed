@@ -502,6 +502,77 @@ private slots:
         for (const auto& f : r.included) // never a mod's file
             QVERIFY2(!f.ends_with(".esp") && !f.ends_with(".esm") && !f.ends_with(".ba2"), f.c_str());
     }
+
+    // Vortex, from export to switched over: Apply to Game puts the zip into the downloads folder and says how to
+    // install it; pressed again it does not copy it twice; once installed only the switch over is left.
+    void vortex_apply_copies_the_zip_then_says_to_install_it()
+    {
+        const auto downloads = root_ / "Vortex" / "downloads" / "fallout4";
+        std::filesystem::create_directories(downloads);
+        // An earlier test installed a build: not installed here.
+        std::filesystem::remove(root_ / "Game" / "Data" / "Dummy_Plugin_01.esp");
+        app_->config().install.kind = fo4mx::InstallKind::Vortex;
+        app_->config().install.vortexDownloads = downloads;
+        QCOMPARE(run(&gui::AppController::runScan), QString());
+        QCOMPARE(run(&gui::AppController::runAnalyse), QString());
+        QCOMPARE(run(&gui::AppController::runCompile), QString());
+        QCOMPARE(run(&gui::AppController::runExport), QString());
+        window_->showPage("Compilation");
+        auto* apply = button(window_.get(), "Apply to Game…");
+        QVERIFY(apply && apply->isEnabled());
+
+        struct Seen {
+            bool copy = false, go = false;
+            QString text, steps, said;
+        };
+        const auto press = [&](bool accept) {
+            Seen seen;
+            Answers answers([&](QWidget* w) {
+                if (auto* box = qobject_cast<QMessageBox*>(w)) {
+                    seen.said += box->text();
+                    box->accept();
+                    return;
+                }
+                if (const QString shots = qEnvironmentVariable("FO4MX_SHOTS"); !shots.isEmpty())
+                    w->grab().save(shots + (accept ? "/apply_copy.png" : "/apply_again.png"));
+                for (auto* l : w->findChildren<QLabel*>())
+                    seen.text += l->text() + "\n";
+                if (auto* steps = w->findChild<QLabel*>("installSteps"))
+                    seen.steps = steps->text();
+                auto* copy = w->findChild<QCheckBox*>("copyZip");
+                seen.copy = copy && copy->isChecked();
+                auto* go = button(w, "Apply");
+                seen.go = go && go->isEnabled();
+                if (accept && seen.go)
+                    go->click();
+                else
+                    w->close();
+            });
+            apply->click();
+            seen.text += answers.stuck.join(" ");
+            return seen;
+        };
+        // 1. Copied, and what to do next, in order.
+        auto seen = press(true);
+        QVERIFY2(seen.copy && seen.go, qPrintable(seen.text));
+        QVERIFY2(seen.steps.contains("1. In Vortex, open the Downloads page and install Multiplexer Output.zip"),
+                 qPrintable(seen.steps));
+        QVERIFY(std::filesystem::exists(downloads / "Multiplexer Output.zip"));
+        for (const char* part : {"not switched over yet", "1. In Vortex, open the Downloads page", "Deploy",
+                                 "4. Close Vortex and press Apply to Game again"})
+            QVERIFY2(seen.said.contains(part), qPrintable(seen.said));
+        // 2. Not installed yet: nothing to copy again and nothing to apply, only the steps.
+        seen = press(false);
+        QVERIFY2(!seen.copy && !seen.go && seen.text.contains("already there"), qPrintable(seen.text));
+        QVERIFY(!seen.steps.isEmpty());
+        // 3. Installed and deployed: only the load order is left.
+        const auto& exported = app_->pipeline()->exportResult();
+        QVERIFY(exported);
+        std::filesystem::copy(exported->directory, app_->pipeline()->session().install.dataPath,
+                              std::filesystem::copy_options::recursive | std::filesystem::copy_options::overwrite_existing);
+        seen = press(false);
+        QVERIFY2(!seen.copy && seen.go && seen.steps.isEmpty() && seen.text.contains("Installed:"), qPrintable(seen.text));
+    }
 };
 
 int main(int argc, char** argv)
