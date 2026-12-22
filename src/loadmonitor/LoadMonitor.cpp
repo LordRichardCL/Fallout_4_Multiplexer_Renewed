@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 3); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 4); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -149,7 +149,8 @@ std::atomic<unsigned> g_looseOpens{0};
 AccessStats g_access;
 NameOnce g_notFound(5000), g_looseNames(5000);
 std::atomic<TrackedFile*> g_lastArchive{nullptr};
-std::atomic<bool> g_inPlay{false}; // a save has loaded and nothing is loading
+std::atomic<bool> g_inPlay{false}; // a save has loaded (or a new game has settled) and nothing is loading
+std::atomic<long long> g_newGameAt{-1}; // when New Game was chosen, while its world loads (-1: not)
 long long elapsedUs(const LARGE_INTEGER& from)
 {
     LARGE_INTEGER t;
@@ -726,6 +727,18 @@ void logAccess()
         " loose files" + (g_looseNames.full() ? " (only the first 5000 are listed)" : ""));
 }
 
+// A new game's world has loaded: from here on the session is play (heartbeat, loading during play), not
+// loading. Once per New Game, from whichever sees it first.
+void newGameSettled(const char* why)
+{
+    if (g_newGameAt.exchange(-1) < 0)
+        return;
+    g_loading.store(false);
+    g_inPlay.store(true);
+    logAccess();
+    milestone("In a new game", std::string("taken as loaded: ") + why + " (F4SE sends no message for this)");
+}
+
 void onMessage(Msg::Message* msg)
 {
     try {
@@ -760,6 +773,7 @@ void onMessage(Msg::Message* msg)
             milestone("Main menu initialising", "F4SE message InputLoaded: input loaded, main menu next" + thread);
             break;
         case Msg::kGameLoaded:
+            g_newGameAt.store(-1);
             g_loading.store(false);
             milestone("Main menu reached", "F4SE message GameLoaded" + thread);
             log("At main menu: " + counts(), true);
@@ -775,9 +789,11 @@ void onMessage(Msg::Message* msg)
             g_inPlay.store(false);
             g_loadingSave.store(false);
             milestone("New game: the engine is loading the world",
-                      "F4SE message NewGame (world loading is inside the engine: not observable in v0.1)" + thread);
+                      "F4SE message NewGame (F4SE sends no message when the world has loaded)" + thread);
+            g_newGameAt.store(now());
             break;
         case Msg::kPreLoadGame: {
+            g_newGameAt.store(-1);
             g_loading.store(true);
             g_inPlay.store(false);
             std::string save;
@@ -817,6 +833,7 @@ void onMessage(Msg::Message* msg)
             break;
         case Msg::kPreSaveGame:
             log("F4SE message PreSaveGame" + thread);
+            newGameSettled("the game is saving"); // a new game that saves is being played
             break;
         case Msg::kPostSaveGame:
             log("F4SE message PostSaveGame" + thread);
@@ -1140,6 +1157,8 @@ DWORD WINAPI watchdog(LPVOID)
     Heartbeat heartbeat;
     PlayLoadDetector playDetector;
     bool playWatching = false;
+    // Calm for two summaries at least: one of them alone can fall between two bursts of reading.
+    NewGameWatch newGame(20000, std::max<long long>(10000, 2 * g_cfg.summaryMs));
     while (!g_stop.load()) {
         Sleep(1000);
         try {
@@ -1203,8 +1222,27 @@ DWORD WINAPI watchdog(LPVOID)
             } else {
                 playWatching = false;
             }
+            // A new game: loaded once its reading has calmed down and the window answers.
+            if (const long long since = g_newGameAt.load(); since >= 0) {
+                newGame.start(since);
+                if (!g_cfg.trackReads)
+                    newGame.window(t, t - s.lastActivity < 2000 ? ~0ull : 0);
+                if (newGame.settled(t)) {
+                    const HWND w = heartbeatWindow();
+                    if (w && !IsHungAppWindow(w)) {
+                        newGameSettled("the game has stopped reading much and its window answers");
+                        reportedFor = -1;
+                    }
+                }
+            }
             if (g_cfg.trackReads && g_loading.load() && t - lastSummary >= g_cfg.summaryMs) {
-                const std::string line = intervalLine(g_files.takeInterval(), (t - lastSummary + 500) / 1000);
+                const auto interval = g_files.takeInterval();
+                std::uint64_t loaded = 0;
+                for (const auto& [file, bytes] : interval)
+                    if (file->kind == FileKind::Plugin || file->kind == FileKind::Archive)
+                        loaded += bytes;
+                newGame.window(t, loaded);
+                const std::string line = intervalLine(interval, (t - lastSummary + 500) / 1000);
                 lastSummary = t;
                 if (!line.empty())
                     log(line);

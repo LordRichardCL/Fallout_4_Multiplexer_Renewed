@@ -216,7 +216,7 @@ const StringTables* Session::stringTables(PluginIndex plugin)
     return raw;
 }
 
-std::vector<uint8_t> Session::readAsset(std::string_view normalizedPath, size_t maxBytes)
+std::vector<uint8_t> Session::readAsset(std::string_view normalizedPath, size_t maxBytes) const
 {
     if (auto e = assets.find(normalizedPath))
         return assets.read(*e, e->sources.size() - 1, vfs, maxBytes);

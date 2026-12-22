@@ -77,6 +77,7 @@ struct LoadMonitorReading {
     struct Silence {
         double at = 0;          // when the first note about it was written
         long long ms = 0;       // how long it lasted (or had lasted at its last note)
+        long long notedMs = 0;  // how long it had lasted at that first note (so it began at `at` less this)
         bool ended = false;     // activity seen again
         std::string stage, lastObserved, lastPlugin, lastArchive;
         std::string verdict;    // the plain reading of the thread samples
@@ -128,6 +129,7 @@ struct LoadMonitorReading {
     struct Hang {
         double at = 0;
         long long ms = 0;
+        long long notedMs = 0; // as for a silence
         bool ended = false;
         std::string stage, lastObserved, verdict;
     };

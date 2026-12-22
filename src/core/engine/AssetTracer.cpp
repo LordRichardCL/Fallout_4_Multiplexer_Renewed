@@ -84,6 +84,7 @@ AssetTrace AssetTracer::trace(Session& session, const CompiledOutput& compiled, 
         compiledNames.insert(session.plugins[pi].key);
 
     std::unordered_map<std::string, std::vector<Child>> children; // parsed meshes/materials
+    std::set<std::string> unreadable; // could not be read this time (in use, say): not kept in the build cache
 
     auto locate = [&](TracedAsset& a) {
         const AssetEntry* e = session.assets.find(a.path);
@@ -141,6 +142,7 @@ AssetTrace AssetTracer::trace(Session& session, const CompiledOutput& compiled, 
             }
         } catch (const std::exception& e) {
             spdlog::debug("Cannot inspect {}: {}", path, e.what());
+            unreadable.insert(path);
         }
         return children.emplace(path, std::move(list)).first->second;
     };
@@ -223,6 +225,8 @@ AssetTrace AssetTracer::trace(Session& session, const CompiledOutput& compiled, 
             read++;
             if (session.cache && keys[i]) {
                 session.cache->assets.misses++;
+                if (unreadable.count(list[i]))
+                    continue;
                 storeKeys.push_back(keys[i]);
                 storeBlobs.push_back(encodeChildren(found));
             }

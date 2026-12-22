@@ -13,6 +13,8 @@ std::filesystem::path fallout4DocumentsDir();
 std::filesystem::path fallout4LocalAppDataDir();
 // "%LOCALAPPDATA%" or empty.
 std::filesystem::path localAppDataDir();
+// An environment variable as UTF-8 (std::getenv gives the ANSI code page on Windows); empty when not set.
+std::string environmentText(const char* name);
 // Install path from the registry (Steam / GOG), if any.
 std::optional<std::filesystem::path> detectGamePath();
 // File version of Fallout4.exe ("1.10.163.0"), or a best guess.

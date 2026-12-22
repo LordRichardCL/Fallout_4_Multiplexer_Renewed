@@ -28,7 +28,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.3";
+constexpr const char* kMonitorVersionText = "0.9.4";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -1181,6 +1181,17 @@ inline SourceNames parseSourceNames(std::string_view text)
     return out;
 }
 
+// Where a plugin's name ends in "X (1).esp (1.0 MB ...)": after the first ".esp", ".esm" or ".esl" (0: none).
+inline std::size_t nameEnd(const std::string& text)
+{
+    const std::string l = lowerAscii(text);
+    std::size_t end = 0;
+    for (const char* ext : {".esp", ".esm", ".esl"})
+        if (const std::size_t at = l.find(ext); at != std::string::npos && (end == 0 || at + 4 < end))
+            end = at + 4;
+    return end;
+}
+
 // The plugin named in an observed item ("Reading X.esp (...)", "Opened plugin X.esp"), or empty.
 inline std::string observedPluginName(const std::string& observed)
 {
@@ -1189,7 +1200,9 @@ inline std::string observedPluginName(const std::string& observed)
         if (observed.compare(0, p.size(), p) != 0)
             continue;
         std::string name = observed.substr(p.size());
-        if (const std::size_t sp = name.find(" ("); sp != std::string::npos)
+        // Without what follows it (" (1.0 MB of 2.0 MB read so far)"), not cut at a bracket of its own
+        // ("Patch (1).esp").
+        if (const std::size_t sp = lowerAscii(name).find(" (", nameEnd(name)); sp != std::string::npos)
             name.resize(sp);
         const std::string l = lowerAscii(name);
         if (l.size() > 4 && (l.compare(l.size() - 4, 4, ".esp") == 0 || l.compare(l.size() - 4, 4, ".esm") == 0 ||
@@ -1427,6 +1440,38 @@ private:
     bool active_ = false;
     long long lastEnd_ = 0;
     Burst cur_;
+};
+
+// When a new game has loaded. F4SE says when New Game was chosen, never when its world is there, so it is taken
+// as loaded once at least `minMs` have passed and the game has read little (under `quietBytes` a window) for
+// `quietMs`. The caller also asks that the window answers.
+class NewGameWatch {
+public:
+    explicit NewGameWatch(long long minMs = 20000, long long quietMs = 10000, std::uint64_t quietBytes = 4ull << 20)
+        : minMs_(minMs), quietMs_(quietMs), quietBytes_(quietBytes)
+    {
+    }
+    // New Game was chosen at `at` (the same one again: nothing changes).
+    void start(long long at)
+    {
+        if (at != startedAt_)
+            startedAt_ = busyAt_ = at;
+    }
+    // One window of reading ended at `now`.
+    void window(long long now, std::uint64_t bytes)
+    {
+        if (bytes >= quietBytes_)
+            busyAt_ = now;
+    }
+    bool settled(long long now) const
+    {
+        return startedAt_ >= 0 && now - startedAt_ >= minMs_ && now - busyAt_ >= quietMs_;
+    }
+
+private:
+    long long minMs_, quietMs_;
+    std::uint64_t quietBytes_;
+    long long startedAt_ = -1, busyAt_ = -1;
 };
 
 // "Loading during play: 12 s, 340.0 MB read (from +812.0 s); most from A.ba2 300.0 MB, B.esp 2.0 MB".

@@ -69,18 +69,20 @@ CompilationResult makeCompilationResult(const Session& session, const CompiledOu
                 ++warnings;
         }
         if (errors)
-            r.errors.push_back(std::to_string(errors) + " compilation error(s) (see the Compilation Report)");
+            r.errors.push_back(tidyPlurals(std::to_string(errors) + " compilation error(s) (see the Compilation Report)"));
         if (warnings)
-            r.warnings.push_back(std::to_string(warnings) + " compilation warning(s) (see the Compilation Report)");
+            r.warnings.push_back(
+                tidyPlurals(std::to_string(warnings) + " compilation warning(s) (see the Compilation Report)"));
     } else {
         r.errors.push_back("nothing was compiled");
     }
     if (validation) {
         if (validation->errors)
-            r.errors.push_back(std::to_string(validation->errors) + " validation error(s) (see the Validation Report)");
+            r.errors.push_back(
+                tidyPlurals(std::to_string(validation->errors) + " validation error(s) (see the Validation Report)"));
         if (validation->warnings)
-            r.warnings.push_back(std::to_string(validation->warnings) +
-                                 " validation warning(s) (see the Validation Report)");
+            r.warnings.push_back(tidyPlurals(std::to_string(validation->warnings) +
+                                             " validation warning(s) (see the Validation Report)"));
     }
     if (exported) {
         r.outputPlugins = exported->pluginFiles;

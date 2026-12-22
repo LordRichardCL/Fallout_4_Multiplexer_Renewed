@@ -833,7 +833,7 @@ int cmdCrashSearch(const Args& a)
             return 1;
         }
     } else if (step == "crashed" || step == "no-crash") {
-        if (!search.active() || search.found()) {
+        if (!search.active() || search.finished()) {
             std::fprintf(stderr, "No crash search to record a session for: start one first.\n");
             return 1;
         }

@@ -48,8 +48,12 @@ void nextHalf(CrashBisect& b, const PluginDependents& dependents)
 {
     b.off.clear();
     const size_t n = b.candidates.size();
-    if (n < 2)
+    if (b.finished() || n == 0)
         return;
+    if (n == 1) { // every session crashed so far: is it really this one?
+        b.off = b.candidates;
+        return;
+    }
     // The first half; if what needs it takes every candidate with it, the second half; if that too, half of
     // them without their dependents (the text then lists those to switch off as well).
     const std::vector<std::string> first(b.candidates.begin(), b.candidates.begin() + static_cast<long>(n / 2));
@@ -81,7 +85,7 @@ CrashBisect startCrashBisect(const std::vector<std::string>& suspects, const Plu
 
 void recordCrashBisect(CrashBisect& b, bool crashed, const PluginDependents& dependents)
 {
-    if (b.candidates.size() < 2)
+    if (!b.active() || b.finished())
         return;
     ++b.round;
     std::set<std::string> offKeys;
@@ -92,6 +96,12 @@ void recordCrashBisect(CrashBisect& b, bool crashed, const PluginDependents& dep
         (offKeys.count(toLower(c)) ? off : on).push_back(c);
     b.history.push_back("Session " + std::to_string(b.round) + ": " + std::to_string(b.off.size()) +
                         " switched off, " + (crashed ? "still crashed" : "no crash") + ".");
+    b.cleared = b.cleared || !crashed;
+    if (crashed && b.candidates.size() == 1) { // the last one off, and still a crash
+        b.ruledOut = true;
+        b.off.clear();
+        return;
+    }
     // Still crashing without the half switched off: it is in the half left on. Otherwise in the half switched off.
     auto next = crashed ? on : off;
     if (next.empty()) { // every candidate was on (or off): this session tells nothing; keep them
@@ -121,11 +131,24 @@ std::string formatCrashBisect(const CrashBisect& b, const PluginDependents& depe
                "update, replace or remove this plugin (and check its requirements and load order position).\n";
         return out;
     }
-    int sessions = 0;
+    if (b.ruledOut) {
+        out += "None of the suspects: the game crashed with each of them switched off in turn, so the crash comes "
+               "from something that was not on the list. Switch everything back on. Read Crash Log (Diagnostics) names "
+               "what the crash happened in; look also at F4SE plugins (DLLs), the save and the graphics driver, or "
+               "start a new search with more plugins on the list.\n";
+        return out;
+    }
+    if (b.candidates.size() == 1) {
+        out += "One suspect left: " + b.candidates[0] + ". Every session crashed so far, so it is not certain yet: one "
+               "more session, with it switched off.\n\n";
+    }
+    int sessions = b.candidates.size() == 1 ? 1 : 0;
     for (size_t v = 1; v < b.candidates.size(); v *= 2)
         ++sessions;
-    out += std::to_string(b.candidates.size()) + " plugins still suspected (about " + std::to_string(sessions) +
-           (sessions == 1 ? " more session" : " more sessions") + ").\n\nFor the next session, switch these off in your mod manager (" +
+    if (b.candidates.size() > 1)
+        out += std::to_string(b.candidates.size()) + " plugins still suspected (about " + std::to_string(sessions) +
+               (sessions == 1 ? " more session" : " more sessions") + ").\n\n";
+    out += "For the next session, switch these off in your mod manager (" +
            std::to_string(crashBisectSwitchOff(b, dependents).size()) + "):\n";
     for (const auto& p : b.off)
         out += "  " + p + "\n";
@@ -179,6 +202,10 @@ CrashBisect readCrashBisect(const fs::path& file)
             b.off.push_back(value);
         else if (key == "history")
             b.history.push_back(value);
+        else if (key == "cleared")
+            b.cleared = value == "1";
+        else if (key == "ruled out")
+            b.ruledOut = value == "1";
     }
     return b;
 }
@@ -192,7 +219,8 @@ void writeCrashBisect(const fs::path& file, const CrashBisect& b)
     }
     fs::create_directories(file.parent_path(), ec);
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
-    out << "# Fallout 4 Multiplexer Renewed crash search\nround\t" << b.round << "\n";
+    out << "# Fallout 4 Multiplexer Renewed crash search\nround\t" << b.round << "\ncleared\t" << (b.cleared ? 1 : 0)
+        << "\nruled out\t" << (b.ruledOut ? 1 : 0) << "\n";
     for (const auto& c : b.candidates)
         out << "candidate\t" << c << "\n";
     for (const auto& c : b.off)

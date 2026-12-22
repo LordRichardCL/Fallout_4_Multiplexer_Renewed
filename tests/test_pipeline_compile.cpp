@@ -387,6 +387,33 @@ TEST(archive_priority_change_is_reported)
         CHECK_EQ(std::filesystem::file_size(copy), uintmax_t(64));
         CHECK(std::filesystem::exists(out.directory / "Multiplexer_ArchiveWinners.tsv"));
         CHECK_EQ(Exporter::archiveWinnerCopies(out.directory).size(), size_t(1));
+        // An updated archive the build holds a copy from needs a build; any other archive does not.
+        const auto files = readCopiedFiles(out.directory);
+        CHECK(files.size() == 1 && files[0].source == "meshes\\moda\\gun.nif" && files[0].archive == "ModA - Main.ba2");
+        auto check = [&](const char* archive) {
+            ChangeReport r;
+            r.status = BuildStatus::ChangesDetected;
+            r.items.push_back({"Archive", "Updated", archive, "", false});
+            addCopiedChanges(r, out.directory, {});
+            CHECK_EQ(r.items[0].affectsBuild, r.status == BuildStatus::RequiresRebuild);
+            return r.status;
+        };
+        CHECK(check("moda - main.ba2") == BuildStatus::RequiresRebuild);
+        CHECK(check("ModE - Main.ba2") == BuildStatus::ChangesDetected);
+        // A list of an older build does not say where its files came from: left out, not guessed.
+        writeFile(root / "older" / "Multiplexer_Voices.tsv", "# v1\n#output_file\tsource_file\na.fuz\tb.fuz\n");
+        CHECK(readCopiedFiles(root / "older").empty());
+        // Voices copied from an archive: a loose file a mod adds over one makes the copy out of date.
+        writeFile(root / "voices" / "Multiplexer_Voices.tsv",
+                  "sound\\voice\\out.esp\\m\\1.fuz\tsound\\voice\\a.esp\\m\\2.fuz\tA - Main.ba2\n");
+        VirtualFileSystem vfs;
+        FileSourceRoot mod;
+        mod.name = "New Voices";
+        const auto at = vfs.addRoot(mod);
+        CHECK(changedLooseSources(root / "voices", vfs).empty());
+        vfs.addFile(at, "Sound\\Voice\\A.esp\\M\\2.fuz", 10);
+        const auto over = changedLooseSources(root / "voices", vfs);
+        CHECK(over.size() == 1 && over[0].mod == "New Voices" && over[0].files == 1);
     }
     cfg.archiveWinnerCopies = false;
     {

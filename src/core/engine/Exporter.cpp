@@ -6,6 +6,7 @@
 #include "engine/PluginIni.hpp"
 
 #include "engine/ParallelFor.hpp"
+#include "engine/PrevisCheck.hpp"
 #include "engine/ValidationEngine.hpp"
 #include "esp/PluginFile.hpp"
 #include "esp/PluginWriter.hpp"
@@ -73,6 +74,19 @@ struct CopyJob {
     uint64_t hash = 0; // of the content, when asked for
     std::string error; // empty when copied
 };
+
+// The archive a copy's original (the winning version) is in, for the lists beside the outputs; empty: a loose file.
+std::string archiveOf(const AssetIndex& idx, const AssetEntry& e)
+{
+    const auto& w = e.winner();
+    return w.archive == kLooseFile ? std::string() : idx.archives[w.archive].name;
+}
+
+std::string archiveOf(const AssetIndex& idx, const std::string& path)
+{
+    const auto* e = idx.find(path);
+    return e && !e->sources.empty() ? archiveOf(idx, *e) : std::string();
+}
 
 // Reads and writes the copies in parallel (thousands of them, mostly from archives: one at a time took
 // minutes). An unchanged file is left as it is.
@@ -555,7 +569,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
             for (std::string line; std::getline(in, line);)
                 if (!line.empty() && line[0] != '#')
                     prev.insert(line.substr(0, line.find('\t')));
-            manifests[rel.manifest] = "# Fallout 4 Multiplexer Renewed relocated files v1\n#output_file\tsource_file\n";
+            manifests[rel.manifest] = "# Fallout 4 Multiplexer Renewed relocated files v1\n#output_file\tsource_file\tarchive\n";
         }
     {
         std::map<std::tuple<Signature, std::string, uint32_t>, const FormMapping*> moved; // (type, plugin, id)
@@ -623,7 +637,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
             }
             ++*d.counter;
             currentCopies[d.manifest].insert(d.dest);
-            manifests[d.manifest] += d.dest + "\t" + *d.path + "\n";
+            manifests[d.manifest] += d.dest + "\t" + *d.path + "\t" + archiveOf(idx, *jobs[k].entry) + "\n";
         }
     }
     // LOD billboards (textures\terrain\lodgen\<plugin>\), named by the base record's FormID: copied under
@@ -638,7 +652,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
             for (std::string line; std::getline(in, line);)
                 if (!line.empty() && line[0] != '#')
                     prev.insert(line.substr(0, line.find('\t')));
-            manifests[kManifest] = "# Fallout 4 Multiplexer Renewed relocated files v1\n#output_file\tsource_file\n";
+            manifests[kManifest] = "# Fallout 4 Multiplexer Renewed relocated files v1\n#output_file\tsource_file\tarchive\n";
         }
         std::map<std::pair<std::string, uint32_t>, const FormMapping*> byId; // (plugin, object id)
         for (const auto& m : c.mappings)
@@ -676,7 +690,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
                     writeBinary(target, bytes);
                 ++r.lodBillboardFiles;
                 currentCopies[kManifest].insert(dest);
-                manifests[kManifest] += dest + "\t" + path + "\n";
+                manifests[kManifest] += dest + "\t" + path + "\t" + archiveOf(idx, e) + "\n";
             } catch (const std::exception& ex) {
                 spdlog::error("Could not copy {}: {}", path, ex.what());
             }
@@ -762,7 +776,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
         const auto previous = looseCopies(r.directory, "Multiplexer_Previs.tsv");
         std::set<std::string> current;
         std::string manifest = "# Fallout 4 Multiplexer Renewed translated previs files v1\n"
-                               "#file\tcontent_hash\tcell\tsource\tread_in\twritten_for\tformids\tchanged\n";
+                               "#file\tcontent_hash\tcell\tsource\tread_in\twritten_for\tformids\tchanged\tarchive\n";
         for (const auto& pf : c.previsFiles) {
             std::string relFs = pf.path;
             std::replace(relFs.begin(), relFs.end(), '\\', '/');
@@ -776,7 +790,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
                           static_cast<unsigned long long>(fnv1a64(pf.bytes.data(), pf.bytes.size())));
             manifest += pf.path + "\t" + hash + "\t" + session.loadOrderFormId(pf.cell) + "\t" + pf.source + "\t" +
                         pf.numbering + "\t" + pf.output + "\t" + std::to_string(pf.formIds) + "\t" +
-                        std::to_string(pf.changed) + "\n";
+                        std::to_string(pf.changed) + "\t" + archiveOf(session.assets, pf.path) + "\n";
             current.insert(pf.path);
             ++r.previsFiles;
         }
@@ -803,20 +817,36 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
         const auto previous = looseCopies(r.directory, "Multiplexer_Precombined.tsv");
         std::set<std::string> current;
         std::string manifest = "# Fallout 4 Multiplexer Renewed moved precombined cells v1\n"
-                               "#file\tcontent_hash\tcell\tsource_file\tsource\toutput\tkind\n";
-        for (const auto& pf : c.precombinedFiles) {
-            std::string relFs = pf.path;
-            std::replace(relFs.begin(), relFs.end(), '\\', '/');
-            const auto dest = r.directory / utf8ToPath(relFs);
-            std::error_code ec;
-            fs::create_directories(dest.parent_path(), ec);
-            if (!sameContent(dest, pf.bytes))
-                writeBinary(dest, pf.bytes);
+                               "#file\tcontent_hash\tcell\tsource_file\tsource\toutput\tkind\tarchive\n";
+        // Made again from their originals, in parallel: a cell can have hundreds of meshes.
+        std::vector<uint64_t> hashes(c.precombinedFiles.size(), 0);
+        std::vector<std::string> problems(c.precombinedFiles.size());
+        parallelFor(c.precombinedFiles.size(), [&](size_t i) {
+            const auto& pf = c.precombinedFiles[i];
+            try {
+                const auto bytes = precombinedCopyBytes(session, pf);
+                std::string relFs = pf.path;
+                std::replace(relFs.begin(), relFs.end(), '\\', '/');
+                const auto dest = r.directory / utf8ToPath(relFs);
+                std::error_code ec;
+                fs::create_directories(dest.parent_path(), ec);
+                if (!sameContent(dest, bytes))
+                    writeBinary(dest, bytes);
+                hashes[i] = fnv1a64(bytes.data(), bytes.size());
+            } catch (const std::exception& ex) {
+                problems[i] = ex.what();
+            }
+        });
+        for (const auto& problem : problems) // a cell without its meshes would be empty in the game
+            if (!problem.empty())
+                throw std::runtime_error(problem);
+        for (size_t i = 0; i < c.precombinedFiles.size(); ++i) {
+            const auto& pf = c.precombinedFiles[i];
             char hash[24];
-            std::snprintf(hash, sizeof(hash), "%016llx",
-                          static_cast<unsigned long long>(fnv1a64(pf.bytes.data(), pf.bytes.size())));
+            std::snprintf(hash, sizeof(hash), "%016llx", static_cast<unsigned long long>(hashes[i]));
             manifest += pf.path + "\t" + hash + "\t" + session.loadOrderFormId(pf.cell) + "\t" + pf.sourcePath +
-                        "\t" + pf.source + "\t" + pf.output + "\t" + pf.kind + "\n";
+                        "\t" + pf.source + "\t" + pf.output + "\t" + pf.kind + "\t" +
+                        archiveOf(session.assets, pf.sourcePath) + "\n";
             current.insert(pf.path);
             ++r.precombinedFiles;
         }

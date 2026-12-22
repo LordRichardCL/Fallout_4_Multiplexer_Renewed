@@ -11,6 +11,7 @@
 #include "MainWindow.hpp"
 #include "TestSessionState.hpp"
 #include "diagnostics/CrashBisect.hpp"
+#include "engine/BuildHistory.hpp"
 #include "engine/MovedCells.hpp"
 #include "engine/SupportBundle.hpp"
 #include "pages/CompilationPage.hpp"
@@ -342,6 +343,25 @@ private slots:
         QVERIFY2(moved.find("[looked right] coc BigHall") != std::string::npos, moved.c_str());
         QVERIFY2(moved.find("[HAD A PROBLEM] (no name) 000F2B") != std::string::npos, moved.c_str());
         std::filesystem::remove(listFile);
+
+        // A newer build: this one's Apply can still be switched back, but says nothing about the new one.
+        QVERIFY(app_->appliedTestBuild());
+        const auto historyFile = fo4mx::Pipeline::buildHistoryFile(app_->config());
+        const auto history = readAll(historyFile);
+        fo4mx::BuildHistoryEntry newer;
+        newer.time = std::time(nullptr) + 60;
+        newer.outcome = "exported";
+        fo4mx::build_history::append(historyFile, newer);
+        const auto testing = QSettings().value("testSession/build");
+        app_->syncTestBuild();
+        QVERIFY(app_->canSwitchBack());
+        QVERIFY(!app_->appliedTestBuild());
+        QVERIFY(!gui::test_session::facts(app_->appliedTestBuild()).applied);
+        QVERIFY(!gui::test_session::done("ready"));
+        comp->refresh();
+        QCOMPARE(button(comp, "Ready to Test?")->objectName(), QString("Primary"));
+        writeFile(historyFile, history);
+        QSettings().setValue("testSession/build", testing);
 
         button(comp, "Switch Back…")->click();
         QVERIFY2(!app_->canSwitchBack(), qPrintable(said.join("\n")));

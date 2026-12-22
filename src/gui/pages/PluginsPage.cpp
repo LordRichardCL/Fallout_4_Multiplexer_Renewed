@@ -34,6 +34,7 @@
 #include <QVBoxLayout>
 
 #include <algorithm>
+#include <functional>
 
 namespace gui {
 
@@ -625,13 +626,22 @@ void PluginsPage::chooseSwitch(bool on)
             note->setText(QString("%1 ticked: frees %2 full and %3 light plugin slots. ").arg(names.size()).arg(full).arg(light) +
                           app_->newestSaveNote(names));
     };
+    // Several boxes can change at once (Select All, one that takes others along): the text follows once, after them.
+    int changing = 0;
+    auto change = [&](const std::function<void()>& boxes) {
+        ++changing;
+        boxes();
+        if (--changing == 0)
+            update();
+    };
     // One that is needed by another goes off only with it.
     for (auto& r : rows)
         connect(r.box, &QCheckBox::toggled, &dlg, [&, name = r.name, together = r.together](bool checked) {
-            for (auto& other : rows)
-                if (checked ? together.contains(other.name) : other.together.contains(name))
-                    other.box->setChecked(checked);
-            update();
+            change([&] {
+                for (auto& other : rows)
+                    if (checked ? together.contains(other.name) : other.together.contains(name))
+                        other.box->setChecked(checked);
+            });
         });
     for (auto& r : rows) // the plugin selected in the table, with what goes along
         if (r.box->isChecked())
@@ -639,8 +649,10 @@ void PluginsPage::chooseSwitch(bool on)
                 if (r.together.contains(other.name))
                     other.box->setChecked(true);
     connect(all, &QPushButton::clicked, &dlg, [&] {
-        for (auto& r : rows)
-            r.box->setChecked(true);
+        change([&] {
+            for (auto& r : rows)
+                r.box->setChecked(true);
+        });
     });
     connect(copy, &QPushButton::clicked, &dlg, [&] { QApplication::clipboard()->setText(ticked().join("\n")); });
     connect(cancel, &QPushButton::clicked, &dlg, &QDialog::reject);

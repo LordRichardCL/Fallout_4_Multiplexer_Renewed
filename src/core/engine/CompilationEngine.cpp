@@ -430,7 +430,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         }
     }
     auto addIssue = [&](Severity s, std::string cat, std::string msg, FormKey k = {}, std::string plugin = {}) {
-        out.issues.push_back({s, std::move(cat), std::move(msg), k, std::move(plugin)});
+        out.issues.push_back({s, std::move(cat), tidyPlurals(std::move(msg)), k, std::move(plugin)});
     };
     auto placeFrom = [&](EmittedRecord& e, const RecordInstance& r) { placeFromImpl(session, e, r); };
     if (out.compiledPlugins.empty() && !options.buildPatch) {
@@ -3134,11 +3134,16 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     size_t meshes = 0, previs = 0;
                     for (const auto& f : files)
                         (f.kind == "previs" ? previs : meshes) += 1;
+                    const std::string newId = formatFormId(e.objectId & 0xFFFFFFu).substr(2);
                     addIssue(Severity::Info, "Precombined Cell Moved",
                              session.formLabel(e.key) + " is a new cell with precombine or previs data: " +
-                                 std::to_string(meshes) + " precombined mesh file(s)" +
-                                 (previs ? " and its previs file" : "") + " copied to " + out.outputName(e.output) +
-                                 "'s folders under its new FormID " + formatFormId(e.objectId & 0xFFFFFFu).substr(2) +
+                                 (files.empty()
+                                      ? "it names no precombined mesh and has no previs file, so there is nothing to "
+                                        "copy; it compiles into " + out.outputName(e.output) + " as " + newId
+                                      : (meshes ? std::to_string(meshes) + " precombined mesh file(s)" : std::string()) +
+                                            (meshes && previs ? " and " : "") + (previs ? "its previs file" : "") +
+                                            " copied to " + out.outputName(e.output) + "'s folders under its new FormID " +
+                                            newId) +
                                  " (Move precombined new cells is on). Walk through it in game.",
                              e.key, session.pluginName(e.key.origin));
                     for (auto& f : files)

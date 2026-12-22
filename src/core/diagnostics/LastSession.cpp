@@ -13,6 +13,8 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <ctime>
 #include <fstream>
 #include <iterator>
@@ -104,6 +106,21 @@ long long papyrusStart(const fs::path& log)
 
 } // namespace
 
+long long f4seStartTime(std::string_view text)
+{
+    constexpr std::string_view kLine = "runtime: initialize (version = ";
+    const size_t at = text.substr(0, 4096).find(kLine);
+    if (at == std::string_view::npos)
+        return -1;
+    const std::string rest(text.substr(at + kLine.size(), 80));
+    char version[24], runtime[16], time[24];
+    if (std::sscanf(rest.c_str(), "%23s %15s %23[0-9A-Fa-f]", version, runtime, time) != 3 || std::strlen(time) != 16)
+        return -1;
+    // 100 ns steps since 1601; Unix time starts 11,644,473,600 seconds later.
+    const auto started = static_cast<long long>(std::strtoull(time, nullptr, 16) / 10000000ull) - 11644473600ll;
+    return started > 0 ? started : -1;
+}
+
 std::filesystem::path defaultSessionHistoryFile()
 {
     return platform::applicationDataDir() / "Multiplexer Session History.tsv";
@@ -139,6 +156,10 @@ std::vector<SessionSnapshot> readSessionHistory(const fs::path& file)
         for (auto& x : split(f[8], '|'))
             if (!x.empty())
                 s.unboundScripts.push_back(x);
+        if (f.size() >= 11) {
+            s.papyrusRead = f[9] != "0";
+            s.monitorRead = f[10] != "0";
+        }
         out.push_back(std::move(s));
     }
     return out;
@@ -158,13 +179,14 @@ void recordSession(const fs::path& file, const SessionSnapshot& snap)
     fs::create_directories(file.parent_path(), ec);
     std::ofstream out(file, std::ios::binary | std::ios::trunc);
     out << "# start\tcrashed\tpapyrus errors\tpapyrus MB\tmain menu s\thangs\trefused saves\tF4SE plugins not loaded\t"
-           "scripts calling missing functions\n";
+           "scripts calling missing functions\tpapyrus log read\tload monitor log read\n";
     for (const auto& s : all) {
         char menu[32];
         std::snprintf(menu, sizeof menu, "%.1f", s.mainMenuSeconds);
         out << s.start << '\t' << (s.crashed ? 1 : 0) << '\t' << s.papyrusErrors << '\t' << s.papyrusMb << '\t' << menu
             << '\t' << s.hangs << '\t' << s.refusedSaves << '\t' << join(s.failedPlugins, "|") << '\t'
-            << join(s.unboundScripts, "|") << '\n';
+            << join(s.unboundScripts, "|") << '\t' << (s.papyrusRead ? 1 : 0) << '\t' << (s.monitorRead ? 1 : 0)
+            << '\n';
     }
 }
 
@@ -189,8 +211,12 @@ std::vector<std::string> compareSessions(const SessionSnapshot& a, const Session
         out.push_back(b.crashed ? std::string("This one crashed; the one before did not.")
                                 : std::string("This one did not crash; the one before did."));
     diff(a.failedPlugins, b.failedPlugins, "F4SE now loads: ", "F4SE no longer loads: ");
-    diff(a.unboundScripts, b.unboundScripts, "No longer calling missing functions: ", "Now calling missing functions: ");
-    if (a.papyrusErrors != b.papyrusErrors && (a.papyrusErrors || b.papyrusErrors))
+    // A log that was not written in both sessions (Papyrus logging or the Load Monitor off) compares nothing.
+    const bool papyrus = a.papyrusRead && b.papyrusRead, monitor = a.monitorRead && b.monitorRead;
+    if (papyrus)
+        diff(a.unboundScripts, b.unboundScripts, "No longer calling missing functions: ",
+             "Now calling missing functions: ");
+    if (papyrus && a.papyrusErrors != b.papyrusErrors && (a.papyrusErrors || b.papyrusErrors))
         out.push_back("Papyrus errors: " + std::to_string(a.papyrusErrors) + " -> " + std::to_string(b.papyrusErrors) +
                       " (log " + std::to_string(a.papyrusMb) + " -> " + std::to_string(b.papyrusMb) + " MB).");
     if (a.mainMenuSeconds >= 0 && b.mainMenuSeconds >= 0 && std::abs(a.mainMenuSeconds - b.mainMenuSeconds) >= 5) {
@@ -198,9 +224,9 @@ std::vector<std::string> compareSessions(const SessionSnapshot& a, const Session
         std::snprintf(buf, sizeof buf, "Time to the main menu: %.0f s -> %.0f s.", a.mainMenuSeconds, b.mainMenuSeconds);
         out.push_back(buf);
     }
-    if (a.hangs != b.hangs)
+    if (monitor && a.hangs != b.hangs)
         out.push_back("Hangs: " + std::to_string(a.hangs) + " -> " + std::to_string(b.hangs) + ".");
-    if (a.refusedSaves != b.refusedSaves)
+    if (monitor && a.refusedSaves != b.refusedSaves)
         out.push_back("Refused save loads: " + std::to_string(a.refusedSaves) + " -> " + std::to_string(b.refusedSaves) +
                       ".");
     return out;
@@ -274,19 +300,34 @@ LastSessionFiles defaultLastSessionFiles()
 
 std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner& scriptOwner)
 {
-    // When the session started: the Papyrus log's first line, else the Load Monitor's "Started:" line, else
-    // f4se.log's time (rewritten at every start, its last write is during the session).
+    // When the session started: f4se.log's first line (it is rewritten at every start), else the Papyrus log's
+    // first line, else the Load Monitor's "Started:" line.
     const long long f4seTime = fileTime(files.f4seLog);
+    const std::string f4seText = f4seTime >= 0 ? slurp(files.f4seLog) : std::string();
+    const long long f4seUnix = f4seStartTime(f4seText);
+    const long long f4seStart = f4seUnix >= 0 ? localSeconds(static_cast<std::time_t>(f4seUnix)) : -1;
     const long long papyrusTime = fileTime(files.papyrusLog);
     LoadMonitorReading lm;
     const long long lmTime = fileTime(files.loadMonitorLog);
     if (lmTime >= 0)
         lm = readLoadMonitorFile(files.loadMonitorLog);
-    long long start = papyrusTime >= 0 ? papyrusStart(files.papyrusLog) : -1;
+    const long long papyrusBegan = papyrusTime >= 0 ? papyrusStart(files.papyrusLog) : -1;
+    long long start = f4seStart;
+    bool startKnown = true;
+    // The Papyrus log begins minutes after the game at most; one begun much later is of a game started since
+    // without F4SE.
+    if (papyrusBegan > start + 3600 && start >= 0)
+        start = papyrusBegan;
+    // f4se.log says nothing: the Papyrus log's start, unless that log was not written any more by then (logging
+    // turned off since, so it is an earlier session's).
+    if (start < 0 && (f4seTime < 0 || papyrusTime >= f4seTime - 1800))
+        start = papyrusBegan;
     if (start < 0 && lmTime >= 0)
         start = parseStamp(lm.started);
-    if (start < 0 && f4seTime >= 0)
+    if (start < 0 && f4seTime >= 0) {
         start = f4seTime - 6 * 3600; // no start written: logs up to six hours before f4se.log's last write
+        startKnown = false;
+    }
     // A log of this session is written after its start (a minute's slack for clocks and file systems).
     auto inSession = [&](long long t) { return t >= 0 && (start < 0 || t >= start - 60); };
 
@@ -294,7 +335,10 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
     std::vector<std::string> readWith;
     auto finding = [&](const std::string& text) { findings += "- " + text + "\n"; };
 
-    if (start >= 0)
+    if (start >= 0 && !startKnown)
+        head = "The last game session was around " + stampText(f4seTime) + " (f4se.log's time; no log says when it "
+               "started).\n";
+    else if (start >= 0)
         head = "The last game session started " + stampText(start) + ".\n";
     else
         head = "No log says when the last game session started (f4se.log and Papyrus.0.log were not found).\n";
@@ -310,6 +354,7 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
     std::string ending;
     SessionSnapshot snap;
     snap.start = start;
+    snap.papyrusRead = snap.monitorRead = false; // until this session's logs are read
     snap.crashed = crashed;
     std::string crashModule;
     if (crashed) {
@@ -360,6 +405,7 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
 
     // ---- The Load Monitor (optional) ----------------------------------------------------------------
     if (lmInSession) {
+        snap.monitorRead = true;
         snap.hangs = lm.hangs.size();
         snap.refusedSaves = lm.failedLoads.size();
         snap.mainMenuSeconds = mainMenuAt(lm);
@@ -382,7 +428,6 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
 
     // ---- F4SE plugins -----------------------------------------------------------------------------
     if (f4seTime >= 0) {
-        const std::string f4seText = slurp(files.f4seLog);
         std::vector<std::string> failed;
         for (const auto& p : f4sePluginProblems(f4seText, files.gameVersion))
             if (!p.notPlugin) {
@@ -401,8 +446,12 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
     }
 
     // ---- Papyrus ----------------------------------------------------------------------------------
-    if (papyrusTime >= 0) {
+    if (papyrusTime >= 0 && !inSession(papyrusTime)) {
+        earlier += "- Papyrus.0.log (" + stampText(papyrusTime) + ") is from an earlier session: Papyrus logging was "
+                   "off in this one (fine for normal play).\n";
+    } else if (papyrusTime >= 0) {
         std::error_code ec;
+        snap.papyrusRead = true;
         const uint64_t size = fs::file_size(files.papyrusLog, ec);
         const auto r = translatePapyrusLog(readLogPart(files.papyrusLog, true, 8ull << 20), {}, {}, {}, scriptOwner);
         snap.papyrusErrors = r.errors;

@@ -705,7 +705,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                             "command to visit each and a place to note what you saw.");
     movedCells_->setVisible(false);
     connect(movedCells_, &QAction::triggered, this, [this] {
-        syncTestBuild();
+        app_->syncTestBuild();
         showMovedCells(this, movedCellList());
     });
     // The way through, left to right; what is needed now and then is under More.
@@ -728,7 +728,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
             return;
         const auto r = p->readiness(app_->newestSave());
         if (r.ready()) {
-            syncTestBuild();
+            app_->syncTestBuild();
             test_session::mark("ready");
             updateButtons(); // Apply is next
         }
@@ -1021,7 +1021,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
         }
         bool ok = app_->applyToProfile(choice, &msg);
         if (ok) {
-            syncTestBuild();
+            app_->syncTestBuild();
             test_session::mark("apply");
             test_session::mark("play", false); // a session played after this Apply counts, not one before it
             test_session::mark("summary", false);
@@ -1061,6 +1061,7 @@ CompilationPage::CompilationPage(AppController* app, QWidget* parent) : Page(app
                                          (apply_->toolTip().isEmpty() ? QString(".") : ": " + apply_->toolTip()));
     });
     // A scan asked for by Ready to Test? or Apply to Game: continue with it.
+    app_->syncTestBuild(); // a build exported by the command line since counts too
     connect(app_, &AppController::taskFinished, this, [this](const QString& task, bool ok, const QString&) {
         if (task != "Scan" || !afterScan_)
             return;
@@ -2315,19 +2316,6 @@ std::vector<fo4mx::MovedCell> CompilationPage::movedCellList() const
     return fo4mx::readMovedCells(source ? source.exported->directory : app_->latestExportFolder());
 }
 
-qint64 CompilationPage::syncTestBuild()
-{
-    qint64 build = 0;
-    const auto history = fo4mx::build_history::read(historyFile()); // newest last
-    for (auto it = history.rbegin(); it != history.rend(); ++it)
-        if (it->outcome == "exported") {
-            build = static_cast<qint64>(it->time);
-            break;
-        }
-    test_session::useBuild(build);
-    return build;
-}
-
 void CompilationPage::showTestSteps()
 {
     QDialog dlg(this);
@@ -2365,9 +2353,9 @@ void CompilationPage::showTestSteps()
     std::string current;
     std::function<void()> fill;
     fill = [&, this] {
-        syncTestBuild();
+        app_->syncTestBuild();
         updateButtons();
-        auto f = test_session::facts(app_->canSwitchBack());
+        auto f = test_session::facts(app_->appliedTestBuild());
         f.movedCells = movedCellList().size();
         cells->setVisible(f.movedCells > 0);
         const auto steps = fo4mx::diagnostics::testSessionSteps(f);

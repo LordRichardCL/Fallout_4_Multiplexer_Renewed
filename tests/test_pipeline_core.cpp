@@ -643,6 +643,38 @@ TEST(build_cache_survives_damage_and_interrupted_writes)
         CHECK(std::filesystem::exists(cfg.cachePath.string() + ".unreadable"));
     }
     {
+        // The cache cannot be written (as with a full disk): the build is made without it, with the same result.
+        { BuildCache c(cfg.cachePath); c.clear(); }
+        for (const char* table : {"PluginIndex", "edges", "conflicts", "merges"}) {
+            const auto blocked = cacheRun(root, std::string("blocked") + table);
+            {
+                db::Database db(blocked.cachePath);
+                db.exec(std::string("CREATE TRIGGER full BEFORE INSERT ON ") + table +
+                        " BEGIN SELECT RAISE(ABORT, 'database or disk is full'); END");
+            }
+            Pipeline p(blocked);
+            CHECK(runAndDigest(p) == expected);
+            CHECK(p.cache()->failed());
+            {
+                db::Database db(blocked.cachePath);
+                db.exec("DROP TRIGGER full");
+            }
+            BuildCache c(blocked.cachePath);
+            c.clear();
+        }
+        // Damaged while in use: set aside, so the next scan starts a new one.
+        const auto path = root / "broken.cache.sqlite";
+        BuildCache c(path);
+        const std::vector<std::vector<uint8_t>> blob = {{1, 2}};
+        c.fail("reading it", std::runtime_error("step: database disk image is malformed"));
+        CHECK(c.failed());
+        c.putMany("merges", {7}, blob);
+        CHECK(!c.get("merges", 7).has_value());
+        c.clear();
+        CHECK(!std::filesystem::exists(path));
+        CHECK(std::filesystem::exists(path.string() + ".unreadable"));
+    }
+    {
         // A write that was never committed (the app closed or crashed mid-store) leaves no entry.
         const auto path = root / "interrupted.cache.sqlite";
         const std::vector<uint8_t> blob = {1, 2, 3, 4};
@@ -875,7 +907,7 @@ TEST(build_history_records_each_compilation)
     auto exported = again;
     exported[2].outcome = "exported";
     note = build_history::crashNote(exported, named.time + 3600 * 3);
-    CHECK(note.find("3 hour(s) before it") != std::string::npos);
+    CHECK(note.find("3 hours before it") != std::string::npos);
     CHECK(note.find("Compiled for the first time (1): New.esp") != std::string::npos);
     CHECK(note.find("look at these first") != std::string::npos);
     CHECK(build_history::crashNote(again, 5).empty());

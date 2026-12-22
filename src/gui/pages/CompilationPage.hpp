@@ -36,8 +36,6 @@ public:
     // Every build made with the app (build history), newest first.
     void showBuildHistory();
     void showTestSteps();
-    // The newest exported build: the one the test steps are for (a newer one starts them over). Its time, or 0.
-    qint64 syncTestBuild();
     explicit CompilationPage(AppController* app, QWidget* parent = nullptr);
     void refresh() override;
 

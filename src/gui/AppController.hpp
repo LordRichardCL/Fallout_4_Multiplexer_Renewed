@@ -1,6 +1,7 @@
 #pragma once
 
 #include "diagnostics/LoadMonitorLog.hpp"
+#include "diagnostics/SaveGame.hpp"
 #include <QElapsedTimer>
 #include <optional>
 #include <QTimer>
@@ -262,6 +263,10 @@ public:
     bool applyToProfile(const ApplyChoice& choice, QString* message);
     // Switch back: undo the last Apply to Game from its backups (recorded in the folder holding the exports).
     bool canSwitchBack() const;
+    // The build the test steps are for: the newest one exported. A newer one starts them over.
+    void syncTestBuild();
+    // Whether that build was applied to the game (after it was compiled) and not switched back.
+    bool appliedTestBuild() const;
     bool previewSwitchBack(QString* text, QString* message);
     bool switchBack(QString* message);
 
@@ -383,6 +388,13 @@ private:
         fo4mx::output::Location location;
     };
     mutable std::optional<CachedLocation> cachedLocation_;
+    // The newest save as last read, for newestSaveNote (asked again at every tick in Switch Off).
+    struct ReadSave {
+        std::filesystem::path file;
+        std::filesystem::file_time_type modified;
+        fo4mx::diagnostics::SaveGameInfo save;
+    };
+    mutable std::optional<ReadSave> readSave_;
     bool hasBuild() const;
     QString lastMessage_;
     QString appBuild_;

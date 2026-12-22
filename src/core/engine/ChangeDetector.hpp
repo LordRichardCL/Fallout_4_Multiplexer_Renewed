@@ -32,6 +32,13 @@ struct FileFingerprint {
     std::string recordTypes; // plugins: "WEAP OMOD COBJ"
 };
 
+// Loose files of a mod that changed since an export copied them (CopiedFiles.hpp).
+struct CopiedChange {
+    std::string mod; // empty: no mod provides them now
+    size_t files = 0;
+    std::string example;
+};
+
 // State of the mod space at one point in time. The "build" snapshot is taken
 // after a successful export and is the reference for change detection.
 struct InstallSnapshot {
@@ -58,6 +65,9 @@ struct InstallSnapshot {
     // rebuild of a similar load order needs. 0 in builds recorded before it.
     uint64_t peakMemory = 0;
     int outputCount = 0; // builds: output plugins it was compiled into (empty ones too); 0: not recorded
+    // Not stored: the reference build's copies whose loose originals changed since (captureQuick looks).
+    bool copiesChecked = false;
+    std::vector<CopiedChange> copiesChanged;
     // Not stored: where the game writes this install's saves (to read the newest one).
     std::filesystem::path savesFolder;
 

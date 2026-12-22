@@ -146,6 +146,33 @@ TEST(load_monitor_heartbeat_tells_a_hang_from_a_crash)
     CHECK_EQ(respondingAgainLine(31000), std::string("Game window responding again after 31.0 s without answering"));
 }
 
+// F4SE sends no message when a new game's world is there: it counts as loaded after a while with little reading.
+TEST(load_monitor_a_new_game_settles)
+{
+    constexpr std::uint64_t MB = 1ull << 20;
+    NewGameWatch w(20000, 10000, 4 * MB);
+    CHECK(!w.settled(500000)); // none begun
+    w.start(100000);
+    CHECK(!w.settled(119000)); // too soon, however quiet
+    CHECK(w.settled(120000));
+    w.window(115000, 60 * MB); // still reading the world
+    CHECK(!w.settled(124000));
+    w.window(120000, 1 * MB); // a sound now and then is not loading
+    CHECK(w.settled(125000));
+    w.start(100000); // the same one: nothing starts over
+    CHECK(w.settled(125000));
+    w.start(300000); // another
+    CHECK(!w.settled(305000));
+}
+
+TEST(load_monitor_plugin_names_keep_their_brackets)
+{
+    CHECK_EQ(observedPluginName("Reading Patch (1).esp (1.0 MB of 2.0 MB read so far)"), std::string("Patch (1).esp"));
+    CHECK_EQ(observedPluginName("Opened plugin Patch (1).ESP"), std::string("Patch (1).ESP"));
+    CHECK_EQ(observedPluginName("Reading Big.esm (1.0 MB)"), std::string("Big.esm"));
+    CHECK(observedPluginName("Reading A (1) - Main.ba2 (1.0 MB)").empty());
+}
+
 // Loose precombined meshes and previs files are logged with LooseFiles=0; other loose files are not. Another
 // edition installed shows in the overlay, above its last line.
 TEST(load_monitor_logs_loose_precombines_and_shows_the_edition_note)
@@ -704,6 +731,9 @@ TEST(load_monitor_compares_sessions_and_finds_the_slowest_plugins)
     const auto note = dg::slowerBuildNote(entries, times);
     CHECK(note.find("Start-up takes 3 min 10 s, up from 2 min 00 s") != std::string::npos);
     CHECK(note.find("which added or changed TheSewers.esm, Weapons.esp") != std::string::npos);
+    entries[2].newlyCompiled = 1; // the added one, compiled: still two plugins
+    entries[2].newlyCompiledNames = {"TheSewers.esm"};
+    CHECK_EQ(dg::slowerBuildNote(entries, times), note);
     times.back().ms = 125000; // within the noise: nothing to say
     CHECK(dg::slowerBuildNote(entries, times).empty());
 }
@@ -952,6 +982,13 @@ TEST(load_monitor_timeline_and_html_report)
     CHECK_EQ(t.maxReadMb, 40.0);
     CHECK_EQ(t.maxCommitGb, 3.0);
     CHECK_EQ(t.reads.size(), size_t(2));
+
+    // Noted at 130 s after 30 s, ended after 4 minutes: it began at 100 s, not before the log did.
+    r.silences[0].at = 130;
+    r.silences[0].notedMs = 30000;
+    r.silences[0].ms = 240000;
+    CHECK_EQ(dg::loadMonitorTimeline(r).silences[0].from, 100.0);
+    CHECK_EQ(dg::loadMonitorTimeline(r).silences[0].to, 340.0);
 
     const auto ticks = dg::timelineTicks(260);
     CHECK_EQ(ticks.front(), 0.0);

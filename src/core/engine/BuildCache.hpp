@@ -55,6 +55,9 @@ public:
     };
     Counters plugins, conflicts, merges, edges, assets;
     void resetCounters();
+    // Stops using the store after an error (see failed_); a damaged file is set aside.
+    void fail(const char* doing, const std::exception& e);
+    bool failed() const { return failed_; }
 
     // What opening the cache did to each component: kept (with how many entries) or emptied, and why.
     struct ComponentState {
@@ -73,6 +76,9 @@ private:
     std::filesystem::path file_;
     std::vector<ComponentState> components_;
     std::mutex mutex_;
+    // The store failed (disk full, file locked or damaged): from then on nothing is read or stored. Only time is
+    // lost, so a build goes on without it.
+    bool failed_ = false;
     db::Database db_;
     // Prepared statements, by SQL text (a lookup or store per record otherwise prepares one each time).
     std::unordered_map<std::string, db::Statement> statements_;

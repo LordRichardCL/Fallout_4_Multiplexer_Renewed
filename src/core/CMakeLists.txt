@@ -96,6 +96,7 @@ add_library(fo4mx_core STATIC
     engine/SupportBundle.cpp
     engine/BuildComparison.cpp
     engine/BuildHistory.cpp
+    engine/CopiedFiles.cpp
     engine/DiskSpace.cpp
     engine/SlotUsage.cpp
     diagnostics/CrashLog.cpp

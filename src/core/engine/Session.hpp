@@ -389,7 +389,7 @@ public:
 
     Record loadRecord(const RecordInstance& inst);
     const StringTables* stringTables(PluginIndex plugin);
-    std::vector<uint8_t> readAsset(std::string_view normalizedPath, size_t maxBytes = 0);
+    std::vector<uint8_t> readAsset(std::string_view normalizedPath, size_t maxBytes = 0) const;
 
     // "EditorID [WEAP:0001F669]" (load order FormID)
     std::string formLabel(FormKey key) const;

@@ -50,6 +50,30 @@ std::string trim(std::string_view s)
     return std::string(s.substr(b, e - b));
 }
 
+std::string tidyPlurals(std::string text)
+{
+    const auto digit = [](char c) { return c >= '0' && c <= '9'; };
+    for (size_t at = 0; (at = text.find("(s)", at)) != std::string::npos;) {
+        // The nearest number before it, in the same sentence part.
+        size_t end = at;
+        while (end > 0 && !digit(text[end - 1]) && text[end - 1] != '.' && text[end - 1] != ';' && text[end - 1] != ':')
+            --end;
+        size_t from = end;
+        // With its grouping: "," and "." (a no-break space is UTF-8 C2 A0 or E2 80 AF).
+        while (from > 0 && (digit(text[from - 1]) || text[from - 1] == ',' || text[from - 1] == '.' ||
+                            static_cast<unsigned char>(text[from - 1]) >= 0x80))
+            --from;
+        const bool one = end > 0 && digit(text[end - 1]) && end - from == 1 && text[from] == '1';
+        text.replace(at, 3, one ? "" : "s");
+        // "1 choice are waiting"
+        if (one && text.compare(at, 5, " are ") == 0)
+            text.replace(at, 5, " is ");
+        else if (one && text.compare(at, 6, " wait ") == 0)
+            text.replace(at, 6, " waits ");
+    }
+    return text;
+}
+
 std::vector<std::string> split(std::string_view s, char delimiter, bool trimParts)
 {
     std::vector<std::string> out;

@@ -104,8 +104,8 @@ std::string formatBuildComparison(const BuildComparison& c, size_t limit)
         o += "  No change: every record keeps its output plugin and FormID, and the same plugins compile.\n";
         return o;
     }
-    o += "  " + std::to_string(c.kept) + " record(s) keep their FormID\n";
-    o += "  " + std::to_string(c.added.size()) + " new record(s)\n";
+    o += "  " + std::to_string(c.kept) + (c.kept == 1 ? " record keeps its FormID\n" : " records keep their FormID\n");
+    o += "  " + std::to_string(c.added.size()) + (c.added.size() == 1 ? " new record\n" : " new records\n");
     o += "  " + std::to_string(c.moved.size()) + " moved to another output plugin (new FormID)\n";
     o += "  " + std::to_string(c.renumbered.size()) + " renumbered in the same output plugin (new FormID)\n";
     o += "  " + std::to_string(c.removed.size()) + " no longer in the build\n";

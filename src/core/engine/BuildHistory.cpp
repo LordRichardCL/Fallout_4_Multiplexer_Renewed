@@ -242,6 +242,7 @@ std::string crashNote(const std::vector<BuildHistoryEntry>& entries, std::time_t
                     age + " before it, " + (e->outcome == "exported" ? "exported" : e->outcome) +
                     (e->exportName.empty() ? "" : " as " + e->exportName) + ".\n";
     const auto plugins = formatPlugins(*e, "  ");
+    o = tidyPlurals(std::move(o));
     if (plugins.empty())
         o += "  It recorded no plugins added, updated, compiled for the first time or back in the load order.\n";
     else

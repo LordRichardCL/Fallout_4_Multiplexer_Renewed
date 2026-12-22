@@ -216,6 +216,40 @@ std::filesystem::path BuildCache::defaultPathFor(const std::filesystem::path& da
     return dir / (pathToUtf8(databasePath.stem()) + ".cache.sqlite");
 }
 
+void BuildCache::fail(const char* doing, const std::exception& e)
+{
+    if (failed_)
+        return;
+    failed_ = true;
+    spdlog::warn("Build cache: {} failed ({}); going on without the cache, so this build takes longer", doing, e.what());
+    const std::string what = e.what();
+    const bool damaged = what.find("malformed") != std::string::npos || what.find("not a database") != std::string::npos;
+    try {
+        for (auto& [sql, st] : statements_)
+            st.reset();
+        db_.rollback();
+    } catch (const std::exception&) { // no transaction was open
+    }
+    // Closed, so the next scan opens it afresh; a damaged file is set aside, or it would fail every time.
+    try {
+        statements_.clear();
+        db_.close();
+        if (damaged) {
+            std::error_code ec;
+            auto aside = file_;
+            aside += ".unreadable";
+            std::filesystem::remove(aside, ec);
+            std::filesystem::rename(file_, aside, ec);
+            for (const char* suffix : {"-wal", "-shm"}) {
+                auto side = file_;
+                side += suffix;
+                std::filesystem::remove(side, ec);
+            }
+        }
+    } catch (const std::exception&) {
+    }
+}
+
 void BuildCache::resetCounters()
 {
     for (auto* c : {&plugins, &conflicts, &merges, &edges, &assets}) {
@@ -230,12 +264,20 @@ std::optional<CachedPluginIndex> BuildCache::loadPluginIndex(const std::string& 
     std::vector<uint8_t> blob;
     {
         std::lock_guard lock(mutex_);
-        auto& st = statement("SELECT data FROM PluginIndex WHERE path = ? AND size = ? AND modified = ? AND sample = ?");
-        st.bind(1, path).bind(2, size).bind(3, static_cast<int64_t>(modified)).bind(4, sample);
-        const bool found = st.step();
-        if (found)
-            blob = st.columnBlob(0);
-        st.reset();
+        bool found = false;
+        if (!failed_)
+            try {
+                auto& st =
+                    statement("SELECT data FROM PluginIndex WHERE path = ? AND size = ? AND modified = ? AND sample = ?");
+                st.bind(1, path).bind(2, size).bind(3, static_cast<int64_t>(modified)).bind(4, sample);
+                found = st.step();
+                if (found)
+                    blob = st.columnBlob(0);
+                st.reset();
+            } catch (const std::exception& e) {
+                found = false;
+                fail("reading it", e);
+            }
         if (!found) {
             plugins.misses++;
             return std::nullopt;
@@ -256,13 +298,19 @@ void BuildCache::storePluginIndex(const std::string& path, uint64_t size, int64_
 {
     auto blob = encodePluginIndex(index);
     std::lock_guard lock(mutex_);
-    statement("INSERT OR REPLACE INTO PluginIndex(path, size, modified, sample, data) VALUES(?,?,?,?,?)")
-        .bind(1, path)
-        .bind(2, size)
-        .bind(3, static_cast<int64_t>(modified))
-        .bind(4, sample)
-        .bindBlob(5, blob.data(), blob.size())
-        .run();
+    if (failed_)
+        return;
+    try {
+        statement("INSERT OR REPLACE INTO PluginIndex(path, size, modified, sample, data) VALUES(?,?,?,?,?)")
+            .bind(1, path)
+            .bind(2, size)
+            .bind(3, static_cast<int64_t>(modified))
+            .bind(4, sample)
+            .bindBlob(5, blob.data(), blob.size())
+            .run();
+    } catch (const std::exception& e) {
+        fail("storing in it", e);
+    }
 }
 
 db::Statement& BuildCache::statement(const std::string& sql)
@@ -275,23 +323,22 @@ db::Statement& BuildCache::statement(const std::string& sql)
 
 std::optional<std::vector<uint8_t>> BuildCache::get(const char* table, uint64_t key)
 {
-    std::lock_guard lock(mutex_);
-    auto& st = statement(std::string("SELECT data FROM ") + table + " WHERE key = ?");
-    st.bind(1, static_cast<int64_t>(key));
-    std::optional<std::vector<uint8_t>> out;
-    if (st.step())
-        out = st.columnBlob(0);
-    st.reset();
-    return out;
+    return getMany(table, {key}).front();
 }
 
 void BuildCache::put(const char* table, uint64_t key, std::span<const uint8_t> blob)
 {
     std::lock_guard lock(mutex_);
-    statement(std::string("INSERT OR REPLACE INTO ") + table + "(key, data) VALUES(?, ?)")
-        .bind(1, static_cast<int64_t>(key))
-        .bindBlob(2, blob.data(), blob.size())
-        .run();
+    if (failed_)
+        return;
+    try {
+        statement(std::string("INSERT OR REPLACE INTO ") + table + "(key, data) VALUES(?, ?)")
+            .bind(1, static_cast<int64_t>(key))
+            .bindBlob(2, blob.data(), blob.size())
+            .run();
+    } catch (const std::exception& e) {
+        fail("storing in it", e);
+    }
 }
 
 // Positions of the keys in the order of the table's key (SQLite orders INTEGER PRIMARY KEY as signed).
@@ -312,14 +359,20 @@ std::vector<std::optional<std::vector<uint8_t>>> BuildCache::getMany(const char*
     std::vector<std::optional<std::vector<uint8_t>>> out(keys.size());
     const auto order = keyOrder(keys, keys.size());
     std::lock_guard lock(mutex_);
-    auto& st = statement(std::string("SELECT data FROM ") + table + " WHERE key = ?");
-    for (size_t i : order) {
-        if (keys[i] == 0)
-            continue;
-        st.bind(1, static_cast<int64_t>(keys[i]));
-        if (st.step())
-            out[i] = st.columnBlob(0);
-        st.reset();
+    if (failed_)
+        return out;
+    try {
+        auto& st = statement(std::string("SELECT data FROM ") + table + " WHERE key = ?");
+        for (size_t i : order) {
+            if (keys[i] == 0)
+                continue;
+            st.bind(1, static_cast<int64_t>(keys[i]));
+            if (st.step())
+                out[i] = st.columnBlob(0);
+            st.reset();
+        }
+    } catch (const std::exception& e) {
+        fail("reading it", e); // what was read before is sound: every entry is checked as it is decoded
     }
     return out;
 }
@@ -331,41 +384,65 @@ void BuildCache::putMany(const char* table, const std::vector<uint64_t>& keys,
     // in memory (on a large load order, millions of rows: the difference between seconds and many minutes).
     const auto order = keyOrder(keys, std::min(keys.size(), blobs.size()));
     std::lock_guard lock(mutex_);
-    db_.begin();
-    auto& st = statement(std::string("INSERT OR REPLACE INTO ") + table + "(key, data) VALUES(?, ?)");
-    for (size_t i : order)
-        st.bind(1, static_cast<int64_t>(keys[i])).bindBlob(2, blobs[i].data(), blobs[i].size()).run();
-    // Entries are stored only for what the cache did not have, so the count grows by as many (an entry that
-    // was there but unreadable is replaced, and counted twice: the count is for the log, not exact).
-    if (auto n = storedCount(table))
-        setStoredCount(table, *n + order.size());
-    db_.commit();
+    if (failed_)
+        return;
+    try {
+        db_.begin();
+        auto& st = statement(std::string("INSERT OR REPLACE INTO ") + table + "(key, data) VALUES(?, ?)");
+        for (size_t i : order)
+            st.bind(1, static_cast<int64_t>(keys[i])).bindBlob(2, blobs[i].data(), blobs[i].size()).run();
+        // Entries are stored only for what the cache did not have, so the count grows by as many (an entry that
+        // was there but unreadable is replaced, and counted twice: the count is for the log, not exact).
+        if (auto n = storedCount(table))
+            setStoredCount(table, *n + order.size());
+        db_.commit();
+    } catch (const std::exception& e) {
+        fail("storing in it", e);
+    }
 }
 
 void BuildCache::begin()
 {
     std::lock_guard lock(mutex_);
-    db_.begin();
+    if (failed_)
+        return;
+    try {
+        db_.begin();
+    } catch (const std::exception& e) {
+        fail("storing in it", e);
+    }
 }
 
 void BuildCache::commit()
 {
     std::lock_guard lock(mutex_);
-    db_.commit();
+    if (failed_)
+        return;
+    try {
+        db_.commit();
+    } catch (const std::exception& e) {
+        fail("storing in it", e);
+    }
 }
 
 void BuildCache::clear()
 {
     std::lock_guard lock(mutex_);
-    // A fresh file when there is much to drop (a Full Rebuild on a large load order): see the constructor.
-    std::error_code ec;
-    const auto bytes = std::filesystem::file_size(file_, ec);
-    if (!ec && bytes > freshFileThreshold)
-        startFreshFile({});
-    db_.exec("DELETE FROM PluginIndex; DELETE FROM conflicts; DELETE FROM merges; DELETE FROM edges; "
-             "DELETE FROM assets;");
-    for (const char* t : {"PluginIndex", "conflicts", "merges", "edges", "assets"})
-        setStoredCount(t, 0);
+    if (failed_)
+        return;
+    try {
+        // A fresh file when there is much to drop (a Full Rebuild on a large load order): see the constructor.
+        std::error_code ec;
+        const auto bytes = std::filesystem::file_size(file_, ec);
+        if (!ec && bytes > freshFileThreshold)
+            startFreshFile({});
+        db_.exec("DELETE FROM PluginIndex; DELETE FROM conflicts; DELETE FROM merges; DELETE FROM edges; "
+                 "DELETE FROM assets;");
+        for (const char* t : {"PluginIndex", "conflicts", "merges", "edges", "assets"})
+            setStoredCount(t, 0);
+    } catch (const std::exception& e) {
+        fail("emptying it", e); // not used from here on, so nothing of it reaches the build
+    }
 }
 
 std::optional<uint64_t> BuildCache::storedCount(const char* table)

@@ -1157,7 +1157,7 @@ fo4mx::SupportBundleInputs DiagnosticsPage::supportBundleInputs()
         in.readings.push_back({"crash search.txt", dg::formatCrashBisect(search)});
     {
         // Where the test steps are for the latest build.
-        const auto steps = fo4mx::diagnostics::testSessionSteps(test_session::facts(app_->canSwitchBack()));
+        const auto steps = fo4mx::diagnostics::testSessionSteps(test_session::facts(app_->appliedTestBuild()));
         std::string text = fo4mx::diagnostics::testSessionProgress(steps) + "\n\n";
         for (const auto& s : steps)
             text += std::string(s.done ? "[x] " : "[ ] ") + s.title + "\n";
@@ -1489,11 +1489,11 @@ void DiagnosticsPage::showCrashSearch()
             view->setPlainText(text);
         }
         start->setVisible(!running);
-        crashed->setVisible(running && !search.found());
-        fine->setVisible(running && !search.found());
-        copy->setVisible(running && !search.found());
+        crashed->setVisible(running && !search.finished());
+        fine->setVisible(running && !search.finished());
+        copy->setVisible(running && !search.finished());
         stop->setVisible(running);
-        stop->setText(search.found() ? "Finish" : "Stop Search");
+        stop->setText(search.finished() ? "Finish" : "Stop Search");
     };
     refresh();
     connect(start, &QPushButton::clicked, &dlg, [&] {
@@ -1721,7 +1721,7 @@ bool DiagnosticsPage::followGame(bool running, qint64 now)
             if (now - gameClosedAt_ >= 30000 && !QApplication::activeModalWidget()) {
                 gameRunning_ = false;
                 gameClosedAt_ = 0;
-                if (test_session::done("apply") || app_->canSwitchBack()) // the test steps: played since Apply
+                if (test_session::done("apply") || app_->appliedTestBuild()) // the test steps: played since Apply
                     test_session::mark("play");
                 QSettings settings;
                 if (settings.value(kOfferSummaryKey, true).toBool()) {

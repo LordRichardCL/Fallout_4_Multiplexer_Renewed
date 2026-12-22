@@ -1,5 +1,7 @@
 #include "engine/ChangeDetector.hpp"
 
+#include "engine/CopiedFiles.hpp"
+
 #include "engine/BuildCache.hpp"
 #include "engine/PluginScanner.hpp"
 #include "engine/SaveBackup.hpp"
@@ -345,6 +347,10 @@ InstallSnapshot ChangeDetector::captureQuick(const InstallConfig& config, const 
 
     if (reference)
         fingerprintOutputs(*reference, s);
+    if (reference && reference->isBuild) {
+        s.copiesChanged = changedLooseSources(utf8ToPath(reference->outputDirectory), session.vfs);
+        s.copiesChecked = true;
+    }
     return s;
 }
 

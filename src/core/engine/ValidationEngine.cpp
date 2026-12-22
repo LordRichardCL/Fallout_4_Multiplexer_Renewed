@@ -30,7 +30,8 @@ void ValidationReport::fail(Severity s, std::string category, std::string messag
         warnings++;
     else
         passed++; // informational findings do not fail a check
-    issues.push_back({s, std::move(category), std::move(message), std::move(plugin), std::move(formId), context});
+    issues.push_back({s, std::move(category), tidyPlurals(std::move(message)), std::move(plugin), std::move(formId),
+                      context});
 }
 
 std::string ValidationReport::blockingSummary(size_t max) const

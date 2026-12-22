@@ -1210,6 +1210,20 @@ TEST(dialogue_compiles_in_its_quest_and_topic)
         CHECK_EQ(std::string((std::istreambuf_iterator<char>(vin)), std::istreambuf_iterator<char>()), std::string("fuz"));
         CHECK_EQ(result.voiceFiles, size_t(1));
         CHECK(std::filesystem::exists(result.directory / "Multiplexer_Voices.tsv"));
+        // The game plays the copy: when the mod updates its recording, Pre-Check says a build is needed.
+        CHECK(Pipeline(cfg).checkForChanges().status == BuildStatus::UpToDate);
+        writeFile(data / "Sound" / "Voice" / "ModV.esp" / "MaleEvenToned" / "00000802_1.fuz", "recorded again");
+        auto updated = Pipeline(cfg).checkForChanges();
+        CHECK(updated.status == BuildStatus::RequiresRebuild);
+        CHECK(!updated.reasons.empty() && updated.reasons.back().find("the build holds 1 file copied from the version "
+                                                                      "before") != std::string::npos);
+        Pipeline q(cfg);
+        q.scan();
+        CHECK(q.changes().status == BuildStatus::RequiresRebuild); // the full comparison too
+        q.analyse();
+        CHECK(q.compile());
+        q.exportOutputs();
+        CHECK(Pipeline(cfg).checkForChanges().status == BuildStatus::UpToDate);
     }
     for (const auto& f : result.pluginFiles)
         CHECK(checkLayout(PluginFile::load(f), true).problems.empty());

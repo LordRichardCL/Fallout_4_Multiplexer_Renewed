@@ -39,9 +39,13 @@ struct LastSessionFiles {
 };
 LastSessionFiles defaultLastSessionFiles();
 
+// When the game that wrote this f4se.log started (Unix time): F4SE writes it in the log's first line
+// ("F4SE runtime: initialize (version = 0.6.23 010A0A30 01DD8330851618EC, ..."), a Windows file time. -1: not there.
+long long f4seStartTime(std::string_view f4seLogText);
+
 // The last game session in one page: whether it crashed, hung or closed, and the top findings of each log
 // written in it, each with the Diagnostics button that reads that log in full. A log older than the session's
-// start (f4se.log's time) belongs to an earlier session and is only mentioned.
+// start (written in f4se.log) belongs to an earlier session and is only mentioned.
 std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner& scriptOwner = {});
 // This app's history of sessions summarised: <app data>\Multiplexer Session History.tsv.
 std::filesystem::path defaultSessionHistoryFile();
@@ -52,6 +56,8 @@ struct SessionSnapshot {
     bool crashed = false;
     size_t papyrusErrors = 0, papyrusMb = 0, hangs = 0, refusedSaves = 0;
     double mainMenuSeconds = -1;           // from the Load Monitor; -1 unknown
+    bool papyrusRead = true;               // false: no Papyrus log of this session, so its numbers say nothing
+    bool monitorRead = true;               // the same for the Load Monitor (hangs, refused saves)
     std::vector<std::string> failedPlugins; // DLLs F4SE did not load
     std::vector<std::string> unboundScripts; // scripts calling functions no loaded plugin provides
 };

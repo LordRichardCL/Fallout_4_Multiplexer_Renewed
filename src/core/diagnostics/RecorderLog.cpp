@@ -231,7 +231,7 @@ std::optional<PackageContext> loadPackageContext(const fs::path& given)
     const fs::path data = fs::is_directory(packageRoot / "Data", ec) ? packageRoot / "Data" : packageRoot;
     for (const auto& entry : fs::directory_iterator(data, ec)) {
         const std::string name = pathToUtf8(entry.path().filename());
-        const std::string ext = toLower(entry.path().extension().string());
+        const std::string ext = toLower(pathToUtf8(entry.path().extension()));
         if (entry.is_regular_file(ec) && (ext == ".esp" || ext == ".esm" || ext == ".esl"))
             c.outputs.push_back(name);
     }

@@ -1,5 +1,6 @@
 #include "AppController.hpp"
 #include "SettingsProfiles.hpp"
+#include "TestSessionState.hpp"
 #include <QFileInfo>
 #include <set>
 #include "engine/SwitchBack.hpp"
@@ -889,6 +890,8 @@ void AppController::runTask(const QString& name, std::function<QString(ProgressS
             dropUninstalledAllowedBack();
         if (*ok && name == "Scan")
             forgetPluginsSwitchedOn();
+        if (*ok && (name == "Export" || isBuildTask(name)))
+            syncTestBuild(); // a new build: the test steps start over
         reopenDatabase();
         emit busyChanged(false);
         const bool applyNext = applyAfterBuild_ && isBuildTask(name) && *ok;
@@ -2245,7 +2248,10 @@ QString AppController::newestSaveNote(const QStringList& names) const
         std::vector<std::string> list;
         for (const auto& n : names)
             list.push_back(ss(n));
-        return qs(fo4mx::saveSwitchNote(fo4mx::diagnostics::readSaveGame(file), list));
+        const auto modified = std::filesystem::last_write_time(file);
+        if (!readSave_ || readSave_->file != file || readSave_->modified != modified)
+            readSave_ = ReadSave{file, modified, fo4mx::diagnostics::readSaveGame(file)};
+        return qs(fo4mx::saveSwitchNote(readSave_->save, list));
     } catch (const std::exception& e) {
         return "Your newest save could not be read, so it was not checked: " + QString::fromUtf8(e.what());
     }
@@ -2353,6 +2359,31 @@ bool AppController::canSwitchBack() const
         return false;
     const auto last = fo4mx::switch_back::latest(dir);
     return last && !last->switchedBack;
+}
+
+void AppController::syncTestBuild()
+{
+    qint64 build = 0;
+    const auto history = fo4mx::build_history::read(
+        fo4mx::Pipeline::buildHistoryFile(pipeline_ ? pipeline_->config() : config_)); // newest last
+    for (auto it = history.rbegin(); it != history.rend(); ++it)
+        if (it->outcome == "exported") {
+            build = static_cast<qint64>(it->time);
+            break;
+        }
+    test_session::useBuild(build);
+}
+
+bool AppController::appliedTestBuild() const
+{
+    const auto dir = switchBackDirectory();
+    const qint64 build = test_session::build();
+    if (dir.empty() || !build)
+        return false;
+    const auto last = fo4mx::switch_back::latest(dir);
+    // The record's time is the backups' stamp, "20261221-221109" in local time: it sorts as text.
+    return last && !last->switchedBack &&
+           last->when >= ss(QDateTime::fromSecsSinceEpoch(build).toString("yyyyMMdd-HHmmss"));
 }
 
 bool AppController::previewSwitchBack(QString* text, QString* message)

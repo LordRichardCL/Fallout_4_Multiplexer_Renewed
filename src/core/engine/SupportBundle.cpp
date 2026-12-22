@@ -1,5 +1,6 @@
 #include "engine/SupportBundle.hpp"
 
+#include "util/Platform.hpp"
 #include "util/Text.hpp"
 #include "util/Version.hpp"
 #include "util/Zip.hpp"
@@ -119,14 +120,24 @@ std::string redactText(std::string text, const std::vector<std::string>& secrets
 
 std::vector<std::string> personalDetails()
 {
+    // As UTF-8 (this app's files) and as std::getenv gives it (on Windows the ANSI code page, which other tools' logs
+    // use): the two differ when a name has an accent.
+    auto values = [](const char* var) {
+        std::vector<std::string> v = {platform::environmentText(var)};
+        if (const char* raw = std::getenv(var); raw && v.front() != raw)
+            v.push_back(raw);
+        std::erase(v, std::string());
+        return v;
+    };
     std::vector<std::string> out;
     for (const char* var : {"USERPROFILE", "HOME"})
-        if (const char* v = std::getenv(var); v && *v)
-            out.push_back(v);
+        for (auto& v : values(var))
+            out.push_back(std::move(v));
     // The user name only as a folder in a path (it could also be part of a mod's name).
     for (const char* var : {"USERNAME", "USER"})
-        if (const char* v = std::getenv(var); v && *v && std::string(v) != "root")
-            out.push_back("\\" + std::string(v) + "\\");
+        for (const auto& v : values(var))
+            if (v != "root")
+                out.push_back("\\" + v + "\\");
     return out;
 }
 

@@ -11,6 +11,7 @@
 #include "engine/BuildCache.hpp"
 #include "engine/CacheVersions.hpp"
 #include "engine/CompilationResult.hpp"
+#include "engine/CopiedFiles.hpp"
 #include "engine/Exporter.hpp"
 #include "engine/Pipeline.hpp"
 #include "engine/AutoMerger.hpp"

@@ -29,14 +29,17 @@ inline void useBuild(qint64 build)
     s.setValue("testSession/build", build);
 }
 
-// What the steps know: the ticks kept, and Apply also when there is an Apply to undo.
-inline fo4mx::diagnostics::TestSessionFacts facts(bool canSwitchBack)
+inline qint64 build() { return QSettings().value("testSession/build", 0).toLongLong(); }
+
+// What the steps know: the ticks kept, and Apply also when this build was applied (AppController::appliedTestBuild;
+// an earlier build that can still be switched back does not count).
+inline fo4mx::diagnostics::TestSessionFacts facts(bool applied)
 {
     fo4mx::diagnostics::TestSessionFacts f;
-    f.build = static_cast<std::time_t>(QSettings().value("testSession/build", 0).toLongLong());
+    f.build = static_cast<std::time_t>(build());
     f.exported = f.build != 0;
     f.ready = done("ready");
-    f.applied = done("apply") || canSwitchBack;
+    f.applied = done("apply") || applied;
     f.played = done("play");
     f.summaryRead = done("summary");
     f.decided = done("decide");

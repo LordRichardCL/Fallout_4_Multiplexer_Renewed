@@ -11,6 +11,7 @@
 #include <cstdio>
 #include <map>
 #include <set>
+#include <stdexcept>
 #include <vector>
 
 namespace fo4mx {
@@ -31,6 +32,12 @@ std::string hex8(uint32_t v)
     char buf[16];
     std::snprintf(buf, sizeof(buf), "%08X", v);
     return buf;
+}
+
+// A material or texture path in a mesh is a file that keeps its name: only names follow the cell.
+bool isPathString(const std::string& s)
+{
+    return s.find_first_of("\\/") != std::string::npos;
 }
 
 bool assetExists(Session& session, const std::string& path)
@@ -348,11 +355,11 @@ bool assessNewCell(Session& session, const EmittedRecord& e, std::string& text)
             ++found;
             physics += assetExists(session, normalizeAssetPath(base + "_physics.nif"));
             try {
-                if (auto info = preview::readNifInfo(session.readAsset(oc))) {
+                if (auto info = preview::readNifInfo(session.readAsset(oc)); info && info->complete) {
                     ++read;
                     bool hit = false;
                     for (const auto& str : info->strings)
-                        hit |= toLower(str).find(toLower(id)) != std::string::npos;
+                        hit |= !isPathString(str) && toLower(str).find(toLower(id)) != std::string::npos;
                     named += hit;
                     if (!hit && otherName.empty() && !info->strings.empty())
                         otherName = info->strings.front();
@@ -364,7 +371,8 @@ bool assessNewCell(Session& session, const EmittedRecord& e, std::string& text)
                         std::to_string(physics) + " with a physics mesh), " + std::to_string(named) + " of " +
                         std::to_string(read) + " read name the cell's FormID " + id);
         if (found < meshes.size())
-            blockers.push_back(std::to_string(meshes.size() - found) + " mesh(es) XCRI names are not installed");
+            blockers.push_back(std::to_string(meshes.size() - found) + " of the meshes XCRI names " +
+                               (meshes.size() - found == 1 ? "is" : "are") + " not installed");
         if (named < read)
             blockers.push_back("a mesh's strings do not name the cell's FormID (first string: \"" + otherName +
                                "\"): renaming it is not understood yet");
@@ -416,13 +424,11 @@ bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const 
         return false;
     }
     const std::string lowOld = toLower(oldId);
-    // A material or texture path is a file that keeps its name: only names in the mesh follow the cell.
-    const auto isPath = [](const std::string& s) { return s.find_first_of("\\/") != std::string::npos; };
     size_t renamed = 0;
     for (size_t i = 0; i < info->strings.size() && i < info->stringSpans.size(); ++i) {
         const std::string low = toLower(info->strings[i]);
         const auto [at, len] = info->stringSpans[i];
-        if (at + len > nif.size() || isPath(low))
+        if (at + len > nif.size() || isPathString(low))
             continue;
         for (size_t pos = low.find(lowOld); pos != std::string::npos; pos = low.find(lowOld, pos + 8)) {
             // Keep the case the mesh uses: an upper-case hex digit (A-F) in the original means upper case.
@@ -449,7 +455,7 @@ bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const 
     }
     if (lowOld != toLower(newId))
         for (const auto& str : check->strings)
-            if (!isPath(str) && toLower(str).find(lowOld) != std::string::npos) {
+            if (!isPathString(str) && toLower(str).find(lowOld) != std::string::npos) {
                 problem = "the renamed copy still names " + oldId;
                 return false;
             }
@@ -477,14 +483,20 @@ bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedR
     const std::string newId = hex8(e.objectId & 0xFFFFFFu);
     std::vector<PrecombinedCopy> made;
     auto copy = [&](const std::string& from, const std::string& to, const std::string& kind,
-                    std::vector<uint8_t> bytes) {
+                    std::vector<uint8_t> bytes, bool renamed) {
         PrecombinedCopy c;
         c.path = normalizeAssetPath(to);
         c.sourcePath = from;
         c.source = assetSource(session, from);
         c.output = op.name;
         c.kind = kind;
-        c.bytes = std::move(bytes);
+        c.size = bytes.size();
+        if (kind == "previs")
+            c.bytes = std::move(bytes);
+        if (renamed) {
+            c.oldId = oldId;
+            c.newId = newId;
+        }
         c.cell = e.key;
         made.push_back(std::move(c));
     };
@@ -509,16 +521,18 @@ bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedR
                 }
                 auto bytes = session.readAsset(src);
                 std::string why;
+                bool renamed = true;
                 if (!renameNifCellId(bytes, oldId, newId, why)) {
                     // A physics mesh may hold no name of the cell: copied as it is.
                     if (std::string(kind) == "physics" && why.rfind("no string", 0) == 0) {
                         bytes = session.readAsset(src);
+                        renamed = false;
                     } else {
                         problem = src + ": " + why;
                         return false;
                     }
                 }
-                copy(src, to + suffix, kind, std::move(bytes));
+                copy(src, to + suffix, kind, std::move(bytes), renamed);
             }
         }
     }
@@ -528,15 +542,25 @@ bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedR
             problem = "its previs file " + t.path + " cannot be translated: " + t.problem;
             return false;
         }
-        copy(t.path, "vis\\" + op.name + "\\" + newId + ".uvd", "previs", std::move(t.bytes));
-    }
-    if (made.empty()) {
-        problem = "it has no precombined mesh or previs file to move";
-        return false;
+        copy(t.path, "vis\\" + op.name + "\\" + newId + ".uvd", "previs", std::move(t.bytes), false);
     }
     for (auto& c : made)
         files.push_back(std::move(c));
     return true;
+}
+
+std::vector<uint8_t> precombinedCopyBytes(const Session& session, const PrecombinedCopy& copy)
+{
+    if (!copy.bytes.empty())
+        return copy.bytes;
+    auto bytes = session.readAsset(copy.sourcePath);
+    std::string why;
+    if (bytes.empty())
+        why = "it can no longer be read";
+    else if (copy.oldId.empty() || renameNifCellId(bytes, copy.oldId, copy.newId, why))
+        return bytes;
+    throw std::runtime_error("The precombined file " + copy.sourcePath + " (" + copy.source +
+                             ") changed since the build was compiled: " + why + ". Scan and compile again");
 }
 
 } // namespace fo4mx

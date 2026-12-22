@@ -27,6 +27,33 @@ Release policy (alpha):
 
 **Every change**
 
+- **Fixed: Pre-Check missed updates to files the build had copied.** Voices, faces, LOD billboards, previs files and some archive files are copied into the build, and the game uses the copies. When a mod updated them without changing its plugin, the old copies kept winning while Pre-Check said nothing needed doing. It now asks for an Update Build and names the mod or archive.
+  *Tested:* new checks (a re-recorded voice file, noticed by Pre-Check and by a full scan, gone after the Update Build; an updated archive; a loose file added over an archived one; lists written by an older build). Loose files are compared by size only. Not tried on a real load order.
+
+- **Fixed: a problem with the build cache could stop a build.** With the disk full, or the cache file locked or damaged, a scan or compile failed, although the cache only saves time. The app now carries on without it for that build, says so in the log, and sets a damaged file aside. *Tested:* a new check makes each part of the cache refuse to be written; the build is made and is identical to one without a cache.
+
+- **Fixed: Crash Search could blame the last plugin left without testing it.** It now asks for one more session with that plugin off, and says *None of the suspects* when the game still crashes. *Tested:* the Crash Search checks, extended with both endings.
+
+- **Fixed: Last Session Summary could mix two sessions.** With Papyrus logging off, an old Papyrus log set the session's start. The start now comes from F4SE's own log, and older logs are listed under *Left out*. *Tested:* a new check.
+
+- **Fixed: Test Steps ticked *Apply to Game* for an older build.** *Tested:* a new GUI check.
+
+- **Moving precombined cells, made safer.** The check before compiling and the move itself now use the same rules; meshes are read again at export instead of being held in memory, and the export stops when one changed since compiling; a cell with nothing to move compiles; and the free space check counts the copies. *Tested:* new and extended checks. **Still not confirmed in game.**
+
+- **Load Monitor 0.9.4: a new game stops counting as loading.** F4SE sends no message when a new game's world is there, so quiet minutes were logged as silences, and loading during play was not measured, until a save was loaded. It now works out when the game is in play (docs/LOAD_MONITOR.md). *Tested:* new checks of the rule and a MinGW syntax check of the DLL. **Not yet run in game.**
+
+- **Fixed: reading the Load Monitor's log.** Long silences and hangs were drawn starting too early on the time line; a plugin both added and newly compiled was counted twice; names such as `Patch (1).esp` were cut at the bracket. *Tested:* new checks.
+
+- **Fixed: Recommendations cut a missing master's name at a bracket** (`Gone (2).esp` became `Gone`). *Tested:* the Recommendations check.
+
+- **Plugins → Switch Off is quick with many plugins.** The newest save was read again for every box ticked, so *Select All* could take a long time; it is read once. *Tested:* the GUI check that switches plugins off.
+
+- **Fixed: the support bundle could keep your Windows user name** when it has an accent or another non-English letter. *Tested:* the existing bundle checks and a syntax check for Windows; **not tried on a Windows account with such a name.**
+
+- **Fixed: a mesh that could not be read once was remembered as naming no textures** until it changed. *Tested:* added to the asset trace check. The first asset trace after this update reads the meshes again.
+
+- **Crash log reading:** a save that is only named in the log is no longer said to have been loading (the game may have been writing it). *Tested:* added to the crash log check.
+
 - **Fixed: the Dashboard's main button cut off.** With an update needed, its five buttons made the page wider than the window, and *Update Build* was cut at the edge. They are now under the text, the main one first, and wrap in a narrow window. *Tested:* a new check at the smallest window size.
 
 - **Cells to Walk Through.** With *Move precombined new cells* on, Compilation → **More** (and Test Steps) lists the cells the export moved, most meshes first: the console command for each, its mod, where its door leads in from, and what to look for. *Looked Right* and *Had a Problem* are kept for that build and go in the Support Bundle.

@@ -119,14 +119,14 @@ LoadMonitorFiles findLoadMonitorFiles(const std::vector<fs::path>& folders)
         }
         const auto kept = dir / loadmon::kKeptLogsFolder;
         for (auto it = fs::directory_iterator(kept, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-            const auto name = it->path().filename().string();
+            const auto name = pathToUtf8(it->path().filename());
             if (it->is_regular_file(ec) && name.rfind("MultiplexerLoadMonitor ", 0) == 0 && iendsWith(name, ".log"))
                 out.keptLogs.push_back(it->path());
         }
     }
     // Their names hold the time, so they sort newest first by name.
     std::sort(out.keptLogs.begin(), out.keptLogs.end(),
-              [](const fs::path& a, const fs::path& b) { return a.filename().string() > b.filename().string(); });
+              [](const fs::path& a, const fs::path& b) { return pathToUtf8(a.filename()) > pathToUtf8(b.filename()); });
     return out;
 }
 
@@ -275,16 +275,7 @@ std::string withSources(const std::string& plugin, const OutputSources* sources)
 // "Reading X.esp (1.0 MB of 2.0 MB read so far)" / "Opened plugin X.esp": the file name in it.
 std::string observedPlugin(const std::string& observed)
 {
-    for (const char* prefix : {"Reading ", "Opened plugin "}) {
-        if (observed.rfind(prefix, 0) != 0)
-            continue;
-        std::string name = observed.substr(std::string(prefix).size());
-        if (const size_t sp = name.find(" ("); sp != std::string::npos)
-            name.resize(sp);
-        if (iendsWith(name, ".esp") || iendsWith(name, ".esm") || iendsWith(name, ".esl"))
-            return name;
-    }
-    return {};
+    return loadmon::observedPluginName(observed);
 }
 
 } // namespace
@@ -661,7 +652,7 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             const long long ms = parseDuration(t.substr(25));
             LoadMonitorReading::Silence s;
             s.at = at;
-            s.ms = ms;
+            s.ms = s.notedMs = ms;
             s.stage = field(t, "Stage: ", " (for ");
             s.lastObserved = field(t, "Last observed: ");
             s.lastPlugin = field(t, "Last plugin: ");
@@ -701,7 +692,7 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             } else {
                 LoadMonitorReading::Hang h;
                 h.at = at;
-                h.ms = ms;
+                h.ms = h.notedMs = ms;
                 h.stage = field(t, "Stage: ", " (for ");
                 h.lastObserved = field(t, " ago: ");
                 r.hangs.push_back(std::move(h));
@@ -1379,8 +1370,12 @@ std::string slowerBuildNote(const std::vector<BuildHistoryEntry>& entries, const
             for (const auto& p : *list)
                 if (std::find(n.begin(), n.end(), p) == n.end())
                     n.push_back(p);
-        const size_t total = std::max(n.size(), e.pluginsAddedCount + e.pluginsUpdatedCount + e.newlyCompiled +
-                                                    e.returnedNames.size());
+        // Each list names at most so many: the ones it only counts are added (a plugin in two lists is one).
+        auto unnamed = [](size_t count, const std::vector<std::string>& names) {
+            return count > names.size() ? count - names.size() : 0;
+        };
+        const size_t total = n.size() + unnamed(e.pluginsAddedCount, e.pluginsAdded) +
+                             unnamed(e.pluginsUpdatedCount, e.pluginsUpdated);
         std::string s;
         for (size_t i = 0; i < n.size() && i < 3; ++i)
             s += (i ? ", " : "") + n[i];
@@ -1475,11 +1470,11 @@ LoadMonitorTimeline loadMonitorTimeline(const LoadMonitorReading& r)
         t.stages.push_back({r.stages[i].at, std::max(to, r.stages[i].at), r.stages[i].name});
     }
     for (const auto& s : r.silences) {
-        const double from = std::max(0.0, s.at - static_cast<double>(s.ms) / 1000.0);
+        const double from = std::max(0.0, s.at - static_cast<double>(s.notedMs ? s.notedMs : s.ms) / 1000.0);
         t.silences.push_back({from, from + static_cast<double>(s.ms) / 1000.0, loadmon::duration(s.ms) + " silent, last: " + s.lastObserved});
     }
     for (const auto& h : r.hangs) {
-        const double from = std::max(0.0, h.at - static_cast<double>(h.ms) / 1000.0);
+        const double from = std::max(0.0, h.at - static_cast<double>(h.notedMs ? h.notedMs : h.ms) / 1000.0);
         t.hangs.push_back({from, from + static_cast<double>(h.ms) / 1000.0, loadmon::duration(h.ms) + " not responding"});
     }
     for (const auto& p : r.playLoads) {

@@ -590,6 +590,20 @@ TEST(asset_trace_reuses_mesh_contents_and_keeps_its_table)
         CHECK(p.cache()->assets.misses.load() >= 1);
         CHECK_EQ(markers(p), int64_t(0)); // written again
     }
+    // A mesh that cannot be read this time is not remembered as naming nothing.
+    writeBytes(mesh, nifNaming({"Materials\\Weapons\\Gun.bgsm", "Textures\\Weapons\\Gun_third_d.dds"}));
+    auto kept = [&] { return *db::Database(BuildCache::defaultPathFor(cfg.databasePath)).scalar("SELECT COUNT(*) FROM assets"); };
+    const auto before = kept();
+    {
+        Pipeline p(cfg);
+        p.scan();
+        std::filesystem::remove(mesh);
+        p.analyse();
+        CHECK(p.compile());
+        CHECK(!traced(p, "textures\\weapons\\gun_third_d.dds"));
+        CHECK(p.cache()->assets.misses.load() >= 1);
+    }
+    CHECK_EQ(kept(), before);
 }
 
 // Stage PC1 (read only): new cells kept out for their precombine data say whether their files could move.
@@ -629,7 +643,7 @@ TEST(new_cells_with_precombines_are_assessed)
                 std::printf("ModN: %s\n", a.text.c_str());
         }
         if (plugin == "ModQ.esp")
-            q = !a.movable && a.text.find("1 mesh(es) XCRI names are not installed") != std::string::npos;
+            q = !a.movable && a.text.find("1 of the meshes XCRI names is not installed") != std::string::npos;
     }
     CHECK(n);
     CHECK(q);
@@ -663,6 +677,15 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
                  record("REFR", 0x01000805, {zs("EDID", "DoorOutside"), u32("NAME", 0x800), raw("XTEL", teleport(0x01000803))}),
                  record("KYWD", 0x01000802, {zs("EDID", "ModNWord")})});
     writePlugin(data / "ModQ.esp", {"Fallout4.esm"}, {record("CELL", 0x01000801, {zs("EDID", "ModQCell"), raw("XCRI", xcri)})});
+    // ModR's cell has precombine data but names no mesh and has no previs file: nothing to copy, and it compiles.
+    writePlugin(data / "ModR.esp", {"Fallout4.esm"},
+                {record("CELL", 0x01000801, {zs("EDID", "ModRCell"), raw("PCMB", {1, 2, 0, 0})})});
+    // ModS's mesh names the cell only in a material's path, which keeps its name: not understood, so it stays, and
+    // the check says so before anything is moved.
+    writePlugin(data / "ModS.esp", {"Fallout4.esm"}, {record("CELL", 0x01000801, {zs("EDID", "ModSCell"), raw("XCRI", xcri)})});
+    std::filesystem::create_directories(data / "Meshes" / "Precombined" / "ModS.esp");
+    writeBytes(data / "Meshes" / "Precombined" / "ModS.esp" / "00000801_1234ABCD_OC.nif",
+               nifNaming({"Root", "Materials\\00000801.bgsm"}));
     const auto dir = data / "Meshes" / "Precombined" / "ModN.esp";
     std::filesystem::create_directories(dir);
     writeBytes(dir / "00000801_1234ABCD_OC.nif", nifNaming({"00000801_1234ABCD_OC", "Materials\\Rock.bgsm"}));
@@ -674,7 +697,7 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     storeLE<uint32_t>(uvd.data() + 0x150, 0x01000802);
     std::filesystem::create_directories(data / "Vis" / "ModN.esp");
     writeBytes(data / "Vis" / "ModN.esp" / "00000801.uvd", uvd);
-    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModN.esp\n*ModQ.esp\n");
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModN.esp\n*ModQ.esp\n*ModR.esp\n*ModS.esp\n");
     auto cfg = configFor(root);
     cfg.compile.movePrecombinedCells = true;
     Pipeline p(cfg);
@@ -686,6 +709,10 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     CHECK(s.autoRetained.count("modq.esp") == 1);
     const auto* out = p.compiledOutput();
     CHECK(out->isCompiled(s.findPlugin("ModN.esp")->index));
+    CHECK(out->isCompiled(s.findPlugin("ModR.esp")->index));
+    CHECK(!out->isCompiled(s.findPlugin("ModS.esp")->index));
+    const auto checkedS = s.newCellChecks.find(FormKey{s.findPlugin("ModS.esp")->index, 0x801});
+    CHECK(checkedS != s.newCellChecks.end() && !checkedS->second.movable);
     CHECK_EQ(out->precombinedFiles.size(), size_t(2));
     if (out->precombinedFiles.size() != 2)
         return;
@@ -700,7 +727,10 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     const auto& mesh = out->precombinedFiles[0];
     CHECK_EQ(mesh.kind, std::string("mesh"));
     CHECK_EQ(mesh.path, "meshes\\precombined\\" + outName + "\\" + std::string(id) + "_1234abcd_oc.nif");
-    const auto info = preview::readNifInfo(mesh.bytes);
+    CHECK(mesh.bytes.empty()); // made again when written: the meshes of many cells do not fit in memory
+    const auto meshBytes = fo4mx::precombinedCopyBytes(s, mesh);
+    CHECK_EQ(uint64_t(meshBytes.size()), mesh.size);
+    const auto info = preview::readNifInfo(meshBytes);
     CHECK(info && !info->strings.empty() && toLower(info->strings[0]) == std::string(id) + "_1234abcd_oc");
     const auto& vis = out->precombinedFiles[1];
     CHECK_EQ(vis.kind, std::string("previs"));
@@ -722,7 +752,7 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     CHECK(std::filesystem::exists(result.directory / "Multiplexer_Precombined.tsv"));
     // The list to walk through: read back from the export, with the way in.
     const auto walk = fo4mx::readMovedCells(result.directory);
-    CHECK_EQ(walk.size(), size_t(1));
+    CHECK_EQ(walk.size(), size_t(2)); // ModR's too, with no files
     if (!walk.empty()) {
         CHECK_EQ(walk[0].command(), std::string("coc ModNCell"));
         CHECK_EQ(walk[0].plugin, std::string("ModN.esp"));
@@ -730,7 +760,7 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
         CHECK(walk[0].previs);
         CHECK(walk[0].doorsIn == std::vector<std::string>{"ModNPorch"});
         const auto text = fo4mx::formatMovedCells(walk, {{fo4mx::cellKey(walk[0]), "problem"}});
-        CHECK(text.find("1 cell moved: 0 looked right, 1 had a problem") != std::string::npos);
+        CHECK(text.find("2 cells moved: 0 looked right, 1 had a problem") != std::string::npos);
     }
 }
 
@@ -1831,9 +1861,12 @@ TEST(recommendations_name_load_order_problems_and_overwrites)
     writePlugin(data / "Later.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "LaterKeyword")})});
     writePlugin(data / "Needs.esp", {"Fallout4.esm", "Later.esp"}, {record("KYWD", 0x01000800, {zs("EDID", "NeedsKw")})});
     writePlugin(data / "Orphan.esp", {"Fallout4.esm", "Gone.esp"}, {record("KYWD", 0x01000800, {zs("EDID", "OrphanKw")})});
+    writePlugin(data / "Off (1).esp", {"Fallout4.esm"}, {record("KYWD", 0x01000800, {zs("EDID", "OffKw")})});
+    writePlugin(data / "Brackets.esp", {"Fallout4.esm", "Off (1).esp", "Gone (2).esp"},
+                {record("KYWD", 0x01000800, {zs("EDID", "BracketsKw")})});
     writeFile(root / "plugins.txt",
               "*ModA.esp\n*ModB.esp\n*ModC.esp\n*Base.esm\n*Early.esp\n*Late.esp\n*Same.esp\n*Needs.esp\n*Later.esp\n"
-              "*Orphan.esp\n*Undo.esp\n");
+              "*Orphan.esp\n*Undo.esp\n*Brackets.esp\n");
     auto cfg = configFor(root);
     cfg.databasePath.clear();
     Pipeline p(cfg);
@@ -1848,6 +1881,8 @@ TEST(recommendations_name_load_order_problems_and_overwrites)
     };
     CHECK(has(RecommendationKind::MasterLoadsLater, "Later.esp loads after Needs.esp"));
     CHECK(has(RecommendationKind::MissingMaster, "Orphan.esp needs Gone.esp, which is not installed"));
+    CHECK(has(RecommendationKind::MissingMaster, "Brackets.esp needs Off (1).esp, which is switched off"));
+    CHECK(has(RecommendationKind::MissingMaster, "Brackets.esp needs Gone (2).esp, which is not installed"));
     CHECK(has(RecommendationKind::OnlyIdentical, "Same.esp changes nothing"));
     CHECK(has(RecommendationKind::NothingWins, "None of Early.esp's changes"));
     CHECK(has(RecommendationKind::OverlappingPatches, "Early.esp and Late.esp"));

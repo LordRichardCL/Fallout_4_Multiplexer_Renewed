@@ -39,6 +39,11 @@ std::filesystem::path envPath(const char* name)
 
 } // namespace
 
+std::string environmentText(const char* name)
+{
+    return pathToUtf8(envPath(name));
+}
+
 std::filesystem::path fallout4DocumentsDir()
 {
 #ifdef _WIN32

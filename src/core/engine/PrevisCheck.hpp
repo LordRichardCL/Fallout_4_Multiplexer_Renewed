@@ -82,8 +82,12 @@ bool renameNifCellId(std::vector<uint8_t>& nif, const std::string& oldId, const 
 // Stage PC2: a new cell written to an output, with its files moved there: each precombined mesh XCRI names
 // (and its physics mesh) copied to meshes\precombined\<output>\<new FormID>_<mesh>_oc.nif with the FormID
 // renamed, and its previs file translated into the output's numbering at vis\<output>\<new FormID>.uvd.
-// False with `problem` (nothing added) when any of it cannot be done exactly.
+// False with `problem` (nothing added) when any of it cannot be done exactly. A cell that names no mesh and has
+// no previs file moves with nothing to copy.
 bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedRecord& cell,
                      std::vector<PrecombinedCopy>& files, std::string& problem);
+// The content of a copy, made from its original again (the meshes of many cells are too large to keep in memory
+// from compiling to exporting). Throws when the original can no longer be read or renamed.
+std::vector<uint8_t> precombinedCopyBytes(const Session& session, const PrecombinedCopy& copy);
 
 } // namespace fo4mx

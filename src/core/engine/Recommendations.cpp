@@ -112,7 +112,7 @@ std::vector<Recommendation> recommend(const Session& session, const ConflictRepo
             r.kind = RecommendationKind::MissingMaster;
             r.severity = 3;
             const bool off = missing.find("(not active)") != std::string::npos;
-            const auto name = missing.substr(0, missing.find(" ("));
+            const auto name = off ? missing.substr(0, missing.rfind(" (not active)")) : missing;
             r.title = p.name + " needs " + name + (off ? ", which is switched off" : ", which is not installed");
             r.detail = "The game does not start with a plugin whose master is missing (it closes at the "
                        "start-up screen).";

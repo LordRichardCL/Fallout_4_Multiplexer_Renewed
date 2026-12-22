@@ -347,9 +347,11 @@ std::string formatCrashReport(const CrashReport& r)
            std::to_string(r.outputsLoaded.size()) + " Multiplexer output plugin(s) among them" +
            (r.outputsLoaded.empty() ? std::string() : " (" + join(r.outputsLoaded, ", ") + ")") + ".\n";
     if (r.loadingSave || !r.saveName.empty())
-        out += "\nThe crash happened while the game was loading a save" +
-               (r.saveName.empty() ? std::string() : " (" + r.saveName + ")") +
-               ". A save made with another load order (or before a rebuild) can hold objects the plugins no longer "
+        out += (r.loadingSave ? "\nThe crash happened while the game was loading a save" +
+                                    (r.saveName.empty() ? std::string() : " (" + r.saveName + ")") + "."
+                              : "\nThe log names a save (" + r.saveName +
+                                    "): the game may have been loading it, or writing it. If it crashed while loading:") +
+               " A save made with another load order (or before a rebuild) can hold objects the plugins no longer "
                "have: try a save made with this build or a new game, and use Diagnostics → Check a Save… on the one that crashed.\n";
     if (r.memoryTotalGb > 0 && r.memoryUsedGb >= r.memoryTotalGb * 0.95) {
         char buf[160];
@@ -357,7 +359,7 @@ std::string formatCrashReport(const CrashReport& r)
         out += std::string("\nThe PC's memory was almost full when it crashed (") + buf +
                " in use). When RAM runs out, Windows pages to disk and the game can fail anywhere: close other "
                "programs, check the page file is on and large (or system managed), and see how much the game uses "
-               "with the Load Monitor's Memory edition.\n";
+               "with the Load Monitor.\n";
     }
     if (!r.precombines.empty()) {
         const auto& p = r.precombines.front();

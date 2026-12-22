@@ -1333,6 +1333,32 @@ TEST(last_session_summary_reads_the_logs_of_the_last_game_start)
     lastSessionSummary(files);
     CHECK_EQ(readSessionHistory(files.historyFile).size(), size_t(2));
 
+    // f4se.log's first line holds the start. A Papyrus log written before it is an earlier session's: its start
+    // is not taken for this one's, its findings are left out, and nothing is compared with it.
+    const long long unixNow = fo4mx::toUnixTime(fs::file_time_type::clock::now());
+    char fileTimeHex[24];
+    std::snprintf(fileTimeHex, sizeof fileTimeHex, "%016llX",
+                  static_cast<unsigned long long>((unixNow - 600 + 11644473600ll) * 10000000ll));
+    const std::string f4seLine =
+        "F4SE runtime: initialize (version = 0.6.23 010A0A30 " + std::string(fileTimeHex) + ", os = 6.2 (9200))\n";
+    CHECK_EQ(f4seStartTime(f4seLine), unixNow - 600);
+    CHECK_EQ(f4seStartTime("plugin directory = E:\\Data\n"), -1ll);
+    CHECK_EQ(f4seStartTime("F4SE runtime: initialize (version = 0.6.23 010A0A30, os"), -1ll);
+    writeFile(files.f4seLog, f4seLine);
+    fs::last_write_time(files.papyrusLog, fs::file_time_type::clock::now() - std::chrono::hours(72));
+    fs::last_write_time(dir / "F4SE" / "Crash-2026-12-21-22-00-00.log",
+                        fs::file_time_type::clock::now() - std::chrono::hours(48));
+    fs::remove_all(files.dumpDiverFolder);
+    files.recordHistory = true;
+    const auto off = lastSessionSummary(files);
+    CHECK(off.find("It crashed at") == std::string::npos);
+    CHECK(off.find("No crash log was written in it") != std::string::npos);
+    CHECK(off.find("VBC:Main") == std::string::npos);
+    CHECK(off.find("Papyrus.0.log") != std::string::npos); // named as left out
+    CHECK(off.find("Papyrus errors") == std::string::npos);
+    CHECK(!readSessionHistory(files.historyFile).back().papyrusRead);
+    CHECK(!readSessionHistory(files.historyFile).back().monitorRead);
+
     // Nothing found at all: says so, without failing.
     LastSessionFiles none;
     none.f4seLog = dir / "missing.log";
@@ -1445,6 +1471,30 @@ TEST(crash_search_finds_one_plugin_by_halves)
     CHECK_EQ(b.candidates[0], std::string("F.esp"));
     CHECK_EQ(sessions, 3);
     CHECK(formatCrashBisect(b).find("Found: F.esp") != std::string::npos);
+
+    // Every session crashes: the last suspect is not named, one more session switches it off too.
+    const auto searchDir = tempDir("crashsearch_none");
+    for (const bool behindIt : {true, false}) {
+        auto n = startCrashBisect({"A.esp", "B.esp", "C.esp", "D.esp"});
+        recordCrashBisect(n, true);
+        recordCrashBisect(n, true);
+        CHECK_EQ(n.candidates.size(), size_t(1));
+        CHECK(!n.found());
+        CHECK(n.off == n.candidates);
+        CHECK(formatCrashBisect(n).find("One suspect left: D.esp") != std::string::npos);
+        CHECK(formatCrashBisect(n).find("Found:") == std::string::npos);
+        writeCrashBisect(searchDir / "s.txt", n); // the app restarts meanwhile
+        n = readCrashBisect(searchDir / "s.txt");
+        recordCrashBisect(n, !behindIt);
+        CHECK_EQ(n.found(), behindIt);
+        CHECK_EQ(n.ruledOut, !behindIt);
+        writeCrashBisect(searchDir / "s.txt", n);
+        n = readCrashBisect(searchDir / "s.txt");
+        CHECK_EQ(n.found(), behindIt);
+        CHECK(formatCrashBisect(n).find(behindIt ? "Found: D.esp" : "None of the suspects") != std::string::npos);
+        recordCrashBisect(n, true); // finished: nothing more to record
+        CHECK_EQ(n.round, 3);
+    }
 
     // What to switch off, with the plugins that need it; kept in a file between sessions.
     auto c = startCrashBisect({"Master.esm", "Other.esp", "Third.esp"});

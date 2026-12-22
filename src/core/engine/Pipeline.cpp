@@ -1,5 +1,7 @@
 #include "engine/Pipeline.hpp"
 
+#include "engine/CopiedFiles.hpp"
+
 #include "engine/BuildHistory.hpp"
 #include "engine/DiskSpace.hpp"
 #include "engine/PluginScanner.hpp"
@@ -413,7 +415,12 @@ std::string Pipeline::diskForecast(bool build, const std::filesystem::path& expo
                          std::max<uint64_t>(1ull << 30, stored / 4)});
     }
     if (!exportRoot.empty()) {
-        const uint64_t last = lastExport.empty() ? 0 : folderSize(lastExport);
+        uint64_t last = lastExport.empty() ? 0 : folderSize(lastExport);
+        // The first export that moves cells has their meshes on top of what the last one held.
+        if (last && !build && compiled_ && !compiled_->precombinedFiles.empty() &&
+            !std::filesystem::exists(output::dataDir(lastExport, outputLocation().layout) / "Multiplexer_Precombined.tsv", ec))
+            for (const auto& f : compiled_->precombinedFiles)
+                last += f.size;
         needs.push_back({exportRoot,
                          last ? std::string("the new export (the size of the last one)")
                               : std::string("the new export (an estimate)"),
@@ -493,6 +500,14 @@ ChangeReport Pipeline::finishChangeReport(const std::optional<InstallSnapshot>& 
                                  "records changes. An Update Build takes the new winners; the rest of the build is reused "
                                  "from the build cache, and records keep their FormIDs");
         }
+    }
+    // Files the build copied from mods (voices, faces, archive winners...): the copies win in the game, so an update
+    // of the originals needs a build too, whatever else changed.
+    if (build && build->isBuild) {
+        const auto dir = utf8ToPath(build->outputDirectory);
+        if (!current.copiesChecked && session_ && session_->scanned)
+            current.copiesChanged = changedLooseSources(dir, session_->vfs);
+        addCopiedChanges(r, dir, current.copiesChanged);
     }
     return r;
 }
@@ -581,6 +596,8 @@ void Pipeline::scan(ProgressSink& progress)
     }
     {
         log::StepTimer t("scan start: opening the build cache");
+        if (cache_ && cache_->failed()) // tried again: the disk may have room now
+            cache_.reset();
         openCache();
     }
     session_->cache = cache_.get();
@@ -2183,7 +2200,7 @@ bool Pipeline::compile(ProgressSink& progress)
                                   what + " Compile anyway only if you start a new game or accept that loss (the "
                                          "Compilation page asks; --accept-formid-changes on the command line).");
                 formIdGate_ = validation_->issues.size() - 1;
-                formIdGateText_ = what;
+                formIdGateText_ = tidyPlurals(what);
             }
         }
     }
@@ -2982,8 +2999,15 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                 : "Not prepared: " + exported_->loadMonitorProblem);
     // The last game start: F4SE plugins it did not load (f4se.log), and a Papyrus log filled by one script.
     // Both files are optional; nothing is said when they are missing.
+    long long lastStart = -1; // Unix time, -1 unknown
+    const auto writtenBefore = [](const std::filesystem::path& file, long long t) {
+        std::error_code e;
+        const auto written = std::filesystem::last_write_time(file, e);
+        return t >= 0 && !e && static_cast<long long>(toUnixTime(written)) < t - 60;
+    };
     if (std::ifstream in{diagnostics::defaultF4seLog(), std::ios::binary}) {
         const std::string text{std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>()};
+        lastStart = diagnostics::f4seStartTime(text);
         std::vector<std::string> failed;
         for (const auto& p : diagnostics::f4sePluginProblems(text, install.gameVersion))
             if (!p.notPlugin)
@@ -3002,7 +3026,9 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
                     ". Their mods' scripts then call functions that do not exist (f4se.log, in Documents\\My Games\\Fallout4\\F4SE, "
                     "has the lines).");
     }
-    if (const auto papyrus = diagnostics::defaultPapyrusLog(); std::filesystem::is_regular_file(papyrus, ec)) {
+    // A Papyrus log older than that start is an earlier session's (logging was off since).
+    if (const auto papyrus = diagnostics::defaultPapyrusLog();
+        std::filesystem::is_regular_file(papyrus, ec) && !writtenBefore(papyrus, lastStart)) {
         constexpr uint64_t kLarge = 25ull << 20;
         const uint64_t size = std::filesystem::file_size(papyrus, ec);
         const auto report = diagnostics::translatePapyrusLog(diagnostics::readLogPart(papyrus, true, 8ull << 20),

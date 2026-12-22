@@ -14,6 +14,8 @@ bool iequals(std::string_view a, std::string_view b);
 bool iendsWith(std::string_view s, std::string_view suffix);
 bool istartsWith(std::string_view s, std::string_view prefix);
 std::string trim(std::string_view s);
+// "1 file(s)" as "1 file", "3 file(s)" as "3 files": each "(s)" goes by the number before it.
+std::string tidyPlurals(std::string text);
 std::vector<std::string> split(std::string_view s, char delimiter, bool trimParts = true);
 std::string join(const std::vector<std::string>& parts, std::string_view separator);
 

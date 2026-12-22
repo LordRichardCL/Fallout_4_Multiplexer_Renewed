@@ -1191,6 +1191,11 @@ TEST(crash_log_names_the_original_mods)
     CHECK(r2.memoryTotalGb > 31 && r2.memoryUsedGb > 30);
     const std::string text2 = diagnostics::formatCrashReport(r2);
     CHECK(text2.find("while the game was loading a save (Exitsave0_") != std::string::npos);
+    // Only the save's name: it may have been written, not loaded.
+    auto named = r2;
+    named.loadingSave = false;
+    CHECK(diagnostics::formatCrashReport(named).find("may have been loading it, or writing it") != std::string::npos);
+    CHECK(diagnostics::formatCrashReport(named).find("while the game was loading a save (") == std::string::npos);
     CHECK(text2.find("memory was almost full when it crashed (30.8 of 31.2 GB in use)") != std::string::npos);
 
     // Another Buffout 4 layout (from a real log): "Form ID:", "Form Type:", "File:" (the last plugin to change it).

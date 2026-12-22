@@ -250,7 +250,9 @@ struct PrecombinedCopy {
     std::string source;         // mod or archive providing the original
     std::string output;
     std::string kind;           // "mesh", "physics", "previs"
-    std::vector<uint8_t> bytes;
+    std::vector<uint8_t> bytes; // previs only: a mesh's copy is made again when it is written (precombinedCopyBytes)
+    uint64_t size = 0;          // of the copy
+    std::string oldId, newId;   // the cell's FormID renamed in a mesh (8 hex digits); empty: copied as it is
     FormKey cell;
 };
 
