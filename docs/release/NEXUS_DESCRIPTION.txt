@@ -3,6 +3,7 @@ NEXUS MODS PAGE TEXT (current: 0.6.0-alpha; change the version line for each rel
 
 Paste each part into the matching field on the Nexus "Add mod" page.
 The description uses Nexus BBCode. Check the preview before publishing.
+Before publishing: replace PASTE-YOUR-NEW-LINK-HERE (last line) with the VirusTotal scan of the exact zip you upload.
 
 
 --- Mod name -------------------------------------------------------------
@@ -31,141 +32,216 @@ Utilities
 
 --- Description (BBCode) ---------------------------------------------------
 
-[center][size=6][b]Fallout 4 Multiplexer Renewed[/b][/size]
-[size=3]Compile a huge load order into a few plugins. Leave your mods' files alone. Know why every record wins.[/size]
-[size=2]Version 0.6.0 alpha · Fallout 4 1.10.163 (Old Gen) · Windows 10/11 x64[/size][/center]
+[size=6][b]Fallout 4 Multiplexer Renewed[/b][/size]
+[b]Scan it. Understand it. Then decide what you want to do with it.[/b]
+[size=2]Alpha · Fallout 4 1.10.163 (Old Gen) · Windows 10/11, 64-bit[/size]
 
 [line]
 
-[size=4][b][color=#e6b800]Alpha software: read this first[/color][/b][/size]
+[size=5][b]The really short version[/b][/size]
+Multiplexer Renewed scans your Fallout 4 mod setup and shows you what your plugins and files are actually doing. It is a tool, not a mod.
+
 [list]
-[*]Start with the [b]Safest[/b] preset and a [b]new game[/b]. Records from compiled plugins get new FormIDs, so saves made before compiling lose them.
-[*][b]Back up your saves.[/b] Every file the app changes is backed up beside it, and [b]Switch Back[/b] undoes Apply to Game in one click.
-[*]Tested on a real 2,270-plugin Vortex load order: 1,668 plugins compiled into 5 outputs and a patch, 0 validation errors, and a new game played through Vault 111 into the Commonwealth with no crash.
-[*]Not yet confirmed: long playthroughs, Sim Settlements 2 city building over many hours, and the current version under Mod Organizer 2 (earlier builds were tested there). Vortex is the tested route.
+[*]Browse plugin conflicts and see what wins
+[*]See which textures, meshes and other files overwrite each other
+[*]Explore what depends on what
+[*]Stop there and change absolutely nothing
+[*]Create a conflict patch without compiling any plugins
+[*]Or go further and compile compatible plugins into a few generated ones, so your game has fewer plugins to load
 [/list]
 
-[line]
-
-[size=4][b]What it is[/b][/size]
-Multiplexer is a compiler for big modded installations. It reads every plugin, BA2 archive and loose file the game would load, works out the final winning version of every record and asset, merges compatible edits, and compiles the result into a small set of generated plugins ([i]Dummy_Plugin_01.esp[/i] and so on).
-
-The outputs hold real records with real FormIDs. They open in xEdit and the Creation Kit like any other plugin.
-
-[b]It does not touch your mods' files.[/b] Nothing in them is changed, moved or repacked. Compiled records keep their original paths, and the game keeps loading each asset from the mod, archive or loose file that provides it today. The output adds copies only where the game would otherwise lose a file: those it finds by plugin name and FormID (voice lines, faces, previs), and files whose winning archive would change.
-
-[b]It never goes online.[/b] No update checks, no accounts, no data sent.
-
-[b]It is a tool, not a mod.[/b] You unpack it to a folder and run it. The only thing you install with your mod manager is the output it creates.
-
-It is [b]not[/b] a mod manager, a load order sorter or a runtime virtual file system.
+Your mods' own files are never changed.
 
 [line]
 
-[size=4][b]Why you might want it[/b][/size]
-[list]
-[*][b]Plugin slots.[/b] Hundreds of plugins become a handful of outputs, far below the 254-plugin limit.
-[*][b]Conflicts you can see.[/b] The Conflict Centre shows the override chain of every record, which plugin wins and why, a field-by-field comparison, and the compiled result. You can choose a different winner for any record.
-[*][b]Compatible edits merged.[/b] Leveled lists, form lists, keywords and separate field edits from different mods are combined instead of the last plugin winning everything.
-[*][b]Optional conflict patch.[/b] [i]Multiplexer_Patch.esp[/i], similar to a Bashed Patch, for plugins that stay in your load order. It is light (ESL-flagged) and changes no FormIDs.
-[*][b]Safe rebuilds.[/b] It notices when you add, remove or update mods, shows what changed, and [b]Update Build[/b] works out only that. It keeps the FormIDs your saves depend on, and stops and asks before any would change. [b]Full Rebuild[/b] starts again for a new game.
-[*][b]Checks before you play.[/b] [b]Ready to Test?[/b] checks the build, F4SE, archives, memory and page file, and whether your newest save would lose anything. [b]Recommendations[/b] point out masters loading too late, plugins that change nothing, overlapping patches and large overwrites. [b]Check Cells[/b] finds deleted references and broken precombines or previs before they crash.
-[*][b]A leaner load order.[/b] [b]Redundant plugins[/b] lists those whose changes never reach the game, says what still needs them, and switches them off and back on for you.
-[*][b]Your settings, kept.[/b] Save sets of build choices as [b]profiles[/b], switch between them, and share them as a file.
-[*][b]Honest about what it can't do.[/b] A plugin is compiled only when the output can reproduce it exactly. Everything else stays in your load order untouched, with the reason shown.
-[/list]
-
-[line]
-
-[size=4][b]How it works[/b][/size]
+[size=5][b]Installation[/b][/size]
 [list=1]
-[*]Install your mods as usual (Vortex, Mod Organizer 2 or manually).
-[*]Run [b]Fallout4MultiplexerRenewed.exe[/b]. The Setup screen asks how your mods are installed and where the game is, then previews your load order.
-[*][b]Scan[/b] and [b]Analyse[/b]: plugins, records, archives, conflicts, dependencies and what can be compiled.
-[*]Review the Plugins and Conflicts pages if you want to. The defaults are safe.
-[*][b]Compile[/b] and [b]Export[/b]. This validates everything and writes the outputs plus [i]Multiplexer Output.zip[/i].
-[*]Install [i]Multiplexer Output.zip[/i] in your mod manager. It must win every file conflict, so install it last.
-[*][b]Apply to Game[/b]. It shows what it will change and changes nothing until you confirm. Then it backs up your files, switches the compiled plugins off, enables the outputs at the end of the load order, and keeps the compiled mods' archives loading.
-[*]Start a new game. [b]Test Steps[/b] is a checklist that takes you from the export to a tested build.
+[*]Download the zip. Do [b]not[/b] install it with Vortex or Mod Organizer 2.
+[*]Extract it to a folder of its own, for example [i]C:\Tools\Multiplexer[/i]. Don't put it in the game's Data folder.
+[*]Run [b]Fallout4MultiplexerRenewed.exe[/b] and follow the Setup screen. It asks how your mods are installed and where your game is.
 [/list]
 
-Keep the original mods installed. Only their plugins are switched off; their meshes, textures, sounds and scripts are still used.
+Windows may say "Windows protected your PC", because the app isn't code-signed yet. Choose [b]More info > Run anyway[/b].
 
-[line]
-
-[size=4][b]Requirements[/b][/size]
-[list]
-[*]Fallout 4 [b]1.10.163 (Old Gen)[/b]. This is the version it is built and tested against.
-[*]Windows 10 or 11, 64-bit. Everything else it needs is included; nothing to install.
-[*][b]F4SE[/b] for the optional [b]archive loader[/b]. The game reads at most 1,023 characters of its archive list from the INI; the loader lifts that limit for large builds.
-[*]With more than 255 archives registered: an archive limit raiser. [b]BSA Limit Expander[/b] works. Daytripper 4's ExtendedArchiveLimit froze the game at the main menu with such a list, and Apply to Game warns about it. Use only one limit raiser.
-[*]Recommended: [b]Buffout 4[/b]. The app reads its crash logs and names the original mod behind every compiled record.
-[/list]
-
-[line]
-
-[size=4][b]Installation[/b][/size]
+[size=4][b]Using a patch or a compiled build in your game[/b][/size]
+Only needed if you choose to make one.
 [list=1]
-[*]Download the zip and unpack it to any folder [b]outside[/b] the game folder, for example [i]C:\Tools\Multiplexer[/i].
-[*]Run [b]Fallout4MultiplexerRenewed.exe[/b].
-[*]Do [b]not[/b] install this download with your mod manager. Only the output it creates is installed.
+[*]Press [b]Scan[/b], [b]Analyse[/b], [b]Compile[/b], then [b]Export[/b]. This makes [i]Multiplexer Output.zip[/i].
+[*]Press [b]Apply to Game[/b]. It can copy the zip to your mod manager's downloads folder, and it lists the next steps.
+[*]Install and enable the zip in your mod manager and let it win every file conflict. In Vortex, also Deploy.
+[*]Close your mod manager and press [b]Apply to Game[/b] again to switch your load order over.
 [/list]
-
-[b]Windows SmartScreen:[/b] the download is not code-signed yet, so Windows may say "Windows protected your PC". Choose [b]More info → Run anyway[/b]. Each release on GitHub lists the zip's SHA-256 and carries GitHub's signed build provenance, so you can check the download is the one built from the source.
-
-[b]Updating:[/b] unpack the new version over the old one. Your settings, your choices in the Conflict Centre and the build cache are kept. More plugins may compile than before: run [b]Pre-Check[/b] before you continue a save.
-
-[b]Uninstalling:[/b] use [b]Switch Back[/b] on the Compilation page (or re-enable the plugins listed in [i]Multiplexer_DisablePlugins.txt[/i]), remove the output mod, then delete the folder.
+Changed your mind? [b]Switch Back[/b] undoes Apply to Game.
 
 [line]
 
-[size=4][b]Included extras (optional)[/b][/size]
+[size=5][b]⚠️ Before you start[/b][/size]
+Multiplexer Renewed is still [b]Alpha software[/b].
+
+It has been tested on a real load order of more than 2,000 plugins, but playing on compiled output is still at an early stage.
+
 [list]
-[*][b]MultiplexerArchiveLoader.dll[/b] (F4SE plugin): supplies the full archive list to the game. It ships inside the output only when you turn it on in Settings → Archives.
-[*][b]Diagnostic Recorder[/b] (F4SE plugin): records what the game loads (archives, plugins, saves, normal or abnormal exit) for the Diagnostics page. It changes nothing in the game. While it is installed, Faster Loose Files logs a warning that file opens "now go to MultiplexerDiagnosticRecorder.dll first". That is expected and harmless.
-[*][b]fo4mx.exe[/b]: the same engine from the command line, for scripting and automation.
+[*]Back up your saves.
+[*]If you compile plugins, start with the [b]Safest[/b] preset and a [b]new game[/b]. Records in compiled plugins get new FormIDs, so saves made before compiling lose what those plugins added. Later rebuilds keep the FormIDs your build already uses.
+[*][b]Keep your original mods installed.[/b] Only their plugins are switched off. Their meshes, textures, sounds and scripts are still used.
+[*]Vortex is the route I test most. Mod Organizer 2 and manual installs are supported too.
+[*]Next Gen (1.10.980 and later) is experimental and hasn't been tested on a real load order.
 [/list]
 
-[b]Recommended separately:[/b] the [b]Multiplexer Load Monitor[/b], a mod of its own on Nexus Mods (not in this download). It is an F4SE plugin that shows what the game is loading and logs where a long load or a hang stopped. With it installed, this app reads its log and shows load times per build. Everything else works without it.
+Multiplexer checks what it generates and won't export a build with errors, but that can't guarantee every combination of Fallout 4 mods will behave in-game.
+
+Back up. Test. Don't blindly trust an automated tool. That includes mine. 😂
+
+Use it at your own risk.
 
 [line]
 
-[size=4][b]When something goes wrong[/b][/size]
+[size=5][b]Long version :P[/b][/size]
+
+Got a huge Fallout 4 mod list and no idea which of those hundreds of plugins are changing the same things?
+
+Want to know which mod is actually winning a conflict?
+
+Or maybe you're running out of plugin space and wondering whether some of those plugins could be combined?
+
+That's what Multiplexer Renewed is for. It looks at your plugins, records, conflicts, dependencies, BA2 archives and loose files, then brings it all together somewhere you can explore it.
+
+And importantly: [b]you don't have to compile anything.[/b]
+
 [list]
-[*][b]Diagnostics → Last Session Summary[/b] reads every log your last session left and says what to look at first.
-[*][b]Diagnostics → Crash Search[/b] finds the plugin behind a crash that keeps happening: it says which half to switch off next and remembers the results.
-[*][b]Diagnostics → Read Crash Log / Read Papyrus Log[/b] translates the output plugins' FormIDs back to the original mods.
-[*][b]Diagnostics → xEdit[/b] starts FO4Edit (through Mod Organizer 2 when you use it) and reads its Check for Errors results with the original mod behind each error.
-[*][b]Diagnostics → Support Bundle[/b] makes one zip with the reports, logs and load order, with personal details removed. Please attach it to bug reports.
-[*][b]Multiplexer Reports\Multiplexer Report.html[/b] in every export: validation, compilation, conflicts, dependencies and assets in one page.
-[*][b]Switch Back[/b] restores your previous load order and INI in one click.
+[*]Scan → Analyse → Browse conflicts → [b]Do nothing[/b]
+[*]Scan → Analyse → Browse conflicts → [b]Create a patch[/b]
+[*]Scan → Analyse → Browse conflicts → [b]Compile compatible plugins[/b]
 [/list]
 
-[line]
+It's your choice.
 
-[size=4][b]Compatibility notes[/b][/size]
+[size=4][b]🔎 Browse your entire load order[/b][/size]
+See what each plugin is doing:
 [list]
-[*][b]Mid-playthrough:[/b] not recommended. Saves made [i]with[/i] a build are protected on later rebuilds; saves made [i]before[/i] the first build are not. A Full Rebuild is for a new game.
-[*][b]LOOT / Sort Now:[/b] sorting can move the outputs. They must load last; Apply to Game puts them back, and the app warns if they moved.
-[*][b]Not compiled, kept in the load order:[/b] the base game, DLC and Creation Club content; plugins named by F4SE DLLs; Transfer Settlements blueprints; LooksMenu overlays; most new cells with precombined or previs data; and anything the app cannot reproduce exactly.
-[*][b]Experimental, off by default:[/b] moving new interior cells with their precombined meshes, merging NPCs and other whole records, and light outputs. Not yet confirmed in game.
-[*][b]Next Gen (1.10.980 and later):[/b] experimental (Settings → Runtime) and not tested on a real load order. Old Gen 1.10.163 is the tested version.
+[*]Its type (ESP, ESL, ESM or ESL-flagged) and load order position
+[*]Records added, overridden and deleted
+[*]Its masters, and the plugins that depend on it
+[*]Whether it can be compiled, and why or why not
 [/list]
+So if you're staring at [i]RandomCompatibilityPatch_Final_Final2.esp[/i] and wondering what on earth it is doing, you have somewhere to start looking. 😂
 
-[line]
+[size=4][b]⚔️ Browse record conflicts[/b][/size]
+This is one of the main reasons I wanted the program in the first place.
 
-[size=4][b]Documentation and source[/b][/size]
-The full User Guide, the in-game testing guide and the list of what has been confirmed are in the [i]docs[/i] folder of the download, and online:
-[url=https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed]github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed[/url]
+Instead of only being told "Mod A conflicts with Mod B", the Conflict Centre lets you look at the record involved and follow it through your load order:
 
-[line]
+[i]Original.esm → Mod A.esp → Mod B.esp → Compatibility Patch.esp[/i]
 
-[size=4][b]Credits[/b][/size]
+You can see which plugin wins, why it wins, and compare the individual fields. Conflicts are sorted into simple overrides, compatible merges and hard conflicts, and you can filter by plugin.
+
+If you disagree with the automatic result, choose a different winner for that record yourself.
+
+[size=4][b]🗂️ Browse file conflicts[/b][/size]
+Plugins aren't the only things that overwrite each other. Multiplexer also scans loose files and BA2 archives, so you can see which version of a file is winning when several mods provide it. It can preview textures and show what a mesh or material uses.
+
+Rather than just "these mods contain the same file", the aim is to answer: [b]"Which one is Fallout actually using?"[/b]
+
+[size=4][b]🔗 See what depends on what[/b][/size]
+Large load orders can become a spider's web. Explore plugin masters and record references visually, search them, and find missing masters or references to records that don't exist.
+
+This matters when compiling too, because a plugin that looks simple on its own may be tied to several others.
+
+[size=4][b]🩹 Don't want to compile anything? Create a patch instead[/b][/size]
+Turn on [b]Patch only[/b] and Multiplexer builds [i]Multiplexer_Patch.esp[/i], which combines compatible changes between the plugins staying in your load order:
 [list]
-[*]The xEdit team: the record definitions are ported from xEdit's wbDefinitionsFO4.pas (Mozilla Public License 2.0; see THIRD_PARTY_NOTICES.md in the download).
-[*]The F4SE team.
-[*]Built with Qt, SQLite, zlib, spdlog and fmt.
-[*]Licence: GPL 3. The source is on GitHub.
+[*]Leveled lists
+[*]Form lists
+[*]Keyword lists
+[*]Separate field edits
+[/list]
+The patch only contains overrides, changes no FormIDs and switches none of your plugins off.
+
+[size=4][b]🔨 Or compile compatible plugins[/b][/size]
+This is where the original idea behind Multiplexer comes in.
+
+Instead of WeaponMod.esp, WeaponBalance.esp, WeaponPatch.esp, AnotherMod.esp, AnotherPatch.esl and SomethingElse.esp, their records can go into a much smaller set of generated plugins. Multiplexer merges compatible changes, updates the references between them and checks the result.
+
+Plugins that can't be compiled stay in your load order, and Multiplexer shows you why.
+
+The idea isn't "MERGE EVERYTHING!"
+
+It's "Work out what can be handled, keep what shouldn't be touched, and tell me why."
+
+[size=4][b]📦 What happens to my textures, meshes and other files?[/b][/size]
+They stay where they are. Compiling is about the plugin records, and the game keeps loading each file from the mod that provides it today.
+
+Copies are only added to the output where the game would otherwise lose a file, such as voice lines and faces, which it finds by plugin name.
+
+You can trace a generated record back to its source plugin and the files it uses. Missing files are reported.
+
+[size=4][b]🔄 Changed your mods afterwards?[/b][/size]
+Of course you did. It's Fallout 4. 😂
+
+Multiplexer notices when your plugins, archives, loose files or load order change, and the Dashboard tells you whether your build is up to date or needs a rebuild. [b]Update Build[/b] reuses everything that didn't change.
+
+[size=4][b]📊 Checks and reports[/b][/size]
+[list]
+[*]Validation looks for missing references, duplicate IDs, missing masters, circular dependencies and more. Errors block the export.
+[*]Reports on conflicts, assets, dependencies, compilation and validation, as HTML, JSON, text or PDF.
+[*]Help when the game crashes: it can read your crash logs, and narrow down which plugin is behind a crash that keeps happening.
+[/list]
+You don't need any of that just to explore your load order. It's there if you want to go deeper.
+
+[size=4][b]Who's this for?[/b][/size]
+Anyone with a heavily modded Fallout 4 who wants to know what the hell all those plugins are doing. You don't have to understand Fallout 4's plugin system before using the analysis side.
+
+Or maybe you're just curious and want to poke around. That's fine too.
+
+[line]
+
+[size=5][b]Why I made it[/b][/size]
+Honestly? Because I'm lazy. 😂
+
+I use collections and basically every add-on I can get my hands on. I love collections, but you can end up staring at a load order that goes Mod A.esp, Mod B.esl, Patch Something.esp, PatchForAnotherPatch.esp, WhatTheHellIsThis.esp...
+
+I could manually open every plugin, go through all the records, work out what conflicts with what and make a massive spreadsheet documenting everything.
+
+I'm not going to.
+
+I wanted something where I could load my setup and actually explore it. Show me what's conflicting. Show me which mod wins. Show me what depends on what. Then let me decide what I want to do about it.
+
+The original idea was much simpler: a runtime .dll that could bring multiple ESP and ESL plugins together into one. That worked for some simpler cases, but I wanted to take it much further.
+
+The goal now is:
+[b]Lots of plugins → See what's going on → Understand the conflicts → Decide what to do → Potentially fewer plugins[/b]
+
+Not:
+[b]Lots of plugins → Click magic button → Everything is perfect[/b]
+
+Please don't do that. 😂
+
+[line]
+
+[size=5][b]A note about AI-assisted development[/b][/size]
+I want to be upfront about how Multiplexer Renewed was developed.
+
+I'm currently working towards a Software Developer degree and have experience with C++, Python, Java and HTML. The project began as an experiment in VS Code: a runtime .dll along with a CSV report showing what it was handling. I shared it, other people tried it, and it could reduce the number of loaded plugins in some cases. But it couldn't handle everything I wanted it to.
+
+Since October 2025 I've been taking that idea further, and AI-assisted code generation has been a significant part of that. I probably couldn't have built the project in its current form entirely by myself.
+
+The concept and direction came from me. I've been learning, testing, changing things, breaking things (mostly my own mod setup), fixing things and deciding where the project goes. The code is reviewed and has automated tests.
+
+I know AI-assisted development isn't for everyone, and that's fair. I'd rather be open about it than pretend otherwise. If you don't want to use software developed with significant AI assistance, I completely understand.
+
+[line]
+
+[size=5][b]Credits and shout-outs[/b][/size]
+[list]
+[*][b]The xEdit / FO4Edit developers and contributors[/b], for one of the most important tools in Bethesda modding. Multiplexer's record definitions are ported from xEdit's, under the Mozilla Public License 2.0. See THIRD_PARTY_NOTICES.md in the download.
+[*][b]The zEdit developers and contributors[/b], whose work influenced how I thought about plugin processing and automation.
+[*][b]The F4SE team.[/b]
+[*][b]Collection creators and mod authors.[/b] Huge mod setups are a big part of what inspired this.
+[*][b]The wider Fallout 4 modding community[/b], because after all these years we're apparently still looking at our load orders and thinking: "I can fit a few more mods in there." 😂
 [/list]
 
-[center][size=2]Author: Romewolf[/size][/center]
+Multiplexer Renewed isn't xEdit or zEdit and doesn't claim to be. Those projects represent a huge amount of work from people who understand Bethesda modding far better than I do.
+
+Licence: GPL 3. Source code: [url=https://github.com/LordRichardCL/Fallout_4_Multiplexer_Renewed]GitHub[/url]
+
+[b]VirusTotal:[/b] [url=PASTE-YOUR-NEW-LINK-HERE]scan of this download[/url]
