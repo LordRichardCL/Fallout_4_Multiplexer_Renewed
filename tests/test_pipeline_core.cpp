@@ -596,6 +596,69 @@ TEST(build_cache_invalidates_exactly_what_changed)
     }
 }
 
+// Translated text follows the game's language, and English where a plugin has none in it. The text is not in the
+// plugin's records, so the build cache and the change check must notice another language or translation themselves.
+TEST(translated_text_follows_the_games_language)
+{
+    auto root = buildInstall("textlanguage");
+    const auto data = root / "Game" / "Data";
+    // Its own weapon, and an override of a base one (a merged chain: what the cache holds).
+    writePlugin(data / "ModL.esp", {"Fallout4.esm"},
+                {record("WEAP", 0x01000800,
+                        {zs("EDID", "ModL_Gun"), u32("FULL", 1), u32("KSIZ", 1), formIds("KWDA", {0x800}),
+                         weaponData(0x900, 0x22)}),
+                 record("WEAP", 0x00001000,
+                        {zs("EDID", "Pistol10mm"), u32("FULL", 2), u32("KSIZ", 2), formIds("KWDA", {0x800, 0x801}),
+                         weaponData(0x900, 0x11)})},
+                RecordFlags::Localized);
+    writeFile(root / "plugins.txt", "*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModL.esp\n");
+    auto table = [&](const char* language, const char* gun, const char* pistol) {
+        writeBytes(data / "Strings" / (std::string("ModL_") + language + ".STRINGS"),
+                   stringTable({{1, gun}, {2, pistol}}, false));
+    };
+    auto gameLanguage = [&](const char* language) {
+        writeFile(root / "ini" / "Fallout4.ini", std::string("[General]\nsLanguage=") + language + "\n");
+    };
+    table("en", "Gun", "Pistol");
+    table("de", "Gewehr", "Pistole");
+    const auto cfg = cacheRun(root, "language");
+    auto names = [&] {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        OutputSet out(p.exportOutputs().pluginFiles);
+        const auto* gun = out.byEditorId("ModL_Gun");
+        const auto* pistol = out.byEditorId("Pistol10mm");
+        CHECK(gun && pistol);
+        if (!gun || !pistol)
+            return std::string();
+        return text(gun->record.find(Signature("FULL"))) + ", " + text(pistol->record.find(Signature("FULL")));
+    };
+    auto check = [&] {
+        Pipeline p(cfg);
+        const auto r = p.checkForChanges();
+        const bool named = std::any_of(r.items.begin(), r.items.end(), [](const ChangeItem& i) {
+            return i.name.rfind("Game language", 0) == 0 && i.affectsBuild;
+        });
+        return std::pair(r.status, named);
+    };
+    CHECK_EQ(names(), std::string("Gun, Pistol")); // the INIs name no language: the one in Settings
+    gameLanguage("en");
+    CHECK(check() == std::pair(BuildStatus::UpToDate, false));
+
+    gameLanguage("de");
+    CHECK(check() == std::pair(BuildStatus::RequiresRebuild, true));
+    CHECK_EQ(names(), std::string("Gewehr, Pistole")); // with the English build's cache
+    CHECK(check() == std::pair(BuildStatus::UpToDate, false));
+
+    table("de", "Flinte", "Colt"); // an updated translation, the plugin itself unchanged
+    CHECK_EQ(names(), std::string("Flinte, Colt"));
+
+    gameLanguage("fr"); // no French text: English
+    CHECK_EQ(names(), std::string("Gun, Pistol"));
+}
+
 // Damaged entries are computed again (never reused, never fatal); a damaged cache file is set aside; a write
 // that never committed leaves nothing behind.
 TEST(build_cache_survives_damage_and_interrupted_writes)

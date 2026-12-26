@@ -50,6 +50,7 @@ struct InstallSnapshot {
     std::vector<FileFingerprint> archives;
     std::vector<std::string> loadOrder; // active plugins
     uint64_t looseFiles = 0;
+    std::string language; // the game's (ResolvedInstall::gameLanguage); empty in snapshots made before it
     // Not stored: whether a build is being played with now (the plugins it compiled are disabled in the load
     // order because its outputs replace them, or an earlier build's outputs are enabled).
     bool buildInUse = false;

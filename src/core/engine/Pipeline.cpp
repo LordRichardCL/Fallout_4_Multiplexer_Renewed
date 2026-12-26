@@ -549,7 +549,10 @@ ChangeReport Pipeline::checkForChanges(ProgressSink& progress)
                 continue; // this app's own outputs: not part of what was scanned
             // A plugin or the load order: the records (and so the analysis); a mod's files or an archive: the
             // assets (a mod's changed plugin is reported as a plugin of its own).
-            if (item.category == "Plugin" || item.category == "Load Order")
+            // The game's language decides both (string tables, voice archives).
+            if (item.category == "Settings")
+                workspace_.recordsCurrent = workspace_.assetsCurrent = false;
+            else if (item.category == "Plugin" || item.category == "Load Order")
                 workspace_.recordsCurrent = false;
             else
                 workspace_.assetsCurrent = false;
@@ -730,6 +733,7 @@ void Pipeline::scan(ProgressSink& progress)
         }
     }
     AssetScanner::scan(*session_, config_.assets, progress);
+    session_->readStringTables();
     DependencyEngine::evaluateEligibility(*session_, analysisOptions());
     inactivePreview_.clear();
     if (config_.scan.previewInactive)

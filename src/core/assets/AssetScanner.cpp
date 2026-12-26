@@ -32,7 +32,7 @@ std::vector<std::string> AssetScanner::pluginArchives(const Session& session, co
     };
     add(base + " - Main.ba2");
     add(base + " - Textures.ba2");
-    const std::string language = session.install.voiceLanguage();
+    const std::string language = session.install.gameLanguage();
     if (!add(base + " - Voices_" + language + ".ba2") && language != "en")
         add(base + " - Voices_en.ba2");
     return out;

@@ -46,7 +46,7 @@ Untick **Show this screen at start-up** to go straight to the Dashboard next tim
 | Vortex | The Fallout 4 folder. Vortex deploys into `Data`, and its `vortex.deployment.json` is used to attribute files to mods. |
 | Standalone | The Fallout 4 folder. `plugins.txt` is read from `%LOCALAPPDATA%\Fallout4`. |
 
-Optional overrides: a different `plugins.txt`, a different INI folder, and the string table language (for localised plugins). Voice archives follow the game's own language (`sLanguage` in its INIs), and a plugin with no voices in that language gets its English ones, as in the game.
+Optional overrides: a different `plugins.txt`, a different INI folder, and a language. Translated text and voices follow the game's own language (`sLanguage` in its INIs); the one in Settings is used only when the INIs name none. A plugin with no text or voices in that language gets its English ones.
 
 **Never compile these plugins** lets you keep plugins in the load order. For example, keep a patch you are still editing.
 
@@ -914,6 +914,6 @@ fo4mx compile --mo2 "C:\Modding\MO2" --profile "Test" --outputs 16 --strategy ty
 | Missing textures in game after switching | Merge `Multiplexer_Archives.ini` into `Fallout4Custom.ini`. |
 | `FasterLooseFiles.log` warns that CreateFileW/CreateFileA "now goes to MultiplexerDiagnosticRecorder.dll first" | Harmless: the Diagnostic Recorder watches file opens and passes every call on to Faster Loose Files. Its summary line (`served=`, `errors=0`) shows it still works. Uninstall the recorder when you no longer need it and the warning goes away. |
 | "The results database was damaged … set aside" at start-up, or after a task failed with "database disk image is malformed" | A crash or power cut while the app was writing its results left `multiplexer.sqlite` unreadable. The app moved it aside as `multiplexer.sqlite.unreadable` (keep it if you report the problem), made a new one, and put back your conflict winner choices: from the damaged file where they could still be read, else from `multiplexer_decisions.backup.json`, which the app writes beside it after every change to your choices. Damage deep in the file is only found when a task reads that part, so that task fails once; the next one works. Scan and Analyse again to fill the new database; patch plan choices are in their own file and were not affected. |
-| A localised mod shows empty names | Its `Strings\<plugin>_<lang>.STRINGS` files were not found. Set the right language in Settings. |
+| A localised mod shows empty names | Its `Strings\<plugin>_<lang>.STRINGS` files were not found, in the game's language (`sLanguage` in its INIs) or in English. Check that the mod is installed completely. |
 
 Logs are written to `%LOCALAPPDATA%\Fallout4MultiplexerRenewed\logs`. The **Log** button in the status bar shows them live.

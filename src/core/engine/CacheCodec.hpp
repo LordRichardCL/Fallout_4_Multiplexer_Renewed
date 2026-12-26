@@ -56,7 +56,8 @@ std::optional<CachedPluginIndex> decodePluginIndex(std::span<const uint8_t> blob
 uint64_t sampleFileHash(const std::filesystem::path& path, uint64_t size);
 uint64_t fullFileHash(const std::filesystem::path& path);
 
-// Content signature of an override chain: every instance's plugin, master list and record bytes.
+// Content signature of an override chain: every instance's plugin, master list, string tables
+// (localised plugins) and record bytes.
 uint64_t chainSignature(const Session& session, const FormGroup& group);
 
 // Serialisation. FormKeys are stored by plugin name; deserialising fails

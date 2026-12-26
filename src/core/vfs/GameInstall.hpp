@@ -36,7 +36,7 @@ struct InstallConfig {
     std::string mo2Profile;             // empty = MO2's selected profile
     std::filesystem::path pluginsFile;  // optional plugins.txt override
     std::filesystem::path iniDirectory; // optional "My Games/Fallout4" override
-    std::string language = "en";
+    std::string language = "en"; // used when the game's INIs name none (ResolvedInstall::gameLanguage)
     RuntimeProfile runtime = RuntimeProfile::OldGen_1_10_163;
     // Vortex: its downloads folder for this game ("...\downloads\fallout4"), where Apply to Game
     // can copy the package for Vortex to install. Empty: not set.
@@ -96,9 +96,9 @@ struct ResolvedInstall {
 
     // Archives the engine loads from INI settings, in load order.
     std::vector<std::string> iniArchives() const;
-    // The language whose voice archives the game loads ("en", "de"...), lowercase: sLanguage in the game's
-    // INIs, or, when they do not say, the language chosen in Settings.
-    std::string voiceLanguage() const;
+    // The game's language ("en", "de"...), lowercase, for voice archives and string tables: sLanguage in the
+    // game's INIs, or, when they do not say, the language chosen in Settings.
+    std::string gameLanguage() const;
     size_t enabledModCount() const;
 };
 

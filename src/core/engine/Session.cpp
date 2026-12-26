@@ -198,22 +198,41 @@ const StringTables* Session::stringTables(PluginIndex plugin)
 
     auto tables = std::make_unique<StringTables>();
     const auto& p = plugins[plugin];
-    std::string lang = install.config.language.empty() ? "en" : install.config.language;
+    // The game's language; a table the plugin does not have in it is read in English, so its text is not lost.
+    const std::string lang = install.gameLanguage();
+    bool english = false;
     for (auto kind : {StringFileKind::Strings, StringFileKind::DLStrings, StringFileKind::ILStrings}) {
-        std::string path = normalizeAssetPath("strings\\" + p.baseName() + "_" + lang + "." + StringTables::extension(kind));
-        try {
-            auto bytes = readAsset(path);
-            if (!bytes.empty())
+        auto load = [&](const std::string& language) {
+            std::string path =
+                normalizeAssetPath("strings\\" + p.baseName() + "_" + language + "." + StringTables::extension(kind));
+            try {
+                auto bytes = readAsset(path);
+                if (bytes.empty())
+                    return false;
                 tables->load(kind, bytes);
-        } catch (const std::exception& e) {
-            spdlog::debug("No string table {} ({})", path, e.what());
-        }
+                return true;
+            } catch (const std::exception& e) {
+                spdlog::debug("No string table {} ({})", path, e.what());
+                return false;
+            }
+        };
+        if (!load(lang) && lang != "en")
+            english |= load("en");
     }
     if (tables->empty() && p.header.isLocalized())
         spdlog::warn("{} is localised but no '{}' string tables were found", p.name, lang);
+    else if (english)
+        spdlog::info("{} has no '{}' text for some or all of its string tables: English is used for those", p.name, lang);
     auto* raw = tables.get();
     stringTables_[plugin] = std::move(tables);
     return raw;
+}
+
+void Session::readStringTables()
+{
+    for (auto pi : loadOrder)
+        if (plugins[pi].header.isLocalized())
+            plugins[pi].textHash = stringTables(pi)->contentHash();
 }
 
 std::vector<uint8_t> Session::readAsset(std::string_view normalizedPath, size_t maxBytes) const

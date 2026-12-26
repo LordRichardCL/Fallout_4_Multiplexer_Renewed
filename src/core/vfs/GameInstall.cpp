@@ -391,7 +391,7 @@ std::vector<std::string> ResolvedInstall::iniArchives() const
     return out;
 }
 
-std::string ResolvedInstall::voiceLanguage() const
+std::string ResolvedInstall::gameLanguage() const
 {
     std::string language = toLower(trim(ini.get("General", "sLanguage", "")));
     if (language.empty())

@@ -23,7 +23,11 @@ public:
 
     static const char* extension(StringFileKind kind);
 
+    // Hash of the files loaded (0: none): what cached results holding their text are keyed by.
+    uint64_t contentHash() const { return contentHash_; }
+
 private:
+    uint64_t contentHash_ = 0;
     std::unordered_map<uint32_t, std::string> tables_[3];
 };
 

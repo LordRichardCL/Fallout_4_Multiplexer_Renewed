@@ -151,6 +151,7 @@ json::Value InstallSnapshot::toJson() const
     v.set("installKind", installKind);
     v.set("profile", profile);
     v.set("looseFiles", looseFiles);
+    v.set("language", language);
     json::Value m;
     for (const auto& mod : mods) {
         json::Value o;
@@ -199,6 +200,7 @@ InstallSnapshot InstallSnapshot::fromJson(const json::Value& v)
     s.installKind = v["installKind"].asString();
     s.profile = v["profile"].asString();
     s.looseFiles = static_cast<uint64_t>(v["looseFiles"].asNumber());
+    s.language = v["language"].asString();
     for (const auto& o : v["mods"].asArray()) {
         ModFingerprint m;
         m.name = o["name"].asString();
@@ -245,6 +247,7 @@ InstallSnapshot ChangeDetector::capture(const Session& session)
     s.installKind = installKindName(session.install.config.kind);
     s.profile = pathToUtf8(session.install.profilePath.filename());
     s.mods = modsFrom(session.install, session.vfs, s.looseFiles);
+    s.language = session.install.gameLanguage();
     for (const auto& p : session.plugins) {
         if (p.generated)
             continue; // this app's own outputs
@@ -313,6 +316,7 @@ InstallSnapshot ChangeDetector::captureQuick(const InstallConfig& config, const 
     s.installKind = installKindName(config.kind);
     s.profile = pathToUtf8(session.install.profilePath.filename());
     s.mods = modsFrom(session.install, session.vfs, s.looseFiles);
+    s.language = session.install.gameLanguage();
 
     std::unordered_map<std::string, const FileFingerprint*> previous;
     if (reference)
@@ -576,6 +580,14 @@ ChangeReport ChangeDetector::compare(const InstallSnapshot* reference, const Ins
         for (const auto& t : compiledTypes)
             if (!affectedTypes.count(t))
                 r.unaffectedRecordTypes.push_back(t);
+
+    // Translated text is written into the build and voice archives are listed by it, both in the game's language.
+    // An older snapshot does not say; the app read English then unless told otherwise.
+    const std::string madeFor = reference->language.empty() ? "en" : reference->language;
+    if (!current.language.empty() && current.language != madeFor) {
+        add({"Settings", "Changed", "Game language (" + madeFor + " to " + current.language + ")",
+             "the text and voices of compiled plugins follow the language in the game's INIs", true});
+    }
 
     bool rebuild = std::any_of(r.items.begin(), r.items.end(), [](const ChangeItem& i) { return i.affectsBuild; });
     r.status = rebuild ? BuildStatus::RequiresRebuild

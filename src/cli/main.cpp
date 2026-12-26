@@ -204,7 +204,7 @@ Install selection:
   --game DIR           Fallout 4 folder (required for Vortex / standalone)
   --plugins FILE       plugins.txt to use
   --ini-dir DIR        folder containing Fallout4.ini / Fallout4Custom.ini
-  --lang CODE          string table language (default: en)
+  --lang CODE          language of text and voices when the game's INIs name none (default: en)
   --runtime oldgen|nextgen   (default: oldgen = 1.10.163)
 
 Compile options:

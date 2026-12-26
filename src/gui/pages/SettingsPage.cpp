@@ -182,7 +182,9 @@ SettingsPage::SettingsPage(AppController* app, QWidget* parent) : Page(app, pare
     for (const char* lang : {"en", "fr", "de", "it", "es", "pl", "ru", "ptbr", "ja", "cn"})
         language_->addItem(lang);
     language_->setEditable(true);
-    form->addRow("String table language", language_);
+    language_->setToolTip("The app uses the language set in the game's own INI files (sLanguage), for translated text "
+                          "and voices. This is only used when they do not name one.");
+    form->addRow("Language, if the game's INIs have none", language_);
     runtime_ = new QComboBox;
     runtime_->addItem("Fallout 4 1.10.163 (Old Gen) — recommended", int(fo4mx::RuntimeProfile::OldGen_1_10_163));
     runtime_->addItem("Fallout 4 Next Gen (experimental)", int(fo4mx::RuntimeProfile::NextGen));

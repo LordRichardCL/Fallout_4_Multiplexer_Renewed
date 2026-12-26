@@ -323,6 +323,10 @@ uint64_t chainSignature(const Session& session, const FormGroup& group)
             auto lower = toLower(m.name);
             h = fnv1a64(lower.data(), lower.size(), h);
         }
+        // A localised plugin's records hold string numbers; the text itself (another language, or an updated
+        // translation) is in its string tables.
+        if (p.textHash)
+            h = fnv1a64(&p.textHash, sizeof(p.textHash), h);
         uint64_t fields[4] = {r.hash, r.dataSize, r.flags & ~RecordFlags::Compressed, r.rawFormId};
         h = fnv1a64(fields, sizeof(fields), h);
         h = fnv1a64("|", 1, h);

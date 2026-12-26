@@ -1,6 +1,7 @@
 #include "esp/StringTables.hpp"
 
 #include "util/Binary.hpp"
+#include "util/Text.hpp"
 
 namespace fo4mx {
 
@@ -23,6 +24,9 @@ void StringTables::load(StringFileKind kind, std::span<const uint8_t> bytes)
     if (directoryEnd > bytes.size() || directoryEnd + dataSize > bytes.size())
         throw FormatError("string table directory exceeds file size");
     const uint8_t* data = bytes.data() + directoryEnd;
+    const auto which = static_cast<uint8_t>(kind);
+    contentHash_ = fnv1a64(&which, 1, contentHash_ ? contentHash_ : 0xcbf29ce484222325ULL);
+    contentHash_ = fnv1a64(bytes.data(), bytes.size(), contentHash_);
 
     auto& table = tables_[static_cast<int>(kind)];
     table.reserve(count);

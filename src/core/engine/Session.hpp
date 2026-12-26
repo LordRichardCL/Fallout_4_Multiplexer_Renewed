@@ -92,6 +92,7 @@ struct PluginInfo {
     uint64_t fileSize = 0;
     int64_t modified = 0;   // Unix seconds
     uint64_t fileHash = 0;  // FNV-1a of the whole file (set by the scanner)
+    uint64_t textHash = 0;  // localised plugins: hash of the string tables used (Session::readStringTables)
     bool fromCache = false; // record index restored from the build cache
     uint32_t recordCount = 0;
     uint32_t newRecords = 0;
@@ -389,6 +390,9 @@ public:
 
     Record loadRecord(const RecordInstance& inst);
     const StringTables* stringTables(PluginIndex plugin);
+    // Reads the string tables of every localised plugin in the load order and sets their textHash. After the
+    // asset scan (tables may be in archives), before anything that normalises or caches records.
+    void readStringTables();
     std::vector<uint8_t> readAsset(std::string_view normalizedPath, size_t maxBytes = 0) const;
 
     // "EditorID [WEAP:0001F669]" (load order FormID)

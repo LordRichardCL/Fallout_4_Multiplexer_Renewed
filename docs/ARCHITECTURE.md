@@ -108,7 +108,7 @@ The Validation Engine counts, per `(record type, subrecord)`, how many decoded F
 
 1. decode the layout;
 2. replace every described FormID with its FormKey (bytes zeroed, keys kept beside them);
-3. resolve localised strings through the plugin's `.STRINGS`/`.DLSTRINGS`/`.ILSTRINGS` (read through the VFS, so string tables inside BA2s work), turning them into inline text. Output plugins are therefore not localised and need no string tables.
+3. resolve localised strings through the plugin's `.STRINGS`/`.DLSTRINGS`/`.ILSTRINGS` (read through the VFS, so string tables inside BA2s work; in the game's `sLanguage`, English for a table the plugin lacks in it; their hash is part of the cache key), turning them into inline text. Output plugins are therefore not localised and need no string tables.
 
 `engine/FieldModel` splits the normalised record into **fields**, the unit of comparison and merging:
 
