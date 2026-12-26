@@ -1800,8 +1800,6 @@ bool Pipeline::compile(ProgressSink& progress)
                         used += (used ? 2 : 0) + a.size();
                         present.insert(toLower(a));
                     }
-                const std::string lang =
-                    session_->install.config.language.empty() ? "en" : session_->install.config.language;
                 std::vector<PluginIndex> owners;
                 for (auto pi : compiled_->compiledPlugins)
                     if (!compiled_->hasArchiveLoader(pi))
@@ -1816,8 +1814,8 @@ bool Pipeline::compile(ProgressSink& progress)
                 for (auto pi : owners) {
                     const auto& p = session_->plugins[pi];
                     std::vector<std::string> archives;
-                    for (const auto& a : AssetScanner::pluginArchiveNames(p, lang))
-                        if (session_->vfs.find(toLower(a)) && !present.count(toLower(a)))
+                    for (const auto& a : AssetScanner::pluginArchives(*session_, p))
+                        if (!present.count(toLower(a)))
                             archives.push_back(a);
                     if (archives.empty())
                         continue;

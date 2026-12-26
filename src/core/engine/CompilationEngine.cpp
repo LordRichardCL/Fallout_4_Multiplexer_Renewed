@@ -3265,13 +3265,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         lost.editorId = m.editorId;
         out.lostFromPrevious.push_back(std::move(lost));
     }
-    std::string lang = session.install.config.language.empty() ? "en" : session.install.config.language;
     for (auto pi : out.compiledPlugins) {
         const auto& p = session.plugins[pi];
-        std::vector<std::string> archives;
-        for (const auto& a : AssetScanner::pluginArchiveNames(p, lang))
-            if (session.vfs.find(toLower(a)))
-                archives.push_back(a);
+        const auto archives = AssetScanner::pluginArchives(session, p);
         // A master that plugins staying in the load order still list: its name must stay loadable.
         const bool placeholder = session.masterPlaceholders.count(pi) != 0;
         if (archives.empty() && !placeholder)

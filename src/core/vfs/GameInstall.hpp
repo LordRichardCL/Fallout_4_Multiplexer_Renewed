@@ -96,6 +96,9 @@ struct ResolvedInstall {
 
     // Archives the engine loads from INI settings, in load order.
     std::vector<std::string> iniArchives() const;
+    // The language whose voice archives the game loads ("en", "de"...), lowercase: sLanguage in the game's
+    // INIs, or, when they do not say, the language chosen in Settings.
+    std::string voiceLanguage() const;
     size_t enabledModCount() const;
 };
 

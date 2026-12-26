@@ -391,6 +391,14 @@ std::vector<std::string> ResolvedInstall::iniArchives() const
     return out;
 }
 
+std::string ResolvedInstall::voiceLanguage() const
+{
+    std::string language = toLower(trim(ini.get("General", "sLanguage", "")));
+    if (language.empty())
+        language = toLower(trim(config.language));
+    return language.empty() ? "en" : language;
+}
+
 size_t ResolvedInstall::enabledModCount() const
 {
     return static_cast<size_t>(std::count_if(mods.begin(), mods.end(), [](const ModInfo& m) { return m.enabled; }));

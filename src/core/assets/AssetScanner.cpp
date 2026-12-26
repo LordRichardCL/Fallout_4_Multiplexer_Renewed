@@ -20,10 +20,22 @@
 
 namespace fo4mx {
 
-std::vector<std::string> AssetScanner::pluginArchiveNames(const PluginInfo& plugin, const std::string& language)
+std::vector<std::string> AssetScanner::pluginArchives(const Session& session, const PluginInfo& plugin)
 {
-    std::string base = plugin.baseName();
-    return {base + " - Main.ba2", base + " - Textures.ba2", base + " - Voices_" + language + ".ba2"};
+    const std::string base = plugin.baseName();
+    std::vector<std::string> out;
+    auto add = [&](std::string name) {
+        if (!session.vfs.find(toLower(name)))
+            return false;
+        out.push_back(std::move(name));
+        return true;
+    };
+    add(base + " - Main.ba2");
+    add(base + " - Textures.ba2");
+    const std::string language = session.install.voiceLanguage();
+    if (!add(base + " - Voices_" + language + ".ba2") && language != "en")
+        add(base + " - Voices_en.ba2");
+    return out;
 }
 
 std::vector<std::string> AssetScanner::pexStrings(const std::vector<uint8_t>& pex)
@@ -97,7 +109,6 @@ void AssetScanner::scan(Session& session, const AssetScanOptions& options, Progr
     auto& idx = session.assets;
     idx.clear();
     const auto& vfs = session.vfs;
-    const std::string language = session.install.config.language.empty() ? "en" : session.install.config.language;
 
     auto modOf = [&](const VirtualFileSystem::File& f) {
         auto it = session.install.vortexOwners.find(normalizeAssetPath(f.relativePath));
@@ -132,7 +143,7 @@ void AssetScanner::scan(Session& session, const AssetScanOptions& options, Progr
     spdlog::info("{} archives an earlier build added to the INI list load as their plugin's ({} listed as added)",
                  restored, session.registeredArchives.size());
     for (auto pi : session.loadOrder)
-        for (const auto& a : pluginArchiveNames(session.plugins[pi], language))
+        for (const auto& a : pluginArchives(session, session.plugins[pi]))
             queue(a, pi);
 
     // Record every "<plugin> - *.ba2" next to each plugin (loaded or not).

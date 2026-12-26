@@ -46,7 +46,7 @@ Untick **Show this screen at start-up** to go straight to the Dashboard next tim
 | Vortex | The Fallout 4 folder. Vortex deploys into `Data`, and its `vortex.deployment.json` is used to attribute files to mods. |
 | Standalone | The Fallout 4 folder. `plugins.txt` is read from `%LOCALAPPDATA%\Fallout4`. |
 
-Optional overrides: a different `plugins.txt`, a different INI folder, and the string table language (for localised plugins).
+Optional overrides: a different `plugins.txt`, a different INI folder, and the string table language (for localised plugins). Voice archives follow the game's own language (`sLanguage` in its INIs), and a plugin with no voices in that language gets its English ones, as in the game.
 
 **Never compile these plugins** lets you keep plugins in the load order. For example, keep a patch you are still editing.
 

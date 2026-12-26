@@ -21,8 +21,9 @@ class AssetScanner {
 public:
     static void scan(Session& session, const AssetScanOptions& options = {}, ProgressSink& progress = nullProgress());
 
-    // Archives the engine loads for one plugin ("<name> - Main.ba2" ...).
-    static std::vector<std::string> pluginArchiveNames(const PluginInfo& plugin, const std::string& language);
+    // Archives the engine loads for one plugin ("<name> - Main.ba2" ...), those that exist. Voices: the game's
+    // language, or English when the plugin has no voice archive in it, as the engine does.
+    static std::vector<std::string> pluginArchives(const Session& session, const PluginInfo& plugin);
 
     // Strings in a compiled Papyrus script's string table (Fallout 4, little-endian).
     static std::vector<std::string> pexStrings(const std::vector<uint8_t>& pex);

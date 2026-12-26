@@ -1134,6 +1134,47 @@ TEST(archive_list_never_exceeds_what_the_game_reads)
             CHECK(text.size() - std::string("SResourceArchiveList2=").size() <= Exporter::kArchiveListLimit);
 }
 
+// The game loads a plugin's voice archive in its own language (sLanguage), and the English one when the plugin
+// has none in it. A compiled plugin's is listed the same way, or its lines would be silent.
+TEST(voice_archives_follow_the_games_language)
+{
+    struct Case {
+        const char* name;
+        const char* ini;      // Fallout4.ini
+        const char* setting;  // the language in Settings
+        std::vector<std::string> shipped;
+        std::string expected; // "" = none
+    };
+    for (const Case& c : std::vector<Case>{
+             {"fallback", "[General]\nsLanguage=de\n", "en", {"en"}, "en"},
+             {"own", "[General]\nsLanguage=DE\n", "en", {"en", "de"}, "de"},
+             {"english", "[General]\nsLanguage=en\n", "en", {"en", "de"}, "en"},
+             {"other", "[General]\nsLanguage=en\n", "en", {"de"}, ""},
+             {"setting", "[Display]\niSize W=1920\n", "fr", {"en", "fr"}, "fr"},
+             {"settingfallback", "[Display]\niSize W=1920\n", "fr", {"en", "de"}, "en"}}) {
+        auto root = buildInstall(std::string("voicelanguage_") + c.name);
+        writeFile(root / "ini" / "Fallout4.ini", c.ini);
+        for (const auto& language : c.shipped)
+            writeGeneralBa2(root / "Game" / "Data" / ("ModA - Voices_" + language + ".ba2"),
+                            {{"sound\\voice\\moda.esp\\npcm\\00000800_1.fuz", std::vector<uint8_t>(16, 3)}}, true);
+        auto cfg = configFor(root);
+        cfg.databasePath.clear();
+        cfg.install.language = c.setting;
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        CHECK(p.compiledOutput()->isCompiled(p.session().findPlugin("ModA.esp")->index));
+        const auto* line = p.session().assets.find("sound\\voice\\moda.esp\\npcm\\00000800_1.fuz");
+        CHECK_EQ(line != nullptr, !c.expected.empty());
+        std::vector<std::string> voices;
+        for (const auto& a : Exporter::archiveList(p.session(), *p.compiledOutput(), root / "nowhere"))
+            if (a.find(" - Voices_") != std::string::npos)
+                voices.push_back(a);
+        CHECK_EQ(join(voices, ", "), c.expected.empty() ? std::string() : "ModA - Voices_" + c.expected + ".ba2");
+    }
+}
+
 // Fallout 4 reads Data\<plugin>.ini only while that plugin is active: the reference is Safe, because the
 // compiler carries the settings into the output's INI (plugin_inis_are_carried_into_the_output); a file
 // named after no plugin is not a reference.

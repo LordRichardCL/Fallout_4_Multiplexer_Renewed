@@ -251,7 +251,7 @@ Post-export, every written plugin is re-read: the master list must match the pla
 `AssetScanner` replicates engine priority:
 
 1. archives from the INI lists (`sResourceIndexFileList`, `sResourceStartUpArchiveList`, `SResourceArchiveList`, `SResourceArchiveList2`), defaulting to the 1.10.163 values;
-2. per active plugin in load order: `<name> - Main.ba2`, `<name> - Textures.ba2`, `<name> - Voices_<lang>.ba2`;
+2. per active plugin in load order: `<name> - Main.ba2`, `<name> - Textures.ba2`, `<name> - Voices_<lang>.ba2` (`<lang>` is the game's `sLanguage`; `Voices_en` when the plugin has no archive in it);
 3. loose files, which override all archives, by mod priority (the MO2 overwrite folder highest).
 
 Every source of every path is recorded, so the Asset Conflict Viewer shows the winner, the reason and every alternative.
