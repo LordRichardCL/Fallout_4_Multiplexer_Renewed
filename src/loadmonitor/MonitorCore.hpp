@@ -28,7 +28,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.4";
+constexpr const char* kMonitorVersionText = "0.9.5";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -851,6 +851,17 @@ public:
         return have_ ? static_cast<long long>(last_.commit) : -1;
     }
 
+    // The samples of committed memory from time `t` on (of the last hour), oldest first.
+    std::vector<std::uint64_t> commitsSince(long long t) const
+    {
+        std::lock_guard<std::mutex> lock(mu_);
+        std::vector<std::uint64_t> out;
+        for (const auto& [at, commit] : history_)
+            if (at >= t)
+                out.push_back(commit);
+        return out;
+    }
+
     // A report was written: the next one covers what happens from here (the stage in progress included).
     void mark()
     {
@@ -940,11 +951,57 @@ inline std::string growthLine(const std::vector<MemoryTracker::Growth>& g)
     return s;
 }
 
+// Committed memory that climbs, falls back to about where it began and climbs again: the same work done over
+// and over (a list grown from damaged data in a loop, say), which a single start-to-end difference hides.
+struct MemorySwings {
+    int falls = 0;               // times it fell back after climbing 4 GB or more
+    std::uint64_t high = 0;      // the highest it reached
+    std::uint64_t low = 0;       // where it fell back to, the last time
+    std::uint64_t last = 0;
+    bool repeating() const { return falls >= 2 || (falls == 1 && last >= low + (1ull << 30)); }
+};
+
+inline MemorySwings memorySwings(const std::vector<std::uint64_t>& commits)
+{
+    MemorySwings m;
+    if (commits.empty())
+        return m;
+    constexpr std::uint64_t kClimb = 4ull << 30;
+    const std::uint64_t base = commits.front();
+    std::uint64_t top = base;
+    bool fell = false; // fell back, and has not climbed 4 GB again
+    for (const std::uint64_t c : commits) {
+        m.last = c;
+        m.high = std::max(m.high, c);
+        if (fell) {
+            m.low = std::min(m.low, c);
+            if (c < m.low + kClimb)
+                continue;
+            fell = false;
+            top = c;
+        }
+        top = std::max(top, c);
+        // Back within a third of the climb: a list being moved as it grows gives back less than that.
+        if (top >= base + kClimb && c <= base + (top - base) / 3) {
+            ++m.falls;
+            m.low = c;
+            fell = true;
+        }
+    }
+    return m;
+}
+
 // For a silence note: what committed memory did since the silence began (no file activity seen). Growth
 // means the game is still working in memory (building forms, cells, scripts); no change means it is not
-// allocating: it may be computing (see the thread line that follows) or waiting.
-inline std::string memoryDuringSilence(long long delta)
+// allocating: it may be computing (see the thread line that follows) or waiting; climbing and falling back
+// means the same work may be repeating.
+inline std::string memoryDuringSilence(long long delta, const MemorySwings& swings = {})
 {
+    if (swings.repeating())
+        return "Committed memory climbed to " + gigabytes(swings.high) + " and fell back to " + gigabytes(swings.low) +
+               (swings.falls == 1 ? std::string(" and is climbing again")
+                                  : ", " + std::to_string(swings.falls) + " times so far,") +
+               " during this silence: the game may be repeating the same work, so waiting longer may not help";
     const long long mb = (delta < 0 ? -delta : delta) / (1024 * 1024);
     if (mb < 16)
         return "Committed memory did not change during this silence (" + memoryDelta(delta) +
@@ -1074,10 +1131,14 @@ inline std::string elapsedLine(bool save, long long elapsedMs, long long lastMs)
 // the game's or Windows'. A guess from where the threads are, never a confirmed cause.
 
 struct ThreadReading {
-    int mainPercent = -1;     // -1: unknown
-    int busiestPercent = 0;   // the busiest thread (any)
+    int busiestPercent = 0;    // the CPU use of the thread judged: the save's loading thread, else the busiest
     std::string busiestModule; // the module its innermost frame is in ("Fallout4.exe", "ntdll.dll", "X.dll")
-    std::string busiestModDll; // the first frame of that thread in a DLL that is neither the game's nor Windows'
+    std::string busiestModDll; // the mod's DLL it is working in ("" when the game or Windows is)
+    bool loadingSave = false;  // it is the thread that loads the save
+    std::string callerDll;     // the game is working, called through this mod's DLL (often only a hook)
+    std::string overlayDll;    // an overlay (Steam, Discord, ...) that sits in the game's window loop
+    int samples = 0;           // how many samples in a row found it in the same DLL (0: not counted)
+    long long samplesMs = 0;   // ... and over how long
 };
 
 inline bool windowsModule(std::string_view name)
@@ -1091,7 +1152,32 @@ inline bool windowsModule(std::string_view name)
     for (const char* w : kWindows)
         if (n == w)
             return true;
-    return n.rfind("msvcp", 0) == 0 || n.rfind("vcruntime", 0) == 0 || n.rfind("api-ms-", 0) == 0;
+    // Mod Organizer 2's virtual folders are on every file call: they count as Windows' file functions.
+    return n.rfind("msvcp", 0) == 0 || n.rfind("vcruntime", 0) == 0 || n.rfind("api-ms-", 0) == 0 ||
+           n == "usvfs_x64.dll";
+}
+
+// Overlays and screen recorders: they are called from the game's window loop on every frame, so they are on
+// the main thread's stack in every session, whatever the game is waiting for.
+inline bool overlayModule(std::string_view name)
+{
+    const std::string n = lowerAscii(name);
+    static const char* kOverlays[] = {"gameoverlayrenderer64.dll", "discordhook64.dll", "rtsshooks64.dll",
+                                      "nvspcap64.dll", "graphics-hook64.dll", "igo64.dll",
+                                      "eosovh-win64-shipping.dll"};
+    for (const char* o : kOverlays)
+        if (n == o)
+            return true;
+    return false;
+}
+
+// DLLs other mods' work passes through: the script extender, and fixes that take over the game's memory
+// functions. On a stack with another mod's DLL, that one is named.
+inline bool passedThroughModule(std::string_view name)
+{
+    const std::string n = lowerAscii(name);
+    return n.rfind("f4se_", 0) == 0 || n == "addictol.dll" || n == "buffout4.dll" || n == "bakascrapheap.dll" ||
+           n.rfind("x-cell", 0) == 0 || n.rfind("tbbmalloc", 0) == 0 || n.rfind("mimalloc", 0) == 0;
 }
 
 inline bool gameModule(std::string_view name)
@@ -1117,37 +1203,153 @@ inline std::vector<std::string> stackModules(std::string_view stack)
     return out;
 }
 
-// Fills the reading's modules from the busiest thread's stack.
+// Fills the reading's modules from the judged thread's stack. The DLL named is the innermost one of a mod,
+// before the DLLs its work passes through. When the game's own code is innermost, a mod further out is named
+// only if F4SE called it (its own work, calling the game): otherwise it is likely a hook the game runs through
+// all the time. An overlay is never named: it is noted apart.
 inline void readStack(ThreadReading& r, std::string_view stack)
 {
     const auto mods = stackModules(stack);
     r.busiestModule = mods.empty() ? std::string() : mods.front();
     r.busiestModDll.clear();
-    for (const auto& m : mods)
-        if (!windowsModule(m) && !gameModule(m) && lowerAscii(m) != "multiplexerloadmonitor.dll") {
-            r.busiestModDll = m;
-            break;
+    r.callerDll.clear();
+    r.overlayDll.clear();
+    std::string passedThrough, caller;
+    bool game = false;
+    for (const auto& m : mods) {
+        if (gameModule(m)) {
+            game = true;
+            caller.clear();
+        } else if (overlayModule(m)) {
+            if (!game && passedThrough.empty())
+                r.overlayDll = m;
+            if (!r.overlayDll.empty())
+                break; // in the window loop: what is further out only started the loop
+        } else if (passedThroughModule(m)) {
+            if (!caller.empty() && lowerAscii(m).rfind("f4se_", 0) == 0) {
+                r.busiestModDll = caller;
+                break;
+            }
+            if (!game && passedThrough.empty())
+                passedThrough = m;
+        } else if (!windowsModule(m) && lowerAscii(m) != "multiplexerloadmonitor.dll") {
+            if (!game) {
+                r.busiestModDll = m;
+                break;
+            }
+            if (caller.empty())
+                caller = m;
+            if (r.callerDll.empty())
+                r.callerDll = m;
         }
+    }
+    if (r.busiestModDll.empty() && r.overlayDll.empty())
+        r.busiestModDll = passedThrough;
 }
+
+// One thread of a sample. `stack` is empty when it was not looked at.
+struct ThreadUse {
+    unsigned long tid = 0;
+    int percent = 0;          // of one core
+    bool main = false;
+    bool loadingSave = false; // the thread F4SE's PreLoadGame message came on
+    std::string stack;
+};
+
+// Which thread says what the game is doing. While a save loads that is the thread loading it: the main
+// thread only draws the loading screen then, and uses a whole core doing it. Otherwise the busiest thread;
+// of threads about equally busy (within 10%), one that is in a mod's DLL.
+inline ThreadReading judgeThreads(const std::vector<ThreadUse>& threads)
+{
+    const ThreadUse* loading = nullptr;
+    for (const auto& t : threads)
+        if (t.loadingSave)
+            loading = &t;
+    const auto counts = [&](const ThreadUse& t) { return !loading || loading->main || !t.main; };
+    const ThreadUse* busiest = nullptr;
+    for (const auto& t : threads)
+        if (counts(t) && (!busiest || t.percent > busiest->percent))
+            busiest = &t;
+    const ThreadUse* judged = busiest;
+    if (loading && (loading->percent >= 20 || !busiest || busiest->percent < 20))
+        judged = loading;
+    ThreadReading r;
+    if (!judged)
+        return r;
+    const auto read = [](const ThreadUse& t) {
+        ThreadReading x;
+        x.busiestPercent = t.percent;
+        x.loadingSave = t.loadingSave;
+        readStack(x, t.stack);
+        return x;
+    };
+    r = read(*judged);
+    if (judged == loading || !r.busiestModDll.empty())
+        return r;
+    for (const auto& t : threads)
+        if (counts(t) && t.percent >= 20 && t.percent + 10 >= judged->percent)
+            if (ThreadReading other = read(t); !other.busiestModDll.empty())
+                return other;
+    return r;
+}
+
+// Counts the samples in a row that found the same DLL during one silence or hang (`episode` tells them apart).
+class SameDllCounter {
+public:
+    void add(ThreadReading& r, long long episode, long long now)
+    {
+        const std::string dll = lowerAscii(r.busiestModDll);
+        if (dll != dll_ || episode != episode_) {
+            dll_ = dll;
+            episode_ = episode;
+            count_ = 0;
+            since_ = now;
+        }
+        if (dll.empty())
+            return;
+        r.samples = ++count_;
+        r.samplesMs = now - since_;
+    }
+
+private:
+    std::string dll_;
+    long long episode_ = -1, since_ = 0;
+    int count_ = 0;
+};
 
 inline std::string silenceVerdict(const ThreadReading& r)
 {
-    if (r.busiestPercent < 2)
+    const std::string percent = std::to_string(r.busiestPercent) + "%";
+    if (r.busiestPercent < 2) {
+        if (r.loadingSave)
+            return "Waiting: the thread loading the save is not using the CPU" +
+                   (r.busiestModDll.empty() ? std::string() : ", and it is inside " + r.busiestModDll) +
+                   ". If this lasts for minutes, the game may be stuck (a deadlock)";
         return "Waiting: no thread is using the CPU. If this lasts for minutes, the game may be stuck (a deadlock)";
-    if (r.busiestPercent >= 20 && !r.busiestModDll.empty())
-        return "Busy inside " + r.busiestModDll + " (" + std::to_string(r.busiestPercent) +
-               "% CPU), a DLL that is neither the game's nor Windows': if this lasts, test without the mod it comes "
-               "from";
+    }
+    if (r.busiestPercent >= 20 && !r.busiestModDll.empty()) {
+        std::string s = "Busy inside " + r.busiestModDll + " (" + percent + " CPU)";
+        if (r.loadingSave)
+            s += " on the thread loading the save";
+        if (r.samples >= 2)
+            s += ", the same in " + std::to_string(r.samples) + " samples over " + duration(r.samplesMs);
+        if (r.samples >= 3)
+            return s + ": it may be stuck there. Test without the mod this DLL comes from";
+        return s + ", a DLL that is neither the game's nor Windows': if this lasts, test without the mod it comes from";
+    }
+    if (r.busiestPercent >= 20 && !r.overlayDll.empty())
+        return "The main thread is only running the game's window (" + percent + " CPU). " + r.overlayDll +
+               " is an overlay that is always there, so it is rarely the cause";
     if (r.busiestPercent >= 50 && (gameModule(r.busiestModule) || r.busiestModule.empty()))
-        return "Working in memory (CPU busy in the game, " + std::to_string(r.busiestPercent) +
-               "%): normal for a large load order";
+        return "Working in memory (CPU busy in the game, " + percent +
+               (r.callerDll.empty() ? std::string() : ", called through " + r.callerDll + ", often only a hook") +
+               "): normal for a large load order";
     if (r.busiestPercent >= 50)
-        return "Busy in Windows (" + r.busiestModule + ", " + std::to_string(r.busiestPercent) +
-               "% CPU): often memory being allocated or files being found";
-    return "Working slowly (busiest thread " + std::to_string(r.busiestPercent) +
-           "% CPU): the game is mostly waiting, for the disk or another thread";
+        return "Busy in Windows (" + r.busiestModule + ", " + percent +
+               " CPU): often memory being allocated or files being found";
+    return "Working slowly (" + std::string(r.loadingSave ? "the thread loading the save " : "busiest thread ") + percent +
+           " CPU): the game is mostly waiting, for the disk or another thread";
 }
-
 
 // ---- the mods behind output plugins (0.8) -------------------------------------------------------------
 //

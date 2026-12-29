@@ -493,6 +493,153 @@ TEST(load_monitor_reads_what_the_threads_are_doing)
     CHECK(fo4mx::loadmon::stackModules("could not be read").empty());
 }
 
+namespace {
+// A save load that never ends: the main thread draws the loading screen (an overlay in its window loop, two
+// mods the game runs through), and the thread loading the save goes round inside SomeMod.dll.
+const char* const kDrawing =
+    "win32u.dll+0x1064 <- USER32.dll+0xA333 <- gameoverlayrenderer64.dll+0x9F976 <- Fallout4.exe+0xD38E1B <- "
+    "HookA.dll+0x208184 <- HookB.dll+0xA2C75 <- Fallout4.exe+0xD36E10 <- KERNEL32.DLL+0x17374";
+const char* const kLoadingInMod =
+    "ntdll.dll+0x12C70 <- Addictol.dll+0x297637 <- f4se_1_10_163.dll+0x5FED1 <- SomeMod.dll+0x46F42 <- "
+    "SomeMod.dll+0x465B2 <- Addictol.dll+0x1D6A18 <- f4se_1_10_163.dll+0x5CE5F <- Fallout4.exe+0x1376E6E";
+} // namespace
+
+// 0.9.5: the thread that loads the save is judged, not the one drawing the loading screen, and the DLL named is
+// a mod's own, not an overlay's or one its work passes through.
+TEST(load_monitor_names_the_mod_on_the_loading_thread)
+{
+    namespace lm = fo4mx::loadmon;
+    lm::ThreadUse main{2060, 100, true, false, kDrawing}, loader{19832, 98, false, true, kLoadingInMod};
+    auto r = lm::judgeThreads({main, loader, {6104, 1, false, false, {}}});
+    CHECK_EQ(r.busiestModDll, std::string("SomeMod.dll"));
+    CHECK(r.loadingSave && r.busiestPercent == 98);
+    CHECK(lm::silenceVerdict(r).rfind("Busy inside SomeMod.dll (98% CPU) on the thread loading the save, a DLL", 0) == 0);
+
+    // The same DLL in sample after sample; another silence, or another DLL, starts the count again.
+    lm::SameDllCounter same;
+    same.add(r, 5, 0);
+    CHECK_EQ(r.samples, 1);
+    same.add(r, 5, 30000);
+    CHECK(lm::silenceVerdict(r).find("the same in 2 samples over 30.0 s, a DLL") != std::string::npos);
+    same.add(r, 5, 60000);
+    CHECK(lm::silenceVerdict(r).find("the same in 3 samples over 1 min 00 s: it may be stuck there") != std::string::npos);
+    same.add(r, 6, 90000);
+    CHECK_EQ(r.samples, 1);
+
+    // The loading thread waits: the busy main thread is still only the loading screen.
+    loader.percent = 0;
+    r = lm::judgeThreads({main, loader});
+    CHECK(lm::silenceVerdict(r).rfind("Waiting: the thread loading the save is not using the CPU, and it is inside SomeMod.dll", 0) == 0);
+    // ... unless another thread does the work.
+    r = lm::judgeThreads({main, loader, {7, 80, false, false, "Worker.dll+0x1 <- KERNEL32.DLL+0x2"}});
+    CHECK_EQ(r.busiestModDll, std::string("Worker.dll"));
+    CHECK(!r.loadingSave);
+
+    // A save loaded on the main thread itself.
+    r = lm::judgeThreads({{1, 99, true, true, kLoadingInMod}, {2, 99, false, false, "Other.dll+0x1"}});
+    CHECK_EQ(r.busiestModDll, std::string("SomeMod.dll"));
+
+    // No save loading: of two threads about equally busy, the one in a mod's DLL. A far less busy one is not blamed.
+    loader = {19832, 95, false, false, kLoadingInMod};
+    CHECK_EQ(lm::judgeThreads({main, loader}).busiestModDll, std::string("SomeMod.dll"));
+    loader.percent = 40;
+    r = lm::judgeThreads({main, loader});
+    CHECK(r.busiestModDll.empty());
+    CHECK(lm::silenceVerdict(r).rfind("The main thread is only running the game's window (100% CPU). gameoverlayrenderer64.dll", 0) == 0);
+    CHECK(lm::silenceVerdict(lm::judgeThreads({})).rfind("Waiting: no thread", 0) == 0);
+
+    // The game's own code is innermost: a DLL further out is only a hook, unless F4SE called it.
+    lm::readStack(r, "Fallout4.exe+0x1 <- HookA.dll+0x2 <- Fallout4.exe+0x3 <- f4se_1_10_163.dll+0x4 <- Fallout4.exe+0x5");
+    CHECK(r.busiestModDll.empty());
+    CHECK_EQ(r.callerDll, std::string("HookA.dll"));
+    CHECK(lm::silenceVerdict(r).rfind("Working in memory", 0) == 0);
+    CHECK(lm::silenceVerdict(r).find("HookA.dll, often only a hook") != std::string::npos);
+    lm::readStack(r, "Fallout4.exe+0x1 <- SomeMod.dll+0x2 <- Addictol.dll+0x3 <- f4se_1_10_163.dll+0x4 <- Fallout4.exe+0x5");
+    CHECK_EQ(r.busiestModDll, std::string("SomeMod.dll"));
+    // Nothing else there: the DLL work usually passes through is named after all.
+    lm::readStack(r, "ntdll.dll+0x1 <- Addictol.dll+0x2 <- Fallout4.exe+0x3");
+    CHECK_EQ(r.busiestModDll, std::string("Addictol.dll"));
+}
+
+// 0.9.5: memory that climbs and falls back again and again is told from ordinary growth.
+TEST(load_monitor_tells_repeated_memory_climbs_from_growth)
+{
+    namespace lm = fo4mx::loadmon;
+    auto gb = [](std::initializer_list<double> v) {
+        std::vector<std::uint64_t> out;
+        for (const double x : v)
+            out.push_back(static_cast<std::uint64_t>(x * 1024) << 20);
+        return out;
+    };
+    const auto once = lm::memorySwings(gb({20.5, 24.1, 29.9, 26, 34.7, 28.9, 42, 33.3, 25, 20.8}));
+    CHECK_EQ(once.falls, 1); // 25 and then 20.8 are one fall
+    CHECK(!once.repeating());
+    const auto again = lm::memorySwings(gb({20.5, 26, 42, 33.3, 20.8, 22, 22.8}));
+    CHECK(again.repeating());
+    const auto text = lm::memoryDuringSilence(2ll << 30, again);
+    CHECK(text.rfind("Committed memory climbed to 42.0 GB and fell back to 20.8 GB and is climbing again", 0) == 0);
+    const auto twice = lm::memorySwings(gb({20.5, 42, 20.8, 33.3, 42, 21.4}));
+    CHECK_EQ(twice.falls, 2);
+    CHECK(lm::memoryDuringSilence(0, twice).find("2 times so far") != std::string::npos);
+    // Growth, a list moved as it grows, small changes and freeing are none of these.
+    CHECK(!lm::memorySwings(gb({4, 8, 12, 16, 20})).repeating());
+    CHECK_EQ(lm::memorySwings(gb({4, 20, 15, 28, 22, 40, 31})).falls, 0);
+    CHECK_EQ(lm::memorySwings(gb({4, 6, 4, 6, 4})).falls, 0);
+    CHECK_EQ(lm::memorySwings(gb({20, 12, 4})).falls, 0);
+    CHECK_EQ(lm::memorySwings({}).falls, 0);
+    CHECK(lm::memoryDuringSilence(1200ll << 20, lm::memorySwings(gb({4, 5.2}))).find("grew +1.2 GB") != std::string::npos);
+}
+
+// An older monitor's log of a save load that never ends: its own reading blamed the overlay; the app reads the
+// samples again, names the mod, and does not call it a crash.
+TEST(load_monitor_log_of_an_endless_save_load_names_the_mod)
+{
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.%03llds] ", static_cast<long long>(at), 0LL);
+        log += stamp + text + "\r\n";
+    };
+    auto build = [&](const std::string& version, const std::string& reading) {
+        log.clear();
+        line(0, "Fallout 4 Multiplexer Load Monitor " + version + " loaded (F4SE 0.6.23, Fallout 4 1.10.163, thread 2060). "
+                "Observation only: nothing is changed.");
+        line(400, "Stage: Main menu reached | F4SE message GameLoaded (thread 2060)");
+        line(500, "Stage: Loading a save | F4SE message PreLoadGame: Save100 (thread 19832)");
+        fo4mx::loadmon::Snapshot s;
+        s.stage = "Loading a save";
+        s.stageSince = 500000;
+        s.current = "Reading a.dds (0.1 MB of 0.1 MB read so far)";
+        s.lastActivity = 530000;
+        const double memory[] = {20.5, 42, 20.8, 30, 42, 21};
+        for (int i = 0; i < 3; ++i) {
+            const double at = 545 + i * 30;
+            line(at, fo4mx::loadmon::quietLine(s, static_cast<long long>(at) * 1000));
+            line(at, "Threads using CPU, measured over 1.0 s (164 threads; 100% = one core): thread 2060 (main) 100%, "
+                     "thread 19832 98%, thread 6104 1%; main thread 100%");
+            line(at, std::string("  thread 2060 (main) is at: ") + kDrawing);
+            line(at, std::string("  thread 19832 is at: ") + kLoadingInMod);
+            line(at, "Reading: " + reading + " (a guess from where the threads are, not a confirmed cause)");
+            for (int k = 0; k < 2; ++k) {
+                char m[96];
+                std::snprintf(m, sizeof(m), "Memory: game %.1f GB committed (peak 42.0 GB), 14.4 GB in RAM", memory[i * 2 + k]);
+                line(at + 5 + k * 5, m);
+            }
+        }
+        return fo4mx::diagnostics::readLoadMonitorLog(log);
+    };
+    const auto r = build("0.9.4", "Busy inside gameoverlayrenderer64.dll (100% CPU), a DLL that is neither");
+    CHECK_EQ(r.silences.size(), size_t(1));
+    CHECK(r.silences[0].verdict.rfind("Busy inside SomeMod.dll (98% CPU) on the thread loading the save, the same in 3 "
+                                      "samples over 1 min 00 s", 0) == 0);
+    CHECK(r.silences[0].memory.find("2 times so far") != std::string::npos);
+    const auto ending = fo4mx::diagnostics::loadMonitorEnding(r);
+    CHECK(ending.rfind("The log ends during a save load, which had not finished", 0) == 0);
+    CHECK(ending.find("SomeMod.dll") != std::string::npos && ending.find("crash") == std::string::npos);
+    // From 0.9.5 the monitor's own reading is taken as written.
+    CHECK_EQ(build("0.9.5", "Busy inside Written.dll").silences[0].verdict, std::string("Busy inside Written.dll"));
+}
+
 // The app reads a monitor log: built here from the monitor's own line functions, so the two stay in step.
 TEST(load_monitor_log_is_read_in_plain_words)
 {

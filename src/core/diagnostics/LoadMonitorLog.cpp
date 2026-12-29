@@ -205,51 +205,72 @@ std::string seconds(double s)
 }
 
 // Thread samples (any version): "Threads using CPU ...: thread 12 (main) 98%, thread 40 40%; main thread 98%"
-// and "  thread 12 (main) is at: <stack>". A 0.8 log adds "Reading: <verdict> (...)".
+// and "  thread 12 (main) is at: <stack>". A 0.8 log adds "Reading: <verdict> (...)". The thread loading a save
+// is named in its PreLoadGame stage, and from 0.9.5 in the samples too.
 struct Samples {
-    std::string busiestTid;
-    int busiestPercent = -1;
-    std::map<std::string, std::string> stacks;
+    std::vector<loadmon::ThreadUse> list;
+    bool fresh = false;            // read, and not yet put into a verdict
+    unsigned long loadThread = 0;  // while a save loads
+    loadmon::SameDllCounter sameDll;
+
+    static unsigned long number(std::string_view t, size_t& i)
+    {
+        unsigned long v = 0;
+        while (i < t.size() && t[i] >= '0' && t[i] <= '9' && v < 400000000ul)
+            v = v * 10 + static_cast<unsigned long>(t[i++] - '0');
+        return v;
+    }
+    loadmon::ThreadUse& thread(unsigned long tid, std::string_view label)
+    {
+        auto it = std::find_if(list.begin(), list.end(), [&](const auto& t) { return t.tid == tid; });
+        if (it == list.end())
+            it = list.insert(list.end(), loadmon::ThreadUse{});
+        it->tid = tid;
+        it->main |= label.find("main") != std::string_view::npos;
+        it->loadingSave = tid == loadThread && tid != 0;
+        return *it;
+    }
     void threads(std::string_view text)
     {
-        busiestTid.clear();
-        busiestPercent = 0;
-        stacks.clear();
+        list.clear();
+        fresh = false;
         const size_t colon = text.find("one core):");
         if (colon == std::string_view::npos)
             return;
-        const std::string_view rest = text.substr(colon + 10);
-        const size_t t = rest.find("thread ");
-        if (t == std::string_view::npos)
-            return;
-        size_t i = t + 7;
-        while (i < rest.size() && rest[i] >= '0' && rest[i] <= '9')
-            busiestTid += rest[i++];
-        const size_t pct = rest.find('%', i);
-        if (pct == std::string_view::npos)
-            return;
-        size_t b = pct;
-        while (b > 0 && rest[b - 1] >= '0' && rest[b - 1] <= '9')
-            --b;
-        if (b < pct)
-            busiestPercent = std::stoi(std::string(rest.substr(b, pct - b)));
+        fresh = true;
+        // "thread 12 (main) 98%, thread 40 40%", up to "; main thread 98%".
+        std::string_view rest = text.substr(colon + 10);
+        rest = rest.substr(0, rest.find(';'));
+        for (size_t at = rest.find("thread "); at != std::string_view::npos; at = rest.find("thread ", at)) {
+            at += 7;
+            const unsigned long tid = number(rest, at);
+            const size_t pct = rest.find('%', at);
+            if (pct == std::string_view::npos)
+                return;
+            size_t b = pct;
+            while (b > at && rest[b - 1] >= '0' && rest[b - 1] <= '9')
+                --b;
+            if (tid && b < pct) {
+                auto& t = thread(tid, rest.substr(at, b - at));
+                t.percent = static_cast<int>(number(rest, b));
+            }
+            at = pct;
+        }
     }
     void stack(std::string_view text)
     {
         const size_t is = text.find(" is at: ");
-        std::string tid;
-        for (size_t i = text.find("thread ") + 7; i < text.size() && text[i] >= '0' && text[i] <= '9'; ++i)
-            tid += text[i];
-        stacks[tid] = std::string(text.substr(is + 8));
+        size_t i = text.find("thread ") + 7;
+        const unsigned long tid = number(text, i);
+        if (tid && i <= is)
+            thread(tid, text.substr(i, is - i)).stack = std::string(text.substr(is + 8));
     }
-    std::string verdict() const
+    // `episode` tells one silence or hang from the next.
+    std::string verdict(long long episode, double at)
     {
-        if (busiestPercent < 0)
-            return {};
-        loadmon::ThreadReading r;
-        r.busiestPercent = busiestPercent;
-        if (const auto it = stacks.find(busiestTid); it != stacks.end())
-            loadmon::readStack(r, it->second);
+        fresh = false;
+        auto r = loadmon::judgeThreads(list);
+        sameDll.add(r, episode, static_cast<long long>(at * 1000));
         return loadmon::silenceVerdict(r);
     }
 };
@@ -584,9 +605,13 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             return &r.silences.back().verdict;
         return nullptr;
     };
+    double samplesAt = 0;
     auto settleSamples = [&] {
-        if (auto* target = lastVerdictTarget(); target && target->empty())
-            *target = samples.verdict();
+        if (auto* target = lastVerdictTarget(); target && samples.fresh)
+            *target = samples.verdict(inHang ? -2 - static_cast<long long>(r.hangs.size())
+                                             : static_cast<long long>(r.silences.size()),
+                                      samplesAt);
+        samples.fresh = false;
     };
     size_t start = 0;
     while (start <= text.size()) {
@@ -618,6 +643,12 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                 r.silences.back().ended = true; // a stage began: the game was seen again
             inSilence = false;
             const size_t bar = t.find(" | ");
+            samples.loadThread = 0;
+            if (t.rfind("Stage: Loading a save | ", 0) == 0)
+                if (const size_t th = t.rfind(" (thread "); th != std::string_view::npos) {
+                    size_t i = th + 9;
+                    samples.loadThread = Samples::number(t, i);
+                }
             r.stages.push_back({std::string(t.substr(7, bar == std::string_view::npos ? std::string_view::npos : bar - 7)),
                                 at, bar == std::string_view::npos ? std::string() : std::string(t.substr(bar + 3))});
             if (r.stages.back().name == "Main menu reached")
@@ -669,7 +700,6 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             if (inSilence && !r.silences.empty() && !r.silences.back().ended &&
                 r.silences.back().lastObserved == s.lastObserved && r.silences.back().stage == s.stage) {
                 r.silences.back().ms = std::max(r.silences.back().ms, ms);
-                r.silences.back().verdict.clear(); // the newest samples say more
             } else {
                 r.silences.push_back(std::move(s));
             }
@@ -688,7 +718,6 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             const long long ms = parseDuration(t.substr(31));
             if (inHang && !r.hangs.empty() && !r.hangs.back().ended) {
                 r.hangs.back().ms = std::max(r.hangs.back().ms, ms);
-                r.hangs.back().verdict.clear();
             } else {
                 LoadMonitorReading::Hang h;
                 h.at = at;
@@ -717,16 +746,21 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             }
         } else if (t.rfind("Threads using CPU", 0) == 0) {
             samples.threads(t);
+            samplesAt = at;
         } else if (t.rfind("  thread ", 0) == 0 && t.find(" is at: ") != std::string_view::npos) {
             samples.stack(t);
         } else if (t.rfind("Reading: ", 0) == 0) {
-            if (auto* target = lastVerdictTarget()) {
+            // Monitors before 0.9.5 named the busiest thread even when it only drew the loading screen: their
+            // samples are read again here.
+            if (samples.fresh && loadmon::compareVersions(r.version, "0.9.5") < 0) {
+                settleSamples();
+            } else if (auto* target = lastVerdictTarget()) {
                 std::string v(t.substr(9));
                 if (const size_t cut = v.find(" (a guess"); cut != std::string::npos)
                     v.resize(cut);
                 *target = v;
             }
-            samples.busiestPercent = -1;
+            samples.fresh = false;
         } else if (t.rfind("Committed memory ", 0) == 0) {
             if (inSilence && !r.silences.empty()) {
                 std::string m(t);
@@ -858,6 +892,18 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
         }
     }
     settleSamples();
+    // Memory that kept climbing and falling back during a silence, from the memory lines in it (they go on
+    // after its last note).
+    for (auto& sil : r.silences) {
+        const double from = sil.at - static_cast<double>(sil.notedMs) / 1000.0;
+        const double to = sil.ended || &sil != &r.silences.back() ? from + static_cast<double>(sil.ms) / 1000.0 : r.lastLineAt;
+        std::vector<std::uint64_t> commits;
+        for (const auto& p : r.points)
+            if (p.commitGb > 0 && p.commitGb < 1e6 && p.at >= from && p.at <= to)
+                commits.push_back(static_cast<std::uint64_t>(p.commitGb * 1024.0) << 20);
+        if (const auto swings = loadmon::memorySwings(commits); swings.repeating())
+            sil.memory = loadmon::memoryDuringSilence(0, swings);
+    }
     // The silences after each plugin (the last one seen when it began).
     for (const auto& sil : r.silences) {
         std::string plugin = observedPlugin(sil.lastObserved);
@@ -910,9 +956,20 @@ std::string loadMonitorEnding(const LoadMonitorReading& r)
         return "The log ends during the start-up (stage: " + stage +
                ") without the closing line: the game crashed or was ended while starting. Look for a crash log.";
     if (!r.stages.empty() && (r.stages.back().name == "Loading a save" ||
-                              r.stages.back().name.rfind("New game", 0) == 0))
+                              r.stages.back().name.rfind("New game", 0) == 0)) {
+        // Nothing read for a minute and more at the end: a load that never finished, not a crash.
+        if (!r.silences.empty() && !r.silences.back().ended && r.silences.back().ms >= 60000) {
+            const auto& s = r.silences.back();
+            return "The log ends " +
+                   std::string(r.stages.back().name == "Loading a save" ? "during a save load"
+                                                                        : "while a new game was starting") +
+                   ", which had not finished: nothing was read for " + loadmon::duration(s.ms) +
+                   " or longer, so the game was probably stuck and then ended by hand." +
+                   (s.verdict.empty() ? "" : " Threads: " + s.verdict + " (a guess from where the threads were).");
+        }
         return "The log ends while " + std::string(r.stages.back().name == "Loading a save" ? "loading a save" : "starting a new game") +
                ", without the closing line: the game crashed or was ended during the load. Look for a crash log.";
+    }
     return "The log ends without the closing line" +
            std::string(r.heartbeats ? " after an ordinary heartbeat" : "") +
            ": the game crashed (or was ended without hanging first). Look for a crash log from Buffout 4.";

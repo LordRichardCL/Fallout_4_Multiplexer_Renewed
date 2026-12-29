@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 4); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 5); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -162,6 +162,8 @@ f4se_abi::PluginHandle g_handle = f4se_abi::kPluginHandleInvalid;
 DWORD g_mainThread = 0;   // the thread F4SE loads plugins on: the game's main thread
 DWORD g_dataThread = 0;   // the thread that sent GameDataReady (the game's data loader)
 DWORD g_watchThread = 0;
+std::atomic<DWORD> g_loadThread{0}; // the thread loading a save, while it loads (0: none)
+SameDllCounter g_sameDll;            // used by the watchdog thread only
 
 using CreateFileW_t = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileA_t = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -773,6 +775,7 @@ void onMessage(Msg::Message* msg)
             break;
         case Msg::kGameLoaded:
             g_newGameAt.store(-1);
+            g_loadThread.store(0);
             g_loading.store(false);
             milestone("Main menu reached", "F4SE message GameLoaded" + thread);
             log("At main menu: " + counts(), true);
@@ -784,6 +787,7 @@ void onMessage(Msg::Message* msg)
 #endif
             break;
         case Msg::kNewGame:
+            g_loadThread.store(0);
             g_loading.store(true);
             g_inPlay.store(false);
             g_loadingSave.store(false);
@@ -793,6 +797,7 @@ void onMessage(Msg::Message* msg)
             break;
         case Msg::kPreLoadGame: {
             g_newGameAt.store(-1);
+            g_loadThread.store(GetCurrentThreadId()); // F4SE sends this from the game's load function
             g_loading.store(true);
             g_inPlay.store(false);
             std::string save;
@@ -809,6 +814,7 @@ void onMessage(Msg::Message* msg)
             break;
         }
         case Msg::kPostLoadGame:
+            g_loadThread.store(0);
             g_loading.store(false);
             if (g_loadingSave.exchange(false)) {
                 std::string name;
@@ -986,7 +992,8 @@ std::unordered_map<DWORD, unsigned long long> threadTimes()
     return out;
 }
 
-void sampleThreads()
+// `episode` tells one silence or hang from the next (the time it began).
+void sampleThreads(long long episode)
 {
     struct Usage {
         DWORD tid;
@@ -1003,10 +1010,13 @@ void sampleThreads()
         usage.push_back({tid, it == before.end() ? 0 : total - std::min(total, it->second)});
     }
     std::sort(usage.begin(), usage.end(), [](const Usage& a, const Usage& b) { return a.delta > b.delta; });
-    const auto label = [](DWORD tid) {
+    const DWORD loadThread = g_loadThread.load();
+    const auto label = [loadThread](DWORD tid) {
         std::string s = "thread " + std::to_string(tid);
         if (tid == g_mainThread)
-            s += " (main)";
+            s += tid == loadThread ? " (main, loading the save)" : " (main)";
+        else if (tid == loadThread)
+            s += " (loading the save)";
         else if (tid == g_dataThread)
             s += " (data loader)";
         return s;
@@ -1031,31 +1041,29 @@ void sampleThreads()
             line += "; main thread " + std::to_string(percent(main->delta)) + "%";
         log(line);
     }
-    // Where the main thread and the two busiest others are.
+    // Where the main thread, the thread loading the save and the busiest others are (three in all).
     std::vector<DWORD> look{g_mainThread};
+    if (loadThread && loadThread != g_mainThread)
+        look.push_back(loadThread);
     for (const auto& u : usage)
-        if (look.size() < 3 && u.tid != g_mainThread && u.tid != g_watchThread && u.tid != GetCurrentThreadId() &&
-            percent(u.delta) >= 5)
+        if (look.size() < 3 && u.tid != g_mainThread && u.tid != loadThread && u.tid != g_watchThread &&
+            u.tid != GetCurrentThreadId() && percent(u.delta) >= 5)
             look.push_back(u.tid);
-    // The busiest of the game's threads (not the monitor's own) for the plain reading.
-    ThreadReading reading;
-    DWORD busiest = 0;
+    // The game's threads (not the monitor's own) for the plain reading.
+    std::vector<ThreadUse> threads;
     for (const auto& u : usage)
-        if (u.tid != g_watchThread && u.tid != GetCurrentThreadId()) {
-            busiest = u.tid;
-            reading.busiestPercent = static_cast<int>(percent(u.delta));
-            break;
-        }
-    for (const auto& u : usage)
-        if (u.tid == g_mainThread)
-            reading.mainPercent = static_cast<int>(percent(u.delta));
+        if (u.tid != g_watchThread && u.tid != GetCurrentThreadId())
+            threads.push_back({u.tid, static_cast<int>(percent(u.delta)), u.tid == g_mainThread, u.tid == loadThread, {}});
     for (const DWORD tid : look)
         if (tid && tid != GetCurrentThreadId()) {
             const std::string stack = stackText(tid);
-            if (tid == busiest)
-                readStack(reading, stack);
+            for (auto& x : threads)
+                if (x.tid == tid)
+                    x.stack = stack;
             log("  " + label(tid) + " is at: " + stack);
         }
+    ThreadReading reading = judgeThreads(threads);
+    g_sameDll.add(reading, episode, now());
     const std::string verdict = silenceVerdict(reading);
     log("Reading: " + verdict + " (a guess from where the threads are, not a confirmed cause)");
     {
@@ -1123,13 +1131,13 @@ struct Heartbeat {
             hungNoted = true;
             log(notRespondingLine(s, t, hungMs), true);
             if (g_cfg.threads)
-                sampleThreads();
+                sampleThreads(hungSince);
             nextHungSample = t + 30000;
         } else if (hungNoted && t >= nextHungSample) {
             // Still hung: where the threads are now, at a gap that grows to every 10 minutes.
             log(notRespondingLine(s, t, hungMs), true);
             if (g_cfg.threads)
-                sampleThreads();
+                sampleThreads(hungSince);
             nextHungSample = t + std::min<long long>(600000, std::max<long long>(30000, hungMs / 2));
         }
         if (!g_cfg.heartbeatMs)
@@ -1190,10 +1198,12 @@ DWORD WINAPI watchdog(LPVOID)
 #if FO4MX_LOADMON_MEMORY
                     // Since the silence began: the sample at its last observed activity.
                     if (const long long before = g_mem.commitAt(s.lastActivity); before >= 0)
-                        log(memoryDuringSilence(g_commitNow.load() - before) + ". " + memoryOverlayText(), true);
+                        log(memoryDuringSilence(g_commitNow.load() - before, memorySwings(g_mem.commitsSince(s.lastActivity))) +
+                                ". " + memoryOverlayText(),
+                            true);
 #endif
                     if (g_cfg.threads)
-                        sampleThreads();
+                        sampleThreads(s.lastActivity);
                     // 15 s, then every 30 s, growing to every 10 minutes for a long silence.
                     const long long gap = std::min<long long>(600000, std::max<long long>(30000, (t - s.lastActivity) / 2));
                     nextNote = t + gap;

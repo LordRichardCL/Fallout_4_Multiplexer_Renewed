@@ -1,9 +1,17 @@
-MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.4)
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.5)
 ===============================================================
 
 On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
 the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
 here). Leave out the versions the page already lists.
+
+
+--- 0.9.5 ------------------------------------------------------------------
+
+When a save never finishes loading, the log and the overlay now look at the part of the game that loads the save, not the part that draws the loading screen, so they name the right mod
+Overlays such as Steam's, Discord's and RivaTuner's are no longer named as the cause: they are there in every session
+When the same mod is still busy after several checks in a row, the log says so and for how long
+Memory that keeps climbing and dropping back is now pointed out: the same work may be repeating, so waiting longer may not help
 
 
 --- 0.9.4 ------------------------------------------------------------------
