@@ -97,11 +97,11 @@ The monitor still only watches Windows calls the game makes (opening and reading
 
 ## More detail: what is needed, and what is read (0.9.7)
 
-`Detail=1` in the ini, on by default since 0.9.9. It works in its own low-priority thread: at start it reads the first few KB of each plugin, and while a save loads it reads the save's plugin list and notes which parts of the archives are read. With `Detail=0` that thread isn't started, and the log is smaller. An ini kept from 0.9.7 or 0.9.8 still says `Detail=0`.
+`Detail=1` in the ini, on by default since 0.9.9. It works in its own low-priority thread: at start it reads the first few KB of each plugin, and while a save loads it reads the save's plugin list and notes which parts of the archives are read. With `Detail=0` that thread isn't started. An ini kept from 0.9.7 or 0.9.8 still says `Detail=0`.
 
 - **What the plugins need.** Before the game reads its plugins, the monitor reads the masters of each plugin that `Plugins.txt` switches on, and logs the ones that aren't loaded: `Plugin needs: B.esp needs ammo.esl (not in Data)`, or `(in Data, but switched off)`. A plugin that is switched on but not in Data is logged too. Plugins.txt and Fallout4.ccc are read as the game process sees them, so Mod Organizer 2's profile is the one used. If Plugins.txt can't be read, only plugins missing from Data are named.
 - **What the save needs.** When a save starts to load, its own plugin list is read from the save file: `Save needs: Save110 (Commonwealth, level 48): 2 of the 755 plugins it was made with not loaded: …`. This is what is behind the game's "content no longer present" question. Both lists are also in the short report.
-- **What is read from the archives.** While a save loads, each part of an archive the game reads is noted, and written about twice a second: `Archive reads: SomeMod - Main.ba2 | 1F0000+20000` (where, and how much, in hex). The app, with the load order scanned, names the files there with their mod, lists the skeletons and the last files read, and saves the whole list as a table (**Save File List…**). `TrackReads=0` turns this part off too.
+- **What is read from the archives.** With `Compact=0`, while a save loads, each part of an archive the game reads is noted, and written about twice a second: `Archive reads: SomeMod - Main.ba2 | 1F0000+20000` (where, and how much, in hex). The app, with the load order scanned, names the files there with their mod, lists the skeletons and the last files read, and saves the whole list as a table (**Save File List…**). `TrackReads=0` turns this part off too.
 
 - **What F4SE mods stored with the save (0.9.8).** F4SE keeps mods' own data in a `.f4se` file beside each save and hands it to them as the save loads. `Mod data in the save: Save100 (Commonwealth, level 48): 12.3 MB from 14 F4SE mods: …` lists each mod's share, largest first, marks 10 MB or more as LARGE (this monitor's own choice, not a limit of the game's), and says when a mod's data doesn't add up. F4SE knows mods only by a short code each one chose, such as `F4EE`, so some have to be matched to a mod by hand.
 
@@ -110,6 +110,22 @@ What it can't tell:
 - The game reads archives 64 KB at a time. Small files stored in the same block can't be told apart, so the app says *or a file beside it*.
 - A file the game already had in memory isn't read again, and a file in no archive is never read. A file that isn't listed was not necessarily missing. The game looks files up in a list of its own, so a missing mesh leaves no trace here; seeing that would need a hook inside the game, which this monitor doesn't do.
 - The game doesn't say which plugin asked for a file.
+
+## The compact log (0.10.0)
+
+`Compact=1` (or `true`) is the default. In a full log about nine lines in ten name one opened or missing file each, which made players' logs 400 to 570 KB. The same five logs come to 35 to 73 KB as compact ones. `Compact=0` (or `false`) writes the full log exactly as before. An ini from an earlier version has no `Compact` line, so it gives a compact log.
+
+What a compact log keeps in full: stages, load times, the order and history of saves, F4SE mods, what plugins and saves need, mod data, silences and freezes with their thread samples and readings, warnings, file access, and loading during play.
+
+What is shorter in it:
+
+- **Files opened.** Only the last 20 are named, always at the end of the log under `-- The last files opened …`, so a log cut short by a crash still ends with them. Before a note about a silence, a freeze or a refused save they stay in place. The lines there are older than the ones above them; the times say so.
+- **Loose files** are counted by folder (`Loose files by folder: …`), and files looked for and not found by type (`Not found and not listed: …`). Missing meshes, textures, sounds, scripts and the like are still named, up to 300.
+- **Plugins** that are switched on are listed on a few long lines (`Plugins switched on, 1 to 130 of 748: …`), with `Detail=1`.
+- **Archive reads** (`Detail=1`): only the last 200 before each of those notes.
+- **Memory** is logged every 30 seconds instead of every 5 while loading, and at once when the game's memory moves by 1 GB or its video memory by 5% of the budget. `Still running` is kept every 10 minutes. The newest of either is always at the end.
+
+The log says near its top that it is compact and how to get a full one, and so does the app's reading. For *which loose files replace an archive's copy* and **Save File List…** it needs a full one.
 
 ## Reads that can't be seen, and the save itself (0.9.8)
 
@@ -184,7 +200,7 @@ The bar at the bottom (0.3) fills with how much of the file being read has been 
 
 ## Settings
 
-All settings are optional. They go in `MultiplexerLoadMonitor.ini`, next to the DLL:
+All settings are optional. Those that are 1 or 0 can also be `true` or `false` (0.10.0). They go in `MultiplexerLoadMonitor.ini`, next to the DLL:
 
 ```ini
 [Monitor]
@@ -206,6 +222,7 @@ KeepLogs=5          ; earlier sessions' logs kept in "MultiplexerLoadMonitor Log
 LoadTimes=1         ; write each start-up and save load time to "MultiplexerLoadMonitor Load Times.tsv" (0 = off)
 Report=1            ; the short report beside the log (0.9.6); 0 = not written
 Detail=1            ; what the save and the plugins need, and the files read from archives while a save loads (0.9.7); 0 = off
+Compact=1           ; a compact log: files opened are counted, only the last ones named (0.10.0); 0 = the full log
 ```
 
 The toggle key (0.4) shows the overlay at any time, also in the game after a load, or hides it, until it is pressed again. The monitor only reads the key's state while the game is in front: it never catches the key, so the game gets it too. That's why the default is F10, which Fallout 4 doesn't use. Ctrl is sneak by default, so Ctrl+X also crouches. With `Overlay=0` there is no overlay, and the key does nothing.
@@ -235,6 +252,7 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - The app reads logs of older monitors by the same rules: it judges their thread samples and memory lines again instead of repeating their `Reading:` line.
 - `F4SE mod: …`, `Save order: …`, `Save history: …` and `Quick check: …` (0.9.6): see *Helping with a load that hangs*.
 - `Plugin needs: …`, `Save needs: …`, `Archive reads: …`, `Mod data in the save: …` (0.9.8) and `Detail: …` (0.9.7, `Detail=1`): see *More detail*.
+- `Loose files by folder: …`, `Not found and not listed: …`, `Plugins switched on, …` and `-- The last files opened …` (0.10.0): see *The compact log*.
 - `Load time: …` (0.8) gives how long a start-up or a save load took.
 - `Mods behind N output plugins read from …` (0.8): the names file for the overlay was found.
 - `Last archive position: …`, `Not found: …`, `Loose file: …`, `File opens: …`, `Reading speed: …`, `Files named so far: …` and `Loading during play: …` (0.9): see *File access, loading during play and the report*.

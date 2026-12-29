@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 9); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 10, 0); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -104,6 +104,7 @@ struct Config {
     int keepLogs = 5;                   // earlier sessions' logs kept (0: the log is replaced, as before 0.8)
     bool loadTimes = true;              // write each load's time to the load times file
     bool report = true;                 // write the short report beside the log
+    bool compact = true;                // files opened are counted, not listed, and the last ones kept
     bool detail = true;                 // what the save and the plugins need, and the files read from archives
 } g_cfg;
 // Whether the overlay is drawn into the game's picture (Present wrapped): DrawInGame, and for auto whether
@@ -181,6 +182,10 @@ std::atomic<bool> g_pluginsLoaded{false}; // F4SE has loaded every plugin: they 
 ArchiveReads g_archiveReads;
 std::string g_detailSave;             // under g_reportLock; emptied when taken
 
+// Compact=1: what is counted in place of a line each.
+Tally g_looseFolders, g_notListed;
+std::atomic<int> g_notFoundListed{0};
+
 using CreateFileW_t = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileA_t = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using ReadFile_t = BOOL(WINAPI*)(HANDLE, LPVOID, DWORD, LPDWORD, LPOVERLAPPED);
@@ -232,7 +237,11 @@ std::wstring wide(const std::string& s)
 
 // One line: wall clock, then time since load. Lines are not flushed one by one (that would slow the
 // game's loading); Windows keeps what was written even if the game hangs or is ended.
-void log(const std::string& text, bool flush = false)
+// In a compact log a line stays, or is one of the last files opened, or takes the place of the one before.
+enum class LogAs { Keep, File, Status };
+CompactLog g_compactLog; // under g_logLock
+
+void write(const std::string& text, bool flush, LogAs as)
 {
     std::lock_guard<std::mutex> lock(g_logLock);
     if (g_log == INVALID_HANDLE_VALUE)
@@ -245,9 +254,40 @@ void log(const std::string& text, bool flush = false)
                   t.wMilliseconds, ms / 1000, ms % 1000);
     const std::string line = stamp + text + "\r\n";
     DWORD written = 0;
-    WriteFile(g_log, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    if (!g_cfg.compact) {
+        WriteFile(g_log, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    } else {
+        const CompactLog::Write w = as == LogAs::File     ? g_compactLog.file(line)
+                                    : as == LogAs::Status ? g_compactLog.status(line)
+                                                          : g_compactLog.keep(line);
+        LARGE_INTEGER at{};
+        at.QuadPart = static_cast<LONGLONG>(w.at);
+        if (SetFilePointerEx(g_log, at, nullptr, FILE_BEGIN))
+            WriteFile(g_log, w.bytes.data(), static_cast<DWORD>(w.bytes.size()), &written, nullptr);
+        if (w.cut)
+            SetEndOfFile(g_log);
+    }
     if (flush)
         FlushFileBuffers(g_log);
+}
+
+void log(const std::string& text, bool flush = false)
+{
+    write(text, flush, LogAs::Keep);
+}
+
+// Before a note about a silence, a freeze or a refused save: a compact log keeps what was opened and read last.
+void keepLastFiles()
+{
+    if (!g_cfg.compact)
+        return;
+    {
+        std::lock_guard<std::mutex> lock(g_logLock);
+        g_compactLog.settle();
+    }
+    if (g_cfg.detail)
+        for (const auto& l : g_archiveReads.lines())
+            log(l);
 }
 
 #if FO4MX_LOADMON_MEMORY
@@ -293,14 +333,19 @@ void readConfig()
 {
     const std::wstring file = moduleDir() + kStem + L".ini";
     wchar_t buf[32] = {};
+    const auto on = [&file](const wchar_t* name, bool otherwise) {
+        wchar_t text[32] = {};
+        GetPrivateProfileStringW(L"Monitor", name, L"", text, 32, file.c_str());
+        return settingOn(utf8(text), otherwise);
+    };
     GetPrivateProfileStringW(L"Monitor", L"Overlay", L"auto", buf, 32, file.c_str());
     const std::string o = lowerAscii(utf8(buf));
     g_cfg.overlay = (o == "0" || o == "off") ? 0 : (o == "1" || o == "on") ? 1 : -1;
-    g_cfg.looseFiles = GetPrivateProfileIntW(L"Monitor", L"LooseFiles", 0, file.c_str()) != 0;
-    g_cfg.trackReads = GetPrivateProfileIntW(L"Monitor", L"TrackReads", 1, file.c_str()) != 0;
-    g_cfg.menus = GetPrivateProfileIntW(L"Monitor", L"MenuMovies", 1, file.c_str()) != 0;
+    g_cfg.looseFiles = on(L"LooseFiles", false);
+    g_cfg.trackReads = on(L"TrackReads", true);
+    g_cfg.menus = on(L"MenuMovies", true);
     g_cfg.quietMs = 1000LL * std::max(5, static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"QuietSeconds", 15, file.c_str())));
-    g_cfg.threads = GetPrivateProfileIntW(L"Monitor", L"ThreadSamples", 1, file.c_str()) != 0;
+    g_cfg.threads = on(L"ThreadSamples", true);
     {
         wchar_t key[64] = {};
         GetPrivateProfileStringW(L"Monitor", L"ToggleKey", L"F10", key, 64, file.c_str());
@@ -320,7 +365,7 @@ void readConfig()
         const int beat = static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"HeartbeatSeconds", 60, file.c_str()));
         g_cfg.heartbeatMs = beat <= 0 ? 0 : 1000LL * std::clamp(beat, 10, 3600);
     }
-    g_cfg.memory = GetPrivateProfileIntW(L"Monitor", L"Memory", 1, file.c_str()) != 0;
+    g_cfg.memory = on(L"Memory", true);
     {
         wchar_t d[32] = {};
         GetPrivateProfileStringW(L"Monitor", L"DrawInGame", L"auto", d, 32, file.c_str());
@@ -328,9 +373,10 @@ void readConfig()
         g_cfg.drawInGame = (v == "0" || v == "off") ? 0 : (v == "1" || v == "on") ? 1 : -1;
     }
     g_cfg.keepLogs = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"KeepLogs", 5, file.c_str())), 0, 50);
-    g_cfg.loadTimes = GetPrivateProfileIntW(L"Monitor", L"LoadTimes", 1, file.c_str()) != 0;
-    g_cfg.report = GetPrivateProfileIntW(L"Monitor", L"Report", 1, file.c_str()) != 0;
-    g_cfg.detail = GetPrivateProfileIntW(L"Monitor", L"Detail", 1, file.c_str()) != 0;
+    g_cfg.loadTimes = on(L"LoadTimes", true);
+    g_cfg.report = on(L"Report", true);
+    g_cfg.detail = on(L"Detail", true);
+    g_cfg.compact = on(L"Compact", true);
 }
 
 // ---- the log before, and the load times ------------------------------------------------------------
@@ -550,6 +596,7 @@ void saveStarts(const std::string& save)
         if (g_cfg.detail)
             g_detailSave = save;
     }
+    g_archiveReads.forgetLast();
     log("Save order: " + shortSaveName(save) + ", " + order);
     if (!note.empty())
         log("Save history: " + note, true);
@@ -618,8 +665,12 @@ void afterOpen(const std::wstring& name, HANDLE h, DWORD disposition, DWORD erro
         // A file the game asked for under Data that is not there (the app checks whether any mod provides it).
         if (disposition == OPEN_EXISTING && (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)) {
             const std::string rel = dataRelative(utf8(name), g_dataDir);
-            if (!rel.empty() && g_notFound.first(rel))
-                log("Not found: " + rel);
+            if (!rel.empty() && g_notFound.first(rel)) {
+                if (!g_cfg.compact || (missingMatters(rel) && g_notFoundListed.fetch_add(1) < 300))
+                    log("Not found: " + rel);
+                else
+                    g_notListed.add(extensionOf(rel));
+            }
         }
         return;
     }
@@ -642,8 +693,11 @@ void afterOpen(const std::wstring& name, HANDLE h, DWORD disposition, DWORD erro
         if (!g_cfg.looseFiles && !isPrecombineOrPrevis(path, g_dataDir)) {
             // Named once, so the app can say which loose files override an archive's copy.
             const std::string rel = dataRelative(path, g_dataDir);
-            if (!rel.empty() && g_looseNames.first(rel))
-                log("Loose file: " + rel);
+            if (!rel.empty() && g_looseNames.first(rel)) {
+                if (g_cfg.compact)
+                    g_looseFolders.add(topFolder(rel));
+                write("Loose file: " + rel, false, LogAs::File);
+            }
             return;
         }
     }
@@ -672,10 +726,15 @@ void afterOpen(const std::wstring& name, HANDLE h, DWORD disposition, DWORD erro
         g_saveFileAt.store(t);
         g_saveFileBytes.store(f->bytes.load());
         log("Save file opened: " + f->name + " (" + megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ")");
-    } else if (first)
-        log(std::string("Opened ") + kindName(kind) + " " + path + " (" +
-            megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ", thread " + std::to_string(GetCurrentThreadId()) +
-            ")");
+    } else if (first) {
+        if (g_cfg.compact && kind == FileKind::Loose)
+            g_looseFolders.add(topFolder(dataRelative(path, g_dataDir)));
+        // The game's message box after a refused save tells the app what it asked.
+        const bool stays = kind == FileKind::Loose && lowerAscii(f->name) == "messageboxmenu.swf";
+        write(std::string("Opened ") + kindName(kind) + " " + path + " (" +
+                  megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ", thread " + std::to_string(GetCurrentThreadId()) + ")",
+              false, stays ? LogAs::Keep : LogAs::File);
+    }
 }
 
 HANDLE WINAPI onOpenW(LPCWSTR name, DWORD a, DWORD s, LPSECURITY_ATTRIBUTES sa, DWORD d, DWORD f, HANDLE t)
@@ -881,6 +940,12 @@ void logAccess()
     log("Files named so far: " + std::to_string(g_notFound.distinct()) + " not found under Data" +
         (g_notFound.full() ? " (only the first 5000 are listed)" : "") + ", " + std::to_string(g_looseNames.distinct()) +
         " loose files" + (g_looseNames.full() ? " (only the first 5000 are listed)" : ""));
+    if (g_cfg.compact) {
+        if (const auto s = g_looseFolders.changes(15); !s.empty())
+            log("Loose files by folder: " + s);
+        if (const auto s = g_notListed.changes(8); !s.empty())
+            log("Not found and not listed: " + s);
+    }
 }
 
 // A new game's world has loaded: from here on the session is play (heartbeat, loading during play), not
@@ -998,6 +1063,8 @@ void onMessage(Msg::Message* msg)
                     g_lastSaveMs = ms;
             }
             g_inPlay.store(msg->data != nullptr);
+            if (!msg->data)
+                keepLastFiles();
             logAccess();
             milestone(msg->data ? "Save loaded" : "Save load failed",
                       std::string("F4SE message PostLoadGame: ") + (msg->data ? "loaded" : "the game reports failure") +
@@ -1039,6 +1106,8 @@ bool onMenu(void*, void*)
         g_state.completed(what, now());
         if (n == 1)
             log("First menu movie created: the game's interface is running", true);
+        else if (g_cfg.compact)
+            ; // the count is in the summary
         else if (n <= 50)
             log(what);
         else if (n == 51)
@@ -1396,6 +1465,9 @@ void checkPluginNeeds()
         log("Detail: Plugins.txt could not be read or switches no plugin on, so only plugins missing from Data are told");
         return;
     }
+    if (g_cfg.compact) // a full log lists the files themselves
+        for (const auto& l : nameLines("Plugins switched on", g_active.names))
+            log(l);
     size_t checked = 0, problems = 0;
     std::vector<std::string> needs;
     const auto problem = [&](const std::string& line) {
@@ -1526,8 +1598,9 @@ DWORD WINAPI detailThread(void*)
                 checkModData(save);
                 checkSaveNeeds(save);
             }
-            for (const auto& l : g_archiveReads.lines())
-                log(l);
+            if (!g_cfg.compact) // else only the last ones, with a note (keepLastFiles)
+                for (const auto& l : g_archiveReads.lines())
+                    log(l);
         } catch (...) {
         }
     }
@@ -1566,6 +1639,7 @@ HWND heartbeatWindow(); // the game's main window (with the overlay)
 // Windows, a note when it stops for long enough and when it answers again, and the heartbeat.
 struct Heartbeat {
     long long nextBeat = -1;  // -1: not running (loading, or off)
+    long long beatKept = -600000;
     long long hungSince = -1; // when the window was first seen hung (Windows marks it after 5 s)
     bool hungNoted = false;
     long long nextHungSample = 0;
@@ -1615,6 +1689,7 @@ struct Heartbeat {
         }
         if (hung && hungMs >= 10000 && !hungNoted) {
             hungNoted = true;
+            keepLastFiles();
             log(notRespondingLine(s, t, hungMs), true);
             report(s, hungMs, false);
             if (g_cfg.threads)
@@ -1639,7 +1714,11 @@ struct Heartbeat {
             if (const std::string m = memoryOverlayText(); !m.empty())
                 line += ". " + m;
 #endif
-            log(line, true);
+            // A compact log keeps one every 10 minutes, and always the last one.
+            const bool stays = hung || t - beatKept >= 600000;
+            if (stays)
+                beatKept = t;
+            write(line, true, stays ? LogAs::Keep : LogAs::Status);
         }
     }
 };
@@ -1718,6 +1797,7 @@ DWORD WINAPI watchdog(LPVOID)
                 }
                 if (quickDone < std::size(kQuickChecksMs) && t - s.lastActivity >= kQuickChecksMs[quickDone]) {
                     ++quickDone;
+                    keepLastFiles();
                     log(quickCheckLine(s, t));
                     quietNow(t - s.lastActivity);
                     sampleThreads(s.lastActivity);
@@ -1740,6 +1820,7 @@ DWORD WINAPI watchdog(LPVOID)
                     nextNote = s.lastActivity + g_cfg.quietMs;
                 }
                 if (t >= nextNote) {
+                    keepLastFiles();
                     log(quietLine(s, t), true);
                     quietNow(t - s.lastActivity);
                     g_reportDue.store(true);
@@ -1818,7 +1899,7 @@ DWORD WINAPI watchdog(LPVOID)
                 if (!line.empty())
                     log(line);
 #if FO4MX_LOADMON_MEMORY
-                logMemoryNow();
+                logMemoryNow(true);
 #endif
             }
         } catch (...) {
@@ -2339,11 +2420,14 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             " (margin " + std::to_string(g_cfg.margin) + ")" + ", memory readings " + (g_cfg.memory ? "on" : "off") +
             ", draw in the game " + (g_cfg.drawInGame < 0 ? "auto" : g_cfg.drawInGame ? "always" : "never") +
             ", logs kept " + std::to_string(g_cfg.keepLogs) + ", load times " + (g_cfg.loadTimes ? "on" : "off") +
-            ", short report " + (g_cfg.report ? "on" : "off") + ", detail " + (g_cfg.detail ? "on" : "off") + ", toggle key " +
+            ", short report " + (g_cfg.report ? "on" : "off") + ", detail " + (g_cfg.detail ? "on" : "off") + ", compact log " + (g_cfg.compact ? "on" : "off") + ", toggle key " +
             (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +
                  (g_cfg.toggleKeyText.empty() || lowerAscii(g_cfg.toggleKeyText) == "none"
                       ? std::string()
                       : " (\"" + g_cfg.toggleKeyText + "\" not understood)")));
+        if (g_cfg.compact)
+            log("Note: this is a compact log: files opened are counted, and only the last ones are named. If you are asked "
+                "for a log of everything, set Compact=0 in MultiplexerLoadMonitor.ini (beside the DLL) and start the game again.");
         g_state.stage("F4SE loading plugins", now());
         g_state.completed("F4SEPlugin_Load", now());
 
@@ -2377,6 +2461,8 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
 
         if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, &g_watchThread))
             CloseHandle(t);
+        if (g_cfg.compact)
+            g_archiveReads.onlyLast(200);
         if (g_cfg.detail)
             if (HANDLE t = CreateThread(nullptr, 0, detailThread, nullptr, 0, nullptr))
                 CloseHandle(t);

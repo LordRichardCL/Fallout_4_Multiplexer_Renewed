@@ -1599,9 +1599,10 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
     // The session on a time line above the reading, and the two together as a one-file HTML report.
     const auto parsed = dg::readLoadMonitorFile(toPath(file));
     const auto timeline = dg::loadMonitorTimeline(parsed);
-    // Detail=1: every file read from the archives while saves loaded, as a table.
+    // Detail=1: every file read from the archives while saves loaded, as a table (a compact log has only the last
+    // ones, and the reading names them).
     std::string filesTable;
-    if (assets && !parsed.archiveReads.empty())
+    if (assets && !parsed.compact && !parsed.archiveReads.empty())
         filesTable = dg::loadMonitorFilesTable(parsed, dg::resolveLoadMonitorAssets(parsed, *assets));
     // A save the game refused to load: the newest such save that is still in the saves folder, to check.
     std::filesystem::path refused;

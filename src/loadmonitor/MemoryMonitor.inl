@@ -124,11 +124,26 @@ std::string memoryOverlayText()
     return g_memOverlay;
 }
 
-void logMemoryNow()
+MemorySample g_memLogged; // the last one that stays in the log, and when (the watchdog's and F4SE's threads)
+long long g_memLoggedAt = -100000;
+std::mutex g_memLoggedLock;
+
+// With each read summary (often), or as a stage begins. In a compact log a reading that says little new takes the
+// place of the one before.
+void logMemoryNow(bool often = false)
 {
     MemorySample m;
-    if (g_mem.last(m))
-        log(memoryLine(m));
+    if (!g_mem.last(m))
+        return;
+    std::lock_guard<std::mutex> lock(g_memLoggedLock);
+    const long long t = now();
+    if (often && g_cfg.compact && !memoryWorthALine(g_memLogged, m, t - g_memLoggedAt)) {
+        write(memoryLine(m), false, LogAs::Status);
+        return;
+    }
+    g_memLogged = m;
+    g_memLoggedAt = t;
+    log(memoryLine(m));
 }
 
 // A stage began (milestone): memory is counted from here for it.

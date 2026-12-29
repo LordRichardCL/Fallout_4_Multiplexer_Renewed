@@ -1157,6 +1157,137 @@ TEST(load_monitor_report_has_a_part_for_the_mod_author)
     CHECK_EQ(d.quiet.places.size(), size_t(5));
 }
 
+// 0.10.0 (Compact=1): files are counted, and the last ones opened are always at the log's end.
+TEST(load_monitor_compact_log)
+{
+    namespace lm = fo4mx::loadmon;
+    // The file as Windows would have it after each write.
+    std::string file;
+    const auto apply = [&](const lm::CompactLog::Write& w) {
+        CHECK(w.at <= file.size());
+        file.replace(static_cast<size_t>(w.at), std::min(file.size() - static_cast<size_t>(w.at), w.bytes.size()), w.bytes);
+        CHECK_EQ(w.cut, file.size() > w.at + w.bytes.size());
+        if (w.cut)
+            file.resize(static_cast<size_t>(w.at) + w.bytes.size());
+    };
+    const std::string head = "-- The last files opened (a compact log does not list the others):\r\n";
+    lm::CompactLog log;
+    apply(log.keep("A\r\n"));
+    CHECK_EQ(file, std::string("A\r\n"));
+    std::string last;
+    for (int i = 0; i < 50; ++i) {
+        const std::string line = "file " + std::to_string(i) + (i % 7 ? "" : " with a longer name") + "\r\n";
+        apply(log.file(line));
+        if (i >= 30)
+            last += line;
+    }
+    CHECK_EQ(file, "A\r\n" + head + last);
+    apply(log.keep("B\r\n")); // before them: they stay at the end
+    CHECK_EQ(file, "A\r\nB\r\n" + head + last);
+    apply(log.status("running 1, all is well\r\n"));
+    apply(log.status("running 2\r\n"));
+    CHECK_EQ(file, "A\r\nB\r\n" + head + last + "running 2\r\n");
+    log.settle(); // a silence: they stay where they are, and what follows comes after
+    apply(log.keep("quiet\r\n"));
+    CHECK_EQ(file, "A\r\nB\r\n" + head + last + "quiet\r\n");
+    log.settle();
+    apply(log.file("one\r\n"));
+    apply(log.keep("end\r\n"));
+    CHECK_EQ(file, "A\r\nB\r\n" + head + last + "quiet\r\nend\r\n" + head + "one\r\n");
+
+    for (const char* yes : {"1", "true", "TRUE", " Yes", "on ; a comment", "1            ; x", "10"})
+        CHECK(lm::settingOn(yes, false));
+    for (const char* no : {"0", "false", "No", "off", "0;x"})
+        CHECK(!lm::settingOn(no, true));
+    CHECK(lm::settingOn("", true) && !lm::settingOn("", false) && lm::settingOn("maybe", true) && !lm::settingOn("-1", false));
+
+    lm::Tally t;
+    CHECK(t.changes(5).empty());
+    for (const char* p : {"Textures\\Shared\\a.dds", "textures\\shared\\Cubemaps\\b.dds", "Meshes\\x.nif", "Fallout4 - Geometry.csg"})
+        t.add(lm::topFolder(p));
+    CHECK_EQ(t.changes(5), std::string("Textures\\Shared 2, (Data) 1, Meshes 1"));
+    CHECK(t.changes(5).empty()); // nothing new
+    t.add("z");
+    CHECK_EQ(t.changes(1), std::string("Textures\\Shared 2 and 3 more (3)"));
+    CHECK(lm::extensionOf("A - Main.BA2") == ".ba2" && lm::extensionOf("x") == "(no extension)");
+    CHECK(lm::missingMatters("Meshes\\Gone\\x.NIF") && !lm::missingMatters("X - Main.ba2") && !lm::missingMatters("X.ini"));
+    CHECK(!lm::missingMatters("Strings\\x_en.dds") && !lm::missingMatters(""));
+
+    // Memory readings that stay: every 30 s, or when much changed.
+    lm::MemorySample was, is;
+    was.commit = is.commit = 10ull << 30;
+    was.vramBudget = is.vramBudget = 5ull << 30;
+    was.vramUsed = is.vramUsed = 4ull << 30;
+    CHECK(!lm::memoryWorthALine(was, is, 5000) && lm::memoryWorthALine(was, is, 30000));
+    is.commit = 9ull << 30; // it fell
+    CHECK(lm::memoryWorthALine(was, is, 5000));
+    is.commit = was.commit + (900ull << 20);
+    CHECK(!lm::memoryWorthALine(was, is, 5000));
+    is.vramUsed += 260ull << 20;
+    CHECK(lm::memoryWorthALine(was, is, 5000));
+
+    std::vector<std::string> names;
+    for (int i = 0; i < 300; ++i)
+        names.push_back("Some Plugin, number " + std::to_string(i) + ".esp");
+    const auto lines = lm::nameLines("Plugins switched on", names);
+    CHECK(lines.size() == 3 && lines[0].rfind("Plugins switched on, 1 to ", 0) == 0 && lines[0].size() < 3100);
+    CHECK(lines[2].find(" to 300 of 300: ") != std::string::npos && lines[2].find("number 299.esp") != std::string::npos);
+    CHECK(lm::nameLines("x", {}).empty());
+
+    // Of the archive reads only the last ones are kept, and given once.
+    lm::TrackedFile a;
+    a.name = "A - Main.ba2";
+    lm::ArchiveReads reads;
+    reads.onlyLast(3);
+    for (std::uint64_t i = 0; i < 10; ++i)
+        reads.add(&a, i * 0x20000, 0x10000);
+    CHECK(reads.lines() == std::vector<std::string>{"Archive reads: A - Main.ba2 | E0000+10000 100000+10000 120000+10000"});
+    CHECK(reads.lines().empty());
+    reads.add(&a, 0x40000, 0x10000);
+    CHECK(reads.lines() == std::vector<std::string>{"Archive reads: A - Main.ba2 | 40000+10000"});
+    for (std::uint64_t i = 0; i < 5; ++i)
+        reads.add(&a, i * 0x20000, 0x10000);
+    reads.forgetLast(); // another save
+    CHECK(reads.lines().empty());
+    lm::ArchiveReads all; // a full log keeps them all
+    all.add(&a, 0, 0x10000);
+    all.forgetLast();
+    CHECK_EQ(all.lines().size(), size_t{1});
+}
+
+// The app reads a compact log: it says what one leaves out, and its last lines are older than those before.
+TEST(load_monitor_app_reads_a_compact_log)
+{
+    namespace lm = fo4mx::loadmon;
+    namespace dg = fo4mx::diagnostics;
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.000s] ", static_cast<long long>(at));
+        log += stamp + text + "\r\n";
+    };
+    line(0, "Fallout 4 Multiplexer Load Monitor 0.10.0 loaded (F4SE 0.7.9, Fallout 4 1.11.240, thread 1). Observation only: nothing is changed.");
+    line(0, "Settings: overlay auto, loose files tracked, detail on, compact log on, toggle key F10");
+    line(50, "Loose files by folder: Textures\\Shared 44, Meshes\\Precombined 2");
+    line(50, "Not found and not listed: .ini 739, .ba2 688");
+    line(60, "Stage: Loading a save | F4SE message PreLoadGame: Save1 (thread 2)");
+    line(60, "Save order: Save1, first save loaded since the game started");
+    line(70, "Loading during play: 4.0 s, 40.0 MB read (from +66.0 s); most from A.ba2 40.0 MB");
+    log += "-- The last files opened (a compact log does not list the others):\r\n";
+    line(65, "Opened loose file C:\\G\\Data\\Textures\\Shared\\x.dds (0.1 MB, thread 2)");
+    line(66, "Opened archive C:\\G\\Data\\A.ba2 (0.1 MB, thread 2)");
+    const auto r = dg::readLoadMonitorLog(log);
+    CHECK(r.compact);
+    CHECK_EQ(r.lastLineAt, 70.0);
+    const auto text = dg::formatLoadMonitorReading(r);
+    CHECK(text.find("A compact log (Compact=1)") != std::string::npos);
+    CHECK(text.find("by folder: Textures\\Shared 44, Meshes\\Precombined 2") != std::string::npos);
+    CHECK(text.find("only counted (this is usual): .ini 739, .ba2 688") != std::string::npos);
+    CHECK(text.find("Loose files the game opened: 1") == std::string::npos); // it opened 46
+    log.replace(log.find("compact log on"), 14, "compact log off");
+    CHECK(!dg::readLoadMonitorLog(log).compact);
+}
+
 // The archive reads of a load: joined per archive, read back by the app, and a line cut short is harmless.
 TEST(load_monitor_archive_reads_round_trip)
 {

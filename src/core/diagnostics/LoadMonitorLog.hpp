@@ -156,6 +156,8 @@ struct LoadMonitorReading {
     // while each save loaded (`load`: 0 for the first save load of the log).
     std::vector<std::string> saveNeeds, pluginNeeds;
     std::vector<std::string> modData;    // 0.9.8, Detail=1: what the F4SE mods stored beside each save loaded
+    bool compact = false;                // 0.10.0: files opened are counted, only the last ones are named
+    std::string looseFolders, notListed; // ... "Textures\\Shared 44, ...", "1433 .ba2, ..."
     std::string hiddenReads;             // the game's reads were not seen, and why (also told from older logs)
     std::vector<std::string> saveLoads; // the save of each load, as the monitor names it
     struct ArchiveRead {

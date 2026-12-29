@@ -93,16 +93,17 @@ Off by default. Try it on a copy of a save, or a new game.
 
 ## 10. Load Monitor 0.9
 
-Only with the Load Monitor installed (a separate mod on Nexus Mods; replace any earlier edition with 0.9.9). Scan the load order in the app before reading the log, so it can name files.
+Only with the Load Monitor installed (a separate mod on Nexus Mods; replace any earlier edition with 0.10.0). Scan the load order in the app before reading the log, so it can name files.
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
 | ☐ | Start the game and load a save; watch the overlay while it loads. | *Starting for … (last time …: about N%)*, the percentage rising. | a screenshot |
 | ☐ | Open `MultiplexerLoadMonitor Report.txt` in `Documents\My Games\Fallout4\F4SE` (0.9.6). | The save with *loaded in …* and *first save loaded since the game started*, and your F4SE mods with versions. No folder path or character name. | the report |
 | ☐ | Load a save, and end the game from Task Manager while it loads. Start the game again and open the log. | `Save history: Last time, the load of … never finished` near the top. | the log |
-| ☐ | With `Detail=1` in `MultiplexerLoadMonitor.ini` (the default), switch off a plugin one of your saves was made with, start the game and load that save. Close the game without saving. | The log has `Detail: checked what N plugins need`, `Save needs: …` naming that plugin as switched off, `Mod data in the save: …` with no DAMAGED, `Save file opened:` and `Save file closed:` once for that save, and `Archive reads:` lines. Opening the load menu alone adds no `Save file` lines. Load the save once more with `Detail=0`: it takes about as long. | the log |
+| ☐ | With `Compact=1` in `MultiplexerLoadMonitor.ini` (the default), start the game, load a save and quit. Look at the log's size and its end. | Under about 100 KB, `compact log on` in the `Settings:` line, `-- The last files opened` near the end with no more than 20 files under it, and `Monitor unloading` as the last line. | the log |
+| ☐ | Set `Compact=0`, and `Detail=1` (the default). Switch off a plugin one of your saves was made with, start the game and load that save. Close the game without saving. | The log has `Detail: checked what N plugins need`, `Save needs: …` naming that plugin as switched off, `Mod data in the save: …` with no DAMAGED, `Save file opened:` and `Save file closed:` once for that save, and `Archive reads:` lines. Opening the load menu alone adds no `Save file` lines. Load the save once more with `Detail=0`: it takes about as long. | the log |
 | ☐ | Read that log in the app with the load order scanned; press **Save File List…**. | *Files read from archives while saves loaded*, with a skeleton listed, and a table with the files. | the log and the reading |
-| ☐ | Set `Detail=1` again, switch the plugin back on. | — | — |
+| ☐ | Set `Compact=1` and `Detail=1` again, switch the plugin back on. | — | — |
 | ☐ | Play 10 minutes: go through two doors and fast travel once. Quit normally. | — | — |
 | ☐ | **Diagnostics → Read Load Monitor Log**. | A time line above the text; *File access* with your drives' speed; *Video memory* with a peak; *Loading during play* with roughly one burst per door or fast travel. | the log and the reading |
 | ☐ | If the reading lists *Files the game asked for that were not in Data*: check one of the named files in the mod manager. | It really is missing (no mod has it), and the folder names a mod you have. | the folder and file names |

@@ -1,9 +1,16 @@
-MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.9)
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.10.0)
 ===============================================================
 
 On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
 the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
 here). Leave out the versions the page already lists.
+
+
+--- 0.10.0 -----------------------------------------------------------------
+
+New ini setting: Compact, on by default. The log is about a tenth of the size and keeps what is needed to find a fault: load times, saves, silences, threads, memory, F4SE mods, missing plugins and the last 20 files opened
+Set Compact=0 for the full log, exactly as before
+Settings that are 1 or 0 can now also be true or false
 
 
 --- 0.9.9 ------------------------------------------------------------------

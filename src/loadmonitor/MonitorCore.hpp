@@ -29,7 +29,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.9";
+constexpr const char* kMonitorVersionText = "0.10.0";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -50,6 +50,25 @@ inline int compareVersions(std::string_view a, std::string_view b)
             return x < y ? -1 : 1;
     }
     return 0;
+}
+
+// A setting that is on or off: 1/0, and true/false, yes/no, on/off. Anything else is the default. What follows a
+// space or a ";" is a comment.
+inline bool settingOn(std::string_view text, bool otherwise)
+{
+    while (!text.empty() && (text.front() == ' ' || text.front() == '\t'))
+        text.remove_prefix(1);
+    std::string s(text.substr(0, text.find_first_of(" \t;")));
+    for (char& c : s)
+        if (c >= 'A' && c <= 'Z')
+            c = static_cast<char>(c + ('a' - 'A'));
+    if (s == "true" || s == "yes" || s == "on")
+        return true;
+    if (s == "false" || s == "no" || s == "off")
+        return false;
+    if (s.empty() || s.find_first_not_of("0123456789") != std::string::npos)
+        return otherwise;
+    return s.find_first_not_of('0') != std::string::npos;
 }
 
 constexpr const char* kNotACause =
@@ -759,6 +778,15 @@ inline std::string memoryDelta(long long bytes)
     else
         std::snprintf(buf, sizeof(buf), "%c%.0f MB", bytes < 0 ? '-' : '+', mb);
     return buf;
+}
+
+// In a compact log: whether a reading stays, beside the one before that did. Every 30 s, and sooner when the
+// game's memory moved by 1 GB (it climbs and falls back in some hangs) or its video memory by 5% of the budget.
+inline bool memoryWorthALine(const MemorySample& before, const MemorySample& m, long long ms)
+{
+    const auto apart = [](std::uint64_t a, std::uint64_t b) { return a > b ? a - b : b - a; };
+    return ms >= 30000 || apart(m.commit, before.commit) >= (1ull << 30) ||
+           (m.vramBudget && apart(m.vramUsed, before.vramUsed) >= m.vramBudget / 20);
 }
 
 // The log's full line.
@@ -2397,19 +2425,176 @@ inline std::string hiddenReadsText(const std::string& by)
            ". A silence may be reading that goes unseen, and Detail=1 can't list what is read";
 }
 
+// ---- the compact log (0.10.0, Compact=1) ----------------------------------------------------------------
+// Nine tenths of a full log are a line for each file opened. A compact one counts them, and keeps the last ones
+// at its end, written over as others come: a log that stops short still ends with what was opened last.
+class CompactLog {
+public:
+    static constexpr size_t kLast = 20;
+    struct Write {
+        std::uint64_t at = 0; // from here ...
+        std::string bytes;    // ... to the file's new end
+        bool cut = false;     // the file was longer
+    };
+    // A line that stays.
+    Write keep(const std::string& line)
+    {
+        status_.clear(); // older than this line, and says no more than it
+        Write w = end(line);
+        end_ += line.size();
+        return w;
+    }
+    // One file opened: stays while it is one of the last.
+    Write file(const std::string& line)
+    {
+        files_.push_back(line);
+        if (files_.size() > kLast)
+            files_.pop_front();
+        return end({});
+    }
+    // "Still running" and the like: takes the place of the one before.
+    Write status(const std::string& line)
+    {
+        status_ = line;
+        return end({});
+    }
+    // Something happened that the last files may explain: they stay, where they are.
+    void settle()
+    {
+        end_ += lastFiles().size();
+        files_.clear();
+    }
+
+private:
+    std::string lastFiles() const
+    {
+        std::string s;
+        for (const auto& f : files_)
+            s += f;
+        return s.empty() ? s : "-- The last files opened (a compact log does not list the others):\r\n" + s;
+    }
+    Write end(const std::string& line)
+    {
+        Write w{end_, line + lastFiles() + status_, false};
+        const std::uint64_t size = w.at + w.bytes.size();
+        w.cut = size < size_;
+        size_ = size;
+        return w;
+    }
+    std::deque<std::string> files_;
+    std::string status_;
+    std::uint64_t end_ = 0, size_ = 0; // what stays ends here; the file does
+};
+
+// How many of each: "Textures\\Shared 44, Meshes\\Actors 12 and 3 more (5)". Most first.
+class Tally {
+public:
+    void add(const std::string& key)
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        auto& e = counts_[lowerAscii(key)];
+        if (e.first.empty())
+            e.first = key;
+        ++e.second;
+        changed_ = true;
+    }
+    // Empty when nothing came since the last time.
+    std::string changes(size_t most)
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        if (!changed_)
+            return {};
+        changed_ = false;
+        std::vector<std::pair<std::string, size_t>> v;
+        for (const auto& [k, e] : counts_)
+            v.push_back(e);
+        std::sort(v.begin(), v.end(), [](const auto& a, const auto& b) { return a.second != b.second ? a.second > b.second : a.first < b.first; });
+        std::string s;
+        size_t rest = 0;
+        for (size_t i = 0; i < v.size(); ++i)
+            if (i < most)
+                s += (i ? ", " : "") + v[i].first + " " + std::to_string(v[i].second);
+            else
+                rest += v[i].second;
+        if (v.size() > most)
+            s += " and " + std::to_string(v.size() - most) + " more (" + std::to_string(rest) + ")";
+        return s;
+    }
+
+private:
+    std::mutex m_;
+    std::unordered_map<std::string, std::pair<std::string, size_t>> counts_;
+    bool changed_ = false;
+};
+// The first two folders of a path under Data, "Textures\\Shared"; "(Data)" for a file directly in it.
+inline std::string topFolder(std::string_view rel)
+{
+    const size_t a = rel.find('\\');
+    if (a == std::string_view::npos)
+        return "(Data)";
+    return std::string(rel.substr(0, std::min(rel.find('\\', a + 1) == std::string_view::npos ? a : rel.find('\\', a + 1), rel.size())));
+}
+inline std::string extensionOf(std::string_view name)
+{
+    const size_t dot = name.find_last_of('.');
+    return dot == std::string_view::npos ? "(no extension)" : lowerAscii(name.substr(dot));
+}
+// Whether a file the game did not find can matter: something it draws, animates, plays or runs. Strings files
+// (looked for beside every plugin, localised or not), INIs and archives are only tried.
+inline bool missingMatters(std::string_view rel)
+{
+    static const char* kinds[] = {".nif", ".dds", ".bgsm", ".bgem", ".hkx", ".wav", ".xwm", ".fuz", ".lip",
+                                  ".pex", ".swf", ".uvd", ".tri", ".ssf", ".bto", ".btr", ".gfx"};
+    if (lowerAscii(rel.substr(0, 8)) == "strings\\")
+        return false;
+    const std::string e = extensionOf(rel);
+    return std::any_of(std::begin(kinds), std::end(kinds), [&](const char* k) { return e == k; });
+}
+// Names on as few lines as go: "Plugins switched on, 1 to 130 of 748: A.esp; B.esp".
+inline std::vector<std::string> nameLines(const std::string& what, const std::vector<std::string>& names, size_t length = 3000)
+{
+    std::vector<std::string> out;
+    for (size_t i = 0; i < names.size();) {
+        const size_t first = i;
+        std::string s;
+        for (; i < names.size() && (s.empty() || s.size() + names[i].size() < length); ++i)
+            s += (s.empty() ? "" : "; ") + names[i];
+        out.push_back(what + ", " + std::to_string(first + 1) + " to " + std::to_string(i) + " of " + std::to_string(names.size()) + ": " + s);
+    }
+    return out;
+}
+
 // The parts of archives read while a save loads. The game's reading threads add to it; the detail thread writes
 // what came since, about twice a second, as one line per archive with neighbouring reads joined:
 // "Archive reads: SomeMod - Main.ba2 | 1F0000+20000 250000+10000" (where and how much, in hex).
 class ArchiveReads {
 public:
     static constexpr size_t kMost = 400000; // reads kept per session: far beyond a long load, so a loop ends
+    // For a compact log: only the last ones, until they are asked for.
+    void onlyLast(size_t n) { last_ = n; }
     void add(const TrackedFile* f, std::uint64_t at, std::uint64_t size)
     {
         std::lock_guard<std::mutex> lock(m_);
+        if (last_ && size) {
+            if (reads_.size() < last_)
+                reads_.push_back({f, at, size});
+            else
+                reads_[next_++ % last_] = {f, at, size};
+            return;
+        }
         if (count_ >= kMost || !size)
             return;
         ++count_;
         reads_.push_back({f, at, size});
+    }
+    // Another save starts to load: what was read for the one before does not belong to it.
+    void forgetLast()
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        if (!last_)
+            return;
+        reads_.clear();
+        next_ = 0;
     }
     std::vector<std::string> lines()
     {
@@ -2418,6 +2603,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(m_);
             reads.swap(reads_);
+            next_ = 0;
             full = count_ >= kMost && !toldFull_;
             toldFull_ = toldFull_ || full;
         }
@@ -2455,7 +2641,7 @@ private:
     };
     std::mutex m_;
     std::vector<Read> reads_;
-    size_t count_ = 0;
+    size_t count_ = 0, last_ = 0, next_ = 0;
     bool toldFull_ = false;
 };
 struct ArchiveRange {
@@ -2557,7 +2743,7 @@ inline std::string authorPart(const ReportData& d)
 inline std::string reportText(const ReportData& d)
 {
     std::string o = "Multiplexer Load Monitor " + d.version + ": short report\n";
-    o += "Folder paths and the character's name are left out. The full log is MultiplexerLoadMonitor.log.\n\n";
+    o += "Folder paths and the character's name are left out. The log beside this file, MultiplexerLoadMonitor.log, has more.\n\n";
     o += "Session: " + d.started + ", " + d.game + "\n";
     o += "Written " + duration(d.now) + " after the start, at the stage: " + d.stage + "\n";
     o += "Start-up: " + (d.startup.empty() ? std::string("the main menu was not reached yet") : d.startup) + "\n";

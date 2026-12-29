@@ -530,20 +530,6 @@ std::vector<size_t> ba2EntriesIn(const Ba2Archive& archive, std::uint64_t from, 
 
 namespace {
 
-// Whether a file the game did not find matters: asset kinds the game needs to draw, animate, play or run.
-// Strings files (looked for beside every plugin, localised or not), INI files and the like are probes.
-bool assetThatMatters(const std::string& normalized)
-{
-    static const char* kinds[] = {".nif", ".dds", ".bgsm", ".bgem", ".hkx", ".wav", ".xwm", ".fuz", ".lip",
-                                  ".pex", ".swf", ".uvd", ".tri", ".ssf", ".bto", ".btr", ".gfx"};
-    if (normalized.rfind("strings\\", 0) == 0)
-        return false;
-    for (const char* k : kinds)
-        if (iendsWith(normalized, k))
-            return true;
-    return false;
-}
-
 // "Meshes\SomeMod" (the first two folders), or the first folder for a file directly in it.
 std::string folderOf(const std::string& path)
 {
@@ -617,7 +603,7 @@ LoadMonitorAssets resolveLoadMonitorAssets(const LoadMonitorReading& r, const As
     std::set<std::string> seen;
     for (const auto& path : r.notFound) {
         const std::string n = normalizeAssetPath(path);
-        if (!seen.insert(n).second || !assetThatMatters(n))
+        if (!seen.insert(n).second || !loadmon::missingMatters(n))
             continue;
         if (assets.find(n)) {
             ++out.notFoundProvided; // an archive (or another spelling) has it: the game found it there
@@ -730,7 +716,7 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
         std::string_view t;
         if (!splitLine(line, at, t))
             continue;
-        r.lastLineAt = at;
+        r.lastLineAt = std::max(r.lastLineAt, at); // a compact log ends with the last files opened
         if (t.rfind("Fallout 4 Multiplexer Load Monitor ", 0) == 0) {
             const auto rest = t.substr(35);
             r.version = std::string(rest.substr(0, rest.find_first_of(" :")));
@@ -739,6 +725,12 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                 r.stayedOff = true;
                 r.stayedOffLine = std::string(t);
             }
+        } else if (t.rfind("Settings: ", 0) == 0) {
+            r.compact = t.find(", compact log on") != std::string_view::npos;
+        } else if (t.rfind("Loose files by folder: ", 0) == 0) {
+            r.looseFolders = std::string(t.substr(23));
+        } else if (t.rfind("Not found and not listed: ", 0) == 0) {
+            r.notListed = std::string(t.substr(26));
         } else if (t.rfind("Started: ", 0) == 0) {
             r.started = std::string(t.substr(9, 19));
         } else if (t.rfind("Stage: ", 0) == 0) {
@@ -1167,6 +1159,9 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         o << "\n" << r.stayedOffLine << "\n";
         return o.str();
     }
+    if (r.compact)
+        o << "A compact log (Compact=1): files are counted, and only the last ones opened are named. For a log with "
+             "every file, set Compact=0 in MultiplexerLoadMonitor.ini.\n";
     if (!r.loadTimes.empty()) {
         o << "\nLoad times:\n";
         for (const auto& l : r.loadTimes)
@@ -1271,7 +1266,8 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         }
     }
     if (!r.archiveReads.empty()) {
-        o << "\nFiles read from archives while saves loaded (Detail=1):\n";
+        o << (r.compact ? "\nThe last files read from archives before a load went quiet (Detail=1):\n"
+                        : "\nFiles read from archives while saves loaded (Detail=1):\n");
         if (!assets) {
             std::set<std::string> archives;
             for (const auto& a : r.archiveReads)
@@ -1361,7 +1357,7 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         const auto& last = r.cellFiles[std::min(r.lastCellFile, r.cellFiles.size() - 1)];
         o << "\nCells with loose precombined meshes or previs files (these override the archives' copies; stale "
              "ones are a common cause of a crash or missing walls as a cell loads): "
-          << r.cellFiles.size() << (r.cellFiles.size() == 1 ? " cell" : " cells") << " of " << plugins.size()
+          << (r.compact ? "at least " : "") << r.cellFiles.size() << (r.cellFiles.size() == 1 ? " cell" : " cells") << " of " << plugins.size()
           << (plugins.size() == 1 ? " plugin" : " plugins") << ":\n";
         for (size_t i = 0; i < plugins.size() && i < 5; ++i)
             o << "  " << withSources(plugins[i].first, sources) << ": " << plugins[i].second
@@ -1440,7 +1436,12 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
                  "names the mod. Reinstall it, or install the mod it needs.\n";
         }
     }
-    if (!r.looseFiles.empty()) {
+    if (!r.notListed.empty())
+        o << "\nLooked for and not found, only counted (this is usual): " << r.notListed << "\n";
+    if (!r.looseFolders.empty())
+        o << "\nLoose files the game opened, by folder: " << r.looseFolders
+          << "\n  With Compact=0 the log names them, and this app says which replace an archive's copy.\n";
+    else if (!r.looseFiles.empty()) {
         o << "\nLoose files the game opened: " << r.looseFiles.size();
         if (!assets) {
             o << ". Scan the load order in the app to see which replace an archive's copy.\n";
