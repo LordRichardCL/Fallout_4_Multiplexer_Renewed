@@ -992,6 +992,126 @@ TEST(load_monitor_reads_the_plugins_of_a_save)
         CHECK(!lm::savePlugins(fetch, plugins) && plugins.empty());
 }
 
+// 0.9.8 (Detail=1): what each F4SE mod stored beside a save, and a file that is damaged.
+TEST(load_monitor_reads_what_mods_stored_beside_a_save)
+{
+    namespace lm = fo4mx::loadmon;
+    const auto u32 = [](std::uint32_t v) {
+        std::string s;
+        for (int i = 0; i < 4; ++i)
+            s += static_cast<char>((v >> (8 * i)) & 0xFF);
+        return s;
+    };
+    const auto mod = [&](std::uint32_t code, const std::vector<size_t>& parts) {
+        std::string data;
+        for (const size_t n : parts)
+            data += u32(1) + u32(1) + u32(static_cast<std::uint32_t>(n)) + std::string(n, 'x');
+        return u32(code) + u32(static_cast<std::uint32_t>(parts.size())) + u32(static_cast<std::uint32_t>(data.size())) + data;
+    };
+    const auto read = [](const std::string& file, lm::CoSave& c) {
+        return lm::readCoSave([&](std::uint64_t at, size_t n) { return at < file.size() ? file.substr(static_cast<size_t>(at), n) : std::string(); },
+                              file.size(), c);
+    };
+    // As F4SE writes them: the file begins with the letters, a mod's code is its letters as a number.
+    const std::string head = "F4SE" + u32(1) + u32(0x00070090) + u32(0x010B0F00);
+    const std::string good = head + u32(4) + mod(0, {40, 50}) + mod(0x46344545, {30000, 30000, 7}) + mod(0x00000007, {5}) +
+                             mod(0x4D534657, {11u << 20});
+    lm::CoSave c;
+    CHECK(read(good, c));
+    CHECK(!c.damaged);
+    CHECK_EQ(c.mods.size(), size_t(4));
+    CHECK(c.mods[0].code == "MSFW" && c.mods[1].code == "F4EE" && c.mods[1].parts == 3);
+    CHECK_EQ(lm::coSaveLine("Save1", c),
+             std::string("Mod data in the save: Save1: 11.1 MB from 4 F4SE mods: MSFW 11.0 MB in 1 part (LARGE), F4EE 59 KB in 3 parts, "
+                         "F4SE itself 1 KB in 2 parts, 0x00000007 1 KB in 1 part"));
+
+    // Cut off anywhere, or a length that does not add up: told, and never read past the end.
+    const std::string small = head + u32(2) + mod(0x46344545, {30, 7}) + mod(0x41424344, {9});
+    CHECK(read(small, c) && !c.damaged);
+    for (size_t n = 0; n < small.size(); ++n)
+        CHECK_EQ(read(small.substr(0, n), c), n >= 20);
+    for (size_t n = 20; n < small.size(); ++n)
+        CHECK(read(small.substr(0, n), c) && c.damaged);
+    std::string bad = small;
+    bad[20 + 12 + 8] = 31; // the first part's length
+    CHECK(read(bad, c) && c.damaged && c.mods[0].broken && !c.mods[1].broken);
+    CHECK(lm::coSaveLine("Save1", c).find("It looks DAMAGED: the data of F4EE does not add up") != std::string::npos);
+    bad = small;
+    bad[20 + 4] = bad[20 + 5] = bad[20 + 6] = bad[20 + 7] = '\xFF'; // four billion parts
+    CHECK(read(bad, c));
+    CHECK(!read("F4SE" + u32(2) + std::string(40, '\0'), c)); // a newer form
+    CHECK(!read(std::string(100, '\0'), c));
+}
+
+// 0.9.8: Fallout 4's saves, reads that another mod hides, and what the short report adds.
+TEST(load_monitor_tells_hidden_reads_and_suggests_detail)
+{
+    namespace lm = fo4mx::loadmon;
+    namespace dg = fo4mx::diagnostics;
+    CHECK(lm::classify("C:\\Users\\x\\Documents\\My Games\\Fallout4\\Saves\\Save1.fos", "c:\\g\\data\\") == lm::FileKind::Save);
+    lm::FileTable files;
+    auto* f = files.opened(5, "C:\\Saves\\Save1 (Commonwealth, level 5)", lm::FileKind::Save, 100);
+    CHECK_EQ(f->name, std::string("Save1 (Commonwealth, level 5)"));
+    CHECK(files.closed(5) == f && files.closed(5) == nullptr);
+
+    const auto busy = lm::silenceReadsLine(300u << 20, 15000), idle = lm::silenceReadsLine(3u << 20, 15000);
+    CHECK(busy.find("300.0 MB. The game is still reading files") != std::string::npos);
+    CHECK(idle.find("3.0 MB. Next to nothing") != std::string::npos);
+    CHECK(lm::silenceReadsLine(30u << 20, 600000).find("Next to nothing") != std::string::npos); // music and the like
+    CHECK(lm::silenceReadsLine(0, 0).find("Next to nothing") != std::string::npos);
+
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.000s] ", static_cast<long long>(at));
+        log += stamp + text + "\r\n";
+    };
+    line(0, "Fallout 4 Multiplexer Load Monitor 0.9.8 loaded (F4SE 0.7.9, Fallout 4 1.11.240, thread 1). Observation only: nothing is changed.");
+    line(50, "At game data ready: 842 archives and 753 plugin files opened; reads seen: plugins 0 (0.0 MB), archives 0 (0.0 MB); loose files opened: 5");
+    CHECK(dg::readLoadMonitorLog(log).hiddenReads.find("another mod seems to read the files") != std::string::npos); // an older log
+    line(50, "File reads: " + lm::hiddenReadsText("Other.dll"));
+    line(60, "Stage: Loading a save | F4SE message PreLoadGame: Save1 (thread 2)");
+    line(61, "Mod data in the save: Save1: 11.1 MB from 1 F4SE mods: MSFW 11.0 MB in 1 part (LARGE)");
+    lm::Snapshot s;
+    s.stage = "Loading a save";
+    s.stageSince = 60000;
+    s.current = "Reading Save1 (0.1 MB read so far)";
+    s.lastActivity = 62000;
+    line(77, lm::quietLine(s, 77000));
+    line(77, busy);
+    const auto r = dg::readLoadMonitorLog(log);
+    const auto text = dg::formatLoadMonitorReading(r);
+    CHECK(text.find("Note: the game's file reads can't be seen in this session: Other.dll has taken them over") != std::string::npos);
+    CHECK(text.find("MSFW 11.0 MB in 1 part (LARGE)") != std::string::npos);
+    CHECK(text.find("     Read by any route during this silence: 300.0 MB") != std::string::npos);
+    std::string seen = log;
+    seen.replace(seen.find("plugins 0 (0.0 MB)"), 18, "plugins 9 (0.5 MB)");
+    seen.erase(seen.find("File reads: "), 12);
+    CHECK(dg::readLoadMonitorLog(seen).hiddenReads.empty());
+
+    // The suggestion: only with Detail=0, for a load that never finished, until a save loads.
+    lm::ReportData d;
+    const auto suggests = [&] { return lm::reportText(d).find("Set Detail=1") != std::string::npos; };
+    CHECK(!suggests());
+    d.lastSession = "Last time, the load of Save1 never finished";
+    CHECK(suggests());
+    d.detail = true;
+    CHECK(!suggests());
+    d.detail = false;
+    d.saves.push_back({"14:10:05", "Save1", "first save loaded since the game started", "loaded in 20.0 s", 0});
+    CHECK(!suggests());
+    d.saves.push_back({"14:12:05", "Save2", "loaded after Save1", "", 0});
+    CHECK(!suggests()); // loading, not stuck
+    d.quiet.ms = 20000;
+    d.quiet.reads = busy;
+    CHECK(suggests());
+    d.modData = r.modData[0];
+    d.hiddenReads = r.hiddenReads;
+    const auto report = lm::reportText(d);
+    CHECK(report.find("300.0 MB") != std::string::npos && report.find("MSFW 11.0 MB") != std::string::npos);
+    CHECK(report.find("Note: the game's file reads can't be seen") != std::string::npos);
+}
+
 // The archive reads of a load: joined per archive, read back by the app, and a line cut short is harmless.
 TEST(load_monitor_archive_reads_round_trip)
 {

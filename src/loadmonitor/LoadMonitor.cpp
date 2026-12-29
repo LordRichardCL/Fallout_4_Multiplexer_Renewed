@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 7); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 8); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -150,6 +150,8 @@ std::atomic<unsigned> g_looseOpens{0};
 AccessStats g_access;
 NameOnce g_notFound(5000), g_looseNames(5000);
 std::atomic<TrackedFile*> g_lastArchive{nullptr};
+std::atomic<long long> g_saveFileAt{0};           // the save file being loaded: when it was opened, and what had
+std::atomic<std::uint64_t> g_saveFileBytes{0};    // been read of it before (it can be loaded again)
 std::atomic<bool> g_inPlay{false}; // a save has loaded (or a new game has settled) and nothing is loading
 std::atomic<long long> g_newGameAt{-1}; // when New Game was chosen, while its world loads (-1: not)
 long long elapsedUs(const LARGE_INTEGER& from)
@@ -544,6 +546,7 @@ void saveStarts(const std::string& save)
             g_report.notes.push_back(note);
         g_report.quiet = ReportQuiet{};
         g_report.saveNeeds.clear();
+        g_report.modData.clear();
         if (g_cfg.detail)
             g_detailSave = save;
     }
@@ -620,11 +623,20 @@ void afterOpen(const std::wstring& name, HANDLE h, DWORD disposition, DWORD erro
         }
         return;
     }
-    const std::string path = utf8(name);
+    std::string path = utf8(name);
     const FileKind kind = classify(path, g_dataDir);
     if (kind == FileKind::Other)
         return;
-    g_access.opened(static_cast<std::uint64_t>(std::max(0LL, us)), path);
+    if (kind == FileKind::Save) {
+        // Only the save being loaded: the load menu opens them all, and saving writes one. Named without the
+        // character's name.
+        if (disposition != OPEN_EXISTING || !g_loadingSave.load())
+            return;
+        const size_t name0 = path.find_last_of("\\/") + 1;
+        path = path.substr(0, name0) + shortSaveName(std::string_view(path).substr(name0, path.size() - name0 - 4));
+    } else {
+        g_access.opened(static_cast<std::uint64_t>(std::max(0LL, us)), path);
+    }
     if (kind == FileKind::Loose) {
         g_looseOpens.fetch_add(1, std::memory_order_relaxed);
         if (!g_cfg.looseFiles && !isPrecombineOrPrevis(path, g_dataDir)) {
@@ -656,9 +668,11 @@ void afterOpen(const std::wstring& name, HANDLE h, DWORD disposition, DWORD erro
         else if (kind == FileKind::Plugin && !g_sawPlugin.exchange(true))
             milestone("Opening plugin files", "First plugin file opened: " + f->name);
     }
-    if (kind == FileKind::Save)
-        log("Save file opened: " + path + " (" + megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ")", true);
-    else if (first)
+    if (kind == FileKind::Save) {
+        g_saveFileAt.store(t);
+        g_saveFileBytes.store(f->bytes.load());
+        log("Save file opened: " + f->name + " (" + megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ")");
+    } else if (first)
         log(std::string("Opened ") + kindName(kind) + " " + path + " (" +
             megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ", thread " + std::to_string(GetCurrentThreadId()) +
             ")");
@@ -766,7 +780,10 @@ BOOL WINAPI onRead(HANDLE h, LPVOID buffer, DWORD wanted, LPDWORD got, LPOVERLAP
 BOOL WINAPI onClose(HANDLE h)
 {
     try {
-        g_files.closed(reinterpret_cast<std::uintptr_t>(h));
+        const TrackedFile* f = g_files.closed(reinterpret_cast<std::uintptr_t>(h));
+        if (f && f->kind == FileKind::Save)
+            log("Save file closed: " + f->name + ", " + megabytes(f->bytes.load() - g_saveFileBytes.load()) + " of it read in " +
+                duration(now() - g_saveFileAt.load()));
     } catch (...) {
     }
     return g_prevClose(h); // its own error code stands
@@ -829,6 +846,30 @@ std::string counts()
     return s;
 }
 
+// Archives and plugins were opened, and not one read of them was seen: another mod reads in the game's place. Told
+// once, with the DLL that now stands where the game's ReadFile was, when it is there.
+void noteHiddenReads()
+{
+    static std::atomic<bool> told{false};
+    const auto t = g_files.totals();
+    const auto a = static_cast<size_t>(FileKind::Archive), p = static_cast<size_t>(FileKind::Plugin);
+    if (!g_cfg.trackReads || !t.files[a] || !t.files[p] || t.reads[a] || t.reads[p] || told.exchange(true))
+        return;
+    std::string by;
+    for (const auto& w : g_wrapped)
+        if (w.ours == reinterpret_cast<void*>(&onRead) && *w.slot != w.ours) {
+            HMODULE m = nullptr;
+            wchar_t path[MAX_PATH];
+            if (GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                                   reinterpret_cast<LPCWSTR>(*w.slot), &m) && m)
+                by = fileName(utf8(std::wstring(path, GetModuleFileNameW(m, path, MAX_PATH))));
+        }
+    const std::string text = hiddenReadsText(by);
+    log("File reads: " + text, true);
+    std::lock_guard<std::mutex> lock(g_reportLock);
+    g_report.hiddenReads = text;
+}
+
 // File opens and reading speed so far, and how many files were not found or loose (at game data ready, the
 // main menu and each loaded save).
 void logAccess()
@@ -878,6 +919,7 @@ void onMessage(Msg::Message* msg)
                         "; opens that failed (file not found and the like): " + std::to_string(g_failedOpens.load()),
                     true);
                 logAccess();
+                noteHiddenReads();
 #if FO4MX_LOADMON_MEMORY
                 memoryReport();
 #endif
@@ -1413,6 +1455,33 @@ std::wstring savesFolder()
     return g_myGames + f;
 }
 
+// What the F4SE mods stored beside it, before F4SE hands it to them.
+void checkModData(const std::string& save)
+{
+    std::string stem = save;
+    if (stem.size() > 4 && lowerAscii(stem).substr(stem.size() - 4) == ".fos")
+        stem.resize(stem.size() - 4);
+    const std::string name = shortSaveName(stem);
+    const OpenFile f(savesFolder() + wide(stem) + L".f4se");
+    if (!f) {
+        log("Detail: no F4SE mod stored anything beside " + name + " (there is no .f4se file)");
+        return;
+    }
+    LARGE_INTEGER size{};
+    CoSave c;
+    if (!GetFileSizeEx(f.h, &size) ||
+        !readCoSave([&](std::uint64_t at, size_t n) { return fileBytes(f.h, at, n); }, static_cast<std::uint64_t>(size.QuadPart), c)) {
+        log("Detail: what the F4SE mods stored beside " + name + " could not be read (" +
+            megabytes(static_cast<std::uint64_t>(size.QuadPart)) + ")");
+        return;
+    }
+    const auto line = coSaveLine(name, c);
+    log(line, true);
+    std::lock_guard<std::mutex> lock(g_reportLock);
+    g_report.modData = line.substr(std::string_view("Mod data in the save: ").size());
+    g_reportDue.store(true);
+}
+
 void checkSaveNeeds(const std::string& save)
 {
     std::wstring file = wide(save);
@@ -1456,8 +1525,10 @@ DWORD WINAPI detailThread(void*)
                 std::lock_guard<std::mutex> lock(g_reportLock);
                 save.swap(g_detailSave);
             }
-            if (!save.empty())
+            if (!save.empty()) {
+                checkModData(save);
                 checkSaveNeeds(save);
+            }
             for (const auto& l : g_archiveReads.lines())
                 log(l);
         } catch (...) {
@@ -1585,6 +1656,12 @@ DWORD WINAPI watchdog(LPVOID)
     size_t quickDone = 0;
     bool enoughLogged = false;
     bool modsListed = false;
+    long long readsFor = -1; // the last activity, and what the process had read by then (seen within a second)
+    std::uint64_t readsThen = 0;
+    const auto processReads = [] {
+        IO_COUNTERS io{};
+        return GetProcessIoCounters(GetCurrentProcess(), &io) ? static_cast<std::uint64_t>(io.ReadTransferCount) : 0;
+    };
     Heartbeat heartbeat;
     PlayLoadDetector playDetector;
     bool playWatching = false;
@@ -1609,6 +1686,10 @@ DWORD WINAPI watchdog(LPVOID)
             reportTick(t, s);
             if (s.lastActivity < 0)
                 continue;
+            if (readsFor != s.lastActivity) {
+                readsFor = s.lastActivity;
+                readsThen = processReads();
+            }
             // A silence that a note or a quick check was about is over.
             if (const long long about = reportedFor >= 0 ? reportedFor : quickDone ? quickFor : -1;
                 about >= 0 && s.lastActivity > about) {
@@ -1669,6 +1750,12 @@ DWORD WINAPI watchdog(LPVOID)
                         const std::uint64_t at = a->lastOffset.load(std::memory_order_relaxed);
                         if (at != ~0ull)
                             log(archivePositionLine(a->name, at), true);
+                    }
+                    if (const std::uint64_t reads = processReads(); reads && reads >= readsThen) {
+                        const std::string line = silenceReadsLine(reads - readsThen, t - s.lastActivity);
+                        log(line, true);
+                        std::lock_guard<std::mutex> lock(g_reportLock);
+                        g_report.quiet.reads = line;
                     }
 #if FO4MX_LOADMON_MEMORY
                     // Since the silence began: the sample at its last observed activity.
@@ -2238,6 +2325,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             log(when);
             g_report.started = std::string(when).substr(9, 19);
             g_report.version = kVersionText;
+            g_report.detail = g_cfg.detail;
             g_report.game = v;
         }
         if (!g_report.lastSession.empty())

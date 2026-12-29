@@ -29,7 +29,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.7";
+constexpr const char* kMonitorVersionText = "0.9.8";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -136,7 +136,7 @@ inline FileKind classify(std::string_view path, std::string_view lowerDataDir)
         return FileKind::Plugin;
     if (endsWith(p, ".ba2"))
         return FileKind::Archive;
-    if (endsWith(p, ".ess"))
+    if (endsWith(p, ".fos") || endsWith(p, ".ess")) // Fallout 4's own saves are .fos
         return FileKind::Save;
     return underData(p, lowerDataDir) ? FileKind::Loose : FileKind::Other;
 }
@@ -334,15 +334,15 @@ public:
         return f;
     }
 
-    void closed(std::uintptr_t handle)
+    // Returns the file it was, if it is one of these.
+    TrackedFile* closed(std::uintptr_t handle)
     {
-        {
-            std::shared_lock<std::shared_mutex> lock(m_);
-            if (!byHandle_.count(handle))
-                return;
+        TrackedFile* f = find(handle);
+        if (f) {
+            std::unique_lock<std::shared_mutex> lock(m_);
+            byHandle_.erase(handle);
         }
-        std::unique_lock<std::shared_mutex> lock(m_);
-        byHandle_.erase(handle);
+        return f;
     }
 
     TrackedFile* find(std::uintptr_t handle) const
@@ -2055,6 +2055,7 @@ struct ReportQuiet {
     bool ended = false;  // it went on
     bool window = false; // during play: the game's window did not answer (else: no file activity while loading)
     std::string stage, lastSeen, memory;
+    std::string reads;   // 0.9.8: what was read by any route meanwhile
     bool sampled = false;
     ThreadReading reading;
 };
@@ -2246,6 +2247,130 @@ bool savePlugins(Fetch&& fetch, std::vector<std::string>& plugins)
     return true;
 }
 
+// What each F4SE mod stored with a save: the .f4se file beside it (0.9.8). F4SE writes a header of 20 bytes, then
+// for each mod its code, the number of its parts and their length, then the parts, each with a header of 12.
+struct CoSaveMod {
+    std::string code; // the mod's own short name, "F4EE"; a number in hex when it is not text
+    std::uint64_t bytes = 0;
+    std::uint32_t parts = 0;
+    bool broken = false; // its parts do not add up to its length
+};
+struct CoSave {
+    std::vector<CoSaveMod> mods; // largest first
+    std::uint64_t size = 0;
+    bool damaged = false; // a mod's data is broken or cut off, or fewer or more mods than the header says
+};
+inline std::string coSaveCode(std::uint32_t code)
+{
+    if (!code)
+        return "F4SE itself";
+    std::string s;
+    for (int i = 24; i >= 0; i -= 8)
+        s += static_cast<char>((code >> i) & 0xFF);
+    if (std::all_of(s.begin(), s.end(), [](char c) {
+            return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c == '_' || c == '-' || c == '!';
+        }))
+        return s;
+    char hex[16];
+    std::snprintf(hex, sizeof(hex), "0x%08X", static_cast<unsigned>(code));
+    return hex;
+}
+// False when it is not such a file, or of a newer form. Only the headers are read, through a small window.
+template <class Fetch>
+bool readCoSave(Fetch&& fetch, std::uint64_t size, CoSave& out)
+{
+    out = CoSave{};
+    out.size = size;
+    std::string window;
+    std::uint64_t windowAt = 0;
+    const auto numbers = [&](std::uint64_t at, std::uint32_t* v, size_t count) {
+        const size_t n = count * 4;
+        if (at + n > size)
+            return false;
+        if (at < windowAt || at + n > windowAt + window.size()) {
+            window = fetch(at, size_t{16384});
+            windowAt = at;
+            if (window.size() < n)
+                return false;
+        }
+        ByteReader r{std::string_view(window).substr(static_cast<size_t>(at - windowAt), n)};
+        for (size_t i = 0; i < count; ++i)
+            v[i] = static_cast<std::uint32_t>(r.number(4));
+        return true;
+    };
+    std::uint32_t h[5];
+    if (!numbers(0, h, 5) || h[0] != 0x45533446u /* "F4SE" */ || h[1] != 1)
+        return false;
+    size_t partsLeft = 200000; // checked: more would take long, and is told by the count
+    std::uint64_t at = 20;
+    std::uint32_t m[3];
+    while (out.mods.size() < 1000 && numbers(at, m, 3)) {
+        CoSaveMod mod;
+        mod.code = coSaveCode(m[0]);
+        mod.parts = m[1];
+        mod.bytes = m[2];
+        at += 12;
+        const std::uint64_t end = at + m[2];
+        mod.broken = end > size;
+        if (!mod.broken && m[1] <= partsLeft) {
+            partsLeft -= m[1];
+            std::uint64_t p = at;
+            std::uint32_t part[3];
+            for (std::uint32_t i = 0; i < m[1] && !mod.broken; ++i) {
+                mod.broken = p + 12 > end || !numbers(p, part, 3);
+                p += 12 + (mod.broken ? 0 : std::uint64_t{part[2]});
+            }
+            mod.broken = mod.broken || p != end;
+        }
+        out.damaged = out.damaged || mod.broken;
+        out.mods.push_back(std::move(mod));
+        at = end;
+    }
+    out.damaged = out.damaged || out.mods.size() != h[4];
+    std::stable_sort(out.mods.begin(), out.mods.end(), [](const CoSaveMod& a, const CoSaveMod& b) { return a.bytes > b.bytes; });
+    return true;
+}
+// Worth a look: most mods store kilobytes. A choice of this monitor's, not a limit of the game's.
+constexpr std::uint64_t kLargeModData = 10ull << 20;
+inline std::string coSaveLine(const std::string& save, const CoSave& c)
+{
+    const auto amount = [](std::uint64_t b) { return b < (1u << 20) ? std::to_string((b + 1023) / 1024) + " KB" : megabytes(b); };
+    std::string s = "Mod data in the save: " + save + ": " + amount(c.size) + " from " + std::to_string(c.mods.size()) + " F4SE mods";
+    std::string broken;
+    for (size_t i = 0; i < c.mods.size(); ++i) {
+        const auto& m = c.mods[i];
+        if (i < 20)
+            s += (i ? ", " : ": ") + m.code + " " + amount(m.bytes) + " in " + std::to_string(m.parts) + (m.parts == 1 ? " part" : " parts") +
+                 (m.bytes >= kLargeModData ? " (LARGE)" : "");
+        if (m.broken)
+            broken += (broken.empty() ? "" : ", ") + m.code;
+    }
+    if (c.mods.size() > 20)
+        s += " and " + std::to_string(c.mods.size() - 20) + " smaller";
+    if (c.damaged)
+        s += ". It looks DAMAGED" + (broken.empty() ? std::string(": the number of mods does not match") : ": the data of " + broken + " does not add up");
+    return s;
+}
+
+// What the whole process read during a silence, from Windows' own count (0.9.8): reads by any route, also those
+// of a mod that reads the files in the game's place. Files mapped into memory are not in it.
+inline std::string silenceReadsLine(std::uint64_t bytes, long long ms)
+{
+    const double perSecond = ms > 0 ? static_cast<double>(bytes) * 1000.0 / static_cast<double>(ms) : 0.0;
+    return "Read by any route during this silence: " + megabytes(bytes) +
+           (bytes >= (20u << 20) && perSecond >= 1024.0 * 1024.0
+                ? ". The game is still reading files in a way this monitor can't see, so this may be a slow load, not a stuck one"
+                : ". Next to nothing, so it does not look like a load that is waiting for files (files mapped into memory are not counted)");
+}
+// The game opened archives and plugins, and none of its reads were seen. `by`: the DLL that took over the game's
+// ReadFile, when that can be told.
+inline std::string hiddenReadsText(const std::string& by)
+{
+    return "the game's file reads can't be seen in this session: " +
+           (by.empty() ? std::string("another mod seems to read the files in the game's place") : by + " has taken them over") +
+           ". A silence may be reading that goes unseen, and Detail=1 can't list what is read";
+}
+
 // The parts of archives read while a save loads. The game's reading threads add to it; the detail thread writes
 // what came since, about twice a second, as one line per archive with neighbouring reads joined:
 // "Archive reads: SomeMod - Main.ba2 | 1F0000+20000 250000+10000" (where and how much, in hex).
@@ -2358,6 +2483,9 @@ struct ReportData {
     bool modsKnown = false;
     std::string saveNeeds;                // 0.9.7 (Detail=1): what the last save needs that is not loaded
     std::vector<std::string> pluginNeeds; // "B.esp needs ammo.esl (not in Data)"
+    bool detail = false;                  // Detail=1
+    std::string modData;                  // 0.9.8 (Detail=1): what the F4SE mods stored with the last save
+    std::string hiddenReads;              // 0.9.8: hiddenReadsText, when it is so
 };
 
 inline std::string reportText(const ReportData& d)
@@ -2394,6 +2522,8 @@ inline std::string reportText(const ReportData& d)
         }
         if (!d.quiet.memory.empty())
             o += "  Memory: " + d.quiet.memory + "\n";
+        if (!d.quiet.reads.empty())
+            o += "  " + d.quiet.reads + "\n";
     }
     if (stuck && loading) {
         o += "\nWorth trying:\n";
@@ -2407,6 +2537,13 @@ inline std::string reportText(const ReportData& d)
             !d.quiet.reading.callerUnknown)
             o += "  Test without the mod " + d.quiet.reading.busiestModDll + " comes from. Do not save during the test.\n";
     }
+    // A load that never finished, now or last time (until a save loads): what would tell more.
+    const bool loadedOne = std::any_of(d.saves.begin(), d.saves.end(), [](const ReportSave& s) { return s.result.rfind("loaded", 0) == 0; });
+    if (!d.detail && ((stuck && loading) || (!d.lastSession.empty() && !loadedOne)))
+        o += "\nFor more detail:\n  Set Detail=1 in MultiplexerLoadMonitor.ini, try that save once more and send the new log. Set it "
+             "back to 0 afterwards.\n";
+    if (!d.hiddenReads.empty())
+        o += "\nNote: " + d.hiddenReads + ".\n";
 
     if (!d.saveNeeds.empty() || !d.pluginNeeds.empty()) {
         o += "\nPlugins that are needed but not loaded:\n";
@@ -2417,6 +2554,8 @@ inline std::string reportText(const ReportData& d)
         if (d.pluginNeeds.size() > 15)
             o += "  and " + std::to_string(d.pluginNeeds.size() - 15) + " more plugins (in the full log)\n";
     }
+    if (!d.modData.empty())
+        o += "\nStored by F4SE mods beside the last save (each mod by its own short code):\n  " + d.modData + "\n";
     o += "\nLoad order: " + (d.opened.empty() ? std::string("not read yet") : d.opened) + "\n";
     if (!d.memory.empty())
         o += d.memory + "\n";

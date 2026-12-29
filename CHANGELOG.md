@@ -52,6 +52,10 @@ Release policy (alpha):
 
 - **Moving precombined cells, made safer.** The check before compiling and the move itself now use the same rules; meshes are read again at export instead of being held in memory, and the export stops when one changed since compiling; a cell with nothing to move compiles; and the free space check counts the copies. *Tested:* new and extended checks. **Still not confirmed in game.**
 
+- **Load Monitor 0.9.8: what F4SE mods stored with the save, and reads that can't be seen.** With `Detail=1` it lists each F4SE mod's share of the `.f4se` file and says when one is large or damaged. It now says when another mod hides the game's file reads (a player's log had 842 archives opened and no read seen), and how much the process read during a silence. The report suggests `Detail=1` after a load that never finished. *Tested:* new checks and a MinGW build of the DLL. **Not yet run in game.**
+
+- **Fixed: Load Monitor never noticed the save file being read.** It looked for `.ess`; Fallout 4's saves are `.fos`.
+
 - **Load Monitor 0.9.7: a `Detail=1` setting, off by default.** It logs the plugins a save was made with that aren't loaded, the masters each plugin needs that aren't loaded, and which parts of the archives are read while a save loads. The app names the files there and saves them as a table (docs/LOAD_MONITOR.md). *Tested:* new checks and a MinGW build of the DLL. **Not yet run in game.**
 
 - **Fixed: the file named inside an archive could be its neighbour.** The game reads archives 64 KB at a time, and the app named the file at the start of the block. It now names each file in the block (*one of …*). *Tested:* a new check.

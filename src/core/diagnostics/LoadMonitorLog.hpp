@@ -83,6 +83,7 @@ struct LoadMonitorReading {
         std::string stage, lastObserved, lastPlugin, lastArchive;
         std::string verdict;    // the plain reading of the thread samples
         std::string memory;     // what committed memory did
+        std::string reads;      // 0.9.8: what was read by any route meanwhile
         // When the last thing opened was a loose precombined mesh or previs file: the cell it belongs to.
         std::string cellPlugin, cell;
         bool cellPrevis = false;
@@ -154,6 +155,8 @@ struct LoadMonitorReading {
     // 0.9.7, Detail=1: what the saves and the plugins need that is not loaded, and the parts of archives read
     // while each save loaded (`load`: 0 for the first save load of the log).
     std::vector<std::string> saveNeeds, pluginNeeds;
+    std::vector<std::string> modData;    // 0.9.8, Detail=1: what the F4SE mods stored beside each save loaded
+    std::string hiddenReads;             // the game's reads were not seen, and why (also told from older logs)
     std::vector<std::string> saveLoads; // the save of each load, as the monitor names it
     struct ArchiveRead {
         double at = 0;

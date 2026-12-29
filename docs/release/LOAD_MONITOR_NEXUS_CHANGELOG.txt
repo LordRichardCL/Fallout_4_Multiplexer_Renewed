@@ -1,9 +1,18 @@
-MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.7)
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.8)
 ===============================================================
 
 On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
 the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
 here). Leave out the versions the page already lists.
+
+
+--- 0.9.8 ------------------------------------------------------------------
+
+With Detail=1 the log lists how much each F4SE mod stored with your save, and says when that data is very large or looks damaged
+The log now says when another mod hides the game's file reads, so a slow load is not mistaken for a stuck one
+When a load goes quiet, the log now says how much the game read in that time by any route
+Fixed: reading the save file itself was never noticed
+After a load that never finished, the short report suggests trying once more with Detail=1. It is never switched on for you
 
 
 --- 0.9.7 ------------------------------------------------------------------

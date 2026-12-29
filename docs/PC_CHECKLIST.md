@@ -93,14 +93,14 @@ Off by default. Try it on a copy of a save, or a new game.
 
 ## 10. Load Monitor 0.9
 
-Only with the Load Monitor installed (a separate mod on Nexus Mods; replace any earlier edition with 0.9.7). Scan the load order in the app before reading the log, so it can name files.
+Only with the Load Monitor installed (a separate mod on Nexus Mods; replace any earlier edition with 0.9.8). Scan the load order in the app before reading the log, so it can name files.
 
 | ✓ | Do | Expected | If not, send |
 |---|---|---|---|
 | ☐ | Start the game and load a save; watch the overlay while it loads. | *Starting for … (last time …: about N%)*, the percentage rising. | a screenshot |
 | ☐ | Open `MultiplexerLoadMonitor Report.txt` in `Documents\My Games\Fallout4\F4SE` (0.9.6). | The save with *loaded in …* and *first save loaded since the game started*, and your F4SE mods with versions. No folder path or character name. | the report |
 | ☐ | Load a save, and end the game from Task Manager while it loads. Start the game again and open the log. | `Save history: Last time, the load of … never finished` near the top. | the log |
-| ☐ | Set `Detail=1` in `MultiplexerLoadMonitor.ini`, switch off a plugin one of your saves was made with, start the game and load that save. Close the game without saving. | The log has `Detail: checked what N plugins need`, `Save needs: …` naming that plugin as switched off, and `Archive reads:` lines. The load takes about as long as before. | the log |
+| ☐ | Set `Detail=1` in `MultiplexerLoadMonitor.ini`, switch off a plugin one of your saves was made with, start the game and load that save. Close the game without saving. | The log has `Detail: checked what N plugins need`, `Save needs: …` naming that plugin as switched off, `Mod data in the save: …` with no DAMAGED, `Save file opened:` and `Save file closed:` once for that save, and `Archive reads:` lines. Opening the load menu alone adds no `Save file` lines. The load takes about as long as before. | the log |
 | ☐ | Read that log in the app with the load order scanned; press **Save File List…**. | *Files read from archives while saves loaded*, with a skeleton listed, and a table with the files. | the log and the reading |
 | ☐ | Set `Detail=0` again, switch the plugin back on. | — | — |
 | ☐ | Play 10 minutes: go through two doors and fast travel once. Quit normally. | — | — |

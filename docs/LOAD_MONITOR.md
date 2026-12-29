@@ -103,11 +103,20 @@ The monitor still only watches Windows calls the game makes (opening and reading
 - **What the save needs.** When a save starts to load, its own plugin list is read from the save file: `Save needs: Save110 (Commonwealth, level 48): 2 of the 755 plugins it was made with not loaded: …`. This is what is behind the game's "content no longer present" question. Both lists are also in the short report.
 - **What is read from the archives.** While a save loads, each part of an archive the game reads is noted, and written about twice a second: `Archive reads: SomeMod - Main.ba2 | 1F0000+20000` (where, and how much, in hex). The app, with the load order scanned, names the files there with their mod, lists the skeletons and the last files read, and saves the whole list as a table (**Save File List…**). `TrackReads=0` turns this part off too.
 
+- **What F4SE mods stored with the save (0.9.8).** F4SE keeps mods' own data in a `.f4se` file beside each save and hands it to them as the save loads. `Mod data in the save: Save100 (Commonwealth, level 48): 12.3 MB from 14 F4SE mods: …` lists each mod's share, largest first, marks 10 MB or more as LARGE (this monitor's own choice, not a limit of the game's), and says when a mod's data doesn't add up. F4SE knows mods only by a short code each one chose, such as `F4EE`, so some have to be matched to a mod by hand.
+
 What it can't tell:
 
 - The game reads archives 64 KB at a time. Small files stored in the same block can't be told apart, so the app says *or a file beside it*.
 - A file the game already had in memory isn't read again, and a file in no archive is never read. A file that isn't listed was not necessarily missing. The game looks files up in a list of its own, so a missing mesh leaves no trace here; seeing that would need a hook inside the game, which this monitor doesn't do.
 - The game doesn't say which plugin asked for a file.
+
+## Reads that can't be seen, and the save itself (0.9.8)
+
+- **Another mod reads the files.** Some mods replace the way the game reads files. The monitor then sees files opened but not read, and a silence may be a load that is still going. The log and the report say so (`File reads: the game's file reads can't be seen in this session …`), with the DLL that took over when that can be told. The app says it for older logs too.
+- **What was read during a silence.** Each note about a silence is followed by `Read by any route during this silence: …`, from Windows' own count for the whole process (nothing more is hooked). Hundreds of MB mean a slow load; next to nothing means that it isn't waiting for files. Files mapped into memory aren't in that count.
+- **The save file.** While a save loads, reading its `.fos` file counts as activity: `Save file opened: …` and `Save file closed: …, 12.3 MB of it read in 0.4 s`. Earlier editions looked for `.ess` and never saw it. The saves the load menu opens for its list aren't logged.
+- **A hint in the report.** After a load that never finished, the short report suggests one more try with `Detail=1`. The monitor never switches it on itself.
 
 ## What can be observed (research for v0.1)
 
@@ -224,7 +233,7 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - `Committed memory climbed to … and fell back to …` (0.9.5) follows a silence note when memory climbed by 4 GB or more, fell back to about where it began, and climbed again. The same work may be repeating (a mod reading damaged data in a loop, for example), so waiting longer may not help.
 - The app reads logs of older monitors by the same rules: it judges their thread samples and memory lines again instead of repeating their `Reading:` line.
 - `F4SE mod: …`, `Save order: …`, `Save history: …` and `Quick check: …` (0.9.6): see *Helping with a load that hangs*.
-- `Plugin needs: …`, `Save needs: …`, `Archive reads: …` and `Detail: …` (0.9.7, `Detail=1`): see *More detail*.
+- `Plugin needs: …`, `Save needs: …`, `Archive reads: …`, `Mod data in the save: …` (0.9.8) and `Detail: …` (0.9.7, `Detail=1`): see *More detail*.
 - `Load time: …` (0.8) gives how long a start-up or a save load took.
 - `Mods behind N output plugins read from …` (0.8): the names file for the overlay was found.
 - `Last archive position: …`, `Not found: …`, `Loose file: …`, `File opens: …`, `Reading speed: …`, `Files named so far: …` and `Loading during play: …` (0.9): see *File access, loading during play and the report*.

@@ -875,6 +875,13 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                     m.resize(cut);
                 r.silences.back().memory = m;
             }
+        } else if (t.rfind("Read by any route during this silence: ", 0) == 0) {
+            if (inSilence && !r.silences.empty())
+                r.silences.back().reads = std::string(t);
+        } else if (t.rfind("File reads: ", 0) == 0) {
+            r.hiddenReads = std::string(t.substr(12));
+        } else if (t.rfind("Mod data in the save: ", 0) == 0) {
+            r.modData.emplace_back(t.substr(22));
         } else if (t.rfind("Still running.", 0) == 0) {
             settleSamples();
             ++r.heartbeats;
@@ -1011,6 +1018,10 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             r.lastStagesMemory = std::string(t);
         } else if (t.rfind("At game data ready: ", 0) == 0) {
             r.atDataReady = std::string(t.substr(20));
+            // Before 0.9.8 the log did not say it: files opened, and no read of them seen.
+            if (r.atDataReady.rfind("0 archives", 0) != 0 &&
+                r.atDataReady.find("reads seen: plugins 0 (0.0 MB), archives 0 (0.0 MB)") != std::string::npos)
+                r.hiddenReads = loadmon::hiddenReadsText({});
         } else if (t.rfind("At main menu: ", 0) == 0) {
             r.atMainMenu = std::string(t.substr(14));
         } else if ((t.rfind("Note: ", 0) == 0 && t.find("installed too") != std::string_view::npos) ||
@@ -1166,6 +1177,13 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         for (const auto& n : r.saveNotes)
             o << "  " << n << "\n";
     }
+    if (!r.hiddenReads.empty())
+        o << "\nNote: " << r.hiddenReads << ".\n";
+    if (!r.modData.empty()) {
+        o << "\nWhat the F4SE mods stored beside the saves (Detail=1; each mod by its own short code):\n";
+        for (const auto& m : r.modData)
+            o << "  " << m << "\n";
+    }
     if (!r.saveNeeds.empty() || !r.pluginNeeds.empty()) {
         o << "\nWhat the saves and the plugins need (Detail=1):\n";
         for (const auto& n : r.saveNeeds)
@@ -1248,6 +1266,8 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
                 o << "     Threads: " << s.verdict << "\n";
             if (!s.memory.empty())
                 o << "     Memory: " << s.memory << "\n";
+            if (!s.reads.empty())
+                o << "     " << s.reads << "\n";
         }
     }
     if (!r.archiveReads.empty()) {
