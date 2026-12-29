@@ -28,7 +28,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.5";
+constexpr const char* kMonitorVersionText = "0.9.6";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -432,6 +432,32 @@ inline std::string quietLine(const Snapshot& s, long long now)
                        (s.lastPlugin.empty() ? std::string("(none)") : s.lastPlugin) + ". Last archive: " +
                        (s.lastArchive.empty() ? std::string("(none)") : s.lastArchive) + ". ";
     return line + kNotACause;
+}
+
+// 0.9.6: while a save loads, the threads are looked at after these times without activity too, before the first
+// note: a player who closes the game early still leaves a log that shows something.
+constexpr long long kQuickChecksMs[] = {5000, 8000, 11000};
+
+inline std::string quickCheckLine(const Snapshot& s, long long now)
+{
+    return "Quick check: no observed activity for " + duration(now - s.lastActivity) + ". Stage: " + s.stage + " (for " +
+           duration(now - s.stageSince) + "). Last observed: " +
+           (s.current.empty() ? std::string("(nothing yet)") : s.current) + ". Last plugin: " +
+           (s.lastPlugin.empty() ? std::string("(none)") : s.lastPlugin) + ". Last archive: " +
+           (s.lastArchive.empty() ? std::string("(none)") : s.lastArchive) + ".";
+}
+
+// The overlay's advice while a save load is silent (0.9.6): how long to wait so that the log says something.
+constexpr long long kEnoughSilenceMs = 120000;
+
+inline std::string waitLine(long long silenceMs)
+{
+    if (silenceMs >= kEnoughSilenceMs)
+        return "This looks stuck. The log has enough now: you can close the game";
+    const long long left = kEnoughSilenceMs - silenceMs;
+    return std::string("It may still load. If it looks stuck, please wait ") +
+           (left > 90000 ? "about 2 more minutes" : left > 40000 ? "about 1 more minute" : "a little longer") +
+           " so the log can help";
 }
 
 // After a load, the heartbeat: a short line every HeartbeatSeconds that says the game is still running and
@@ -1071,11 +1097,12 @@ constexpr const char* kLoadTimesFile = "MultiplexerLoadMonitor Load Times.tsv";
 
 struct LoadTime {
     std::string when;  // "2026-12-19 14:10:05" (local time)
-    std::string kind;  // "start-up", "save", "save failed"
+    std::string kind;  // "start-up", "save", "save failed", "in play"; "save started" (0.9.6) as a load begins
     long long ms = 0;
     std::string detail; // the save's file name
     std::uint64_t peakCommit = 0;
     std::string version;
+    std::string order; // 0.9.6, saves: "first save loaded since the game started", "loaded after ..."
 };
 
 inline std::string loadTimeLine(const LoadTime& t)
@@ -1083,7 +1110,7 @@ inline std::string loadTimeLine(const LoadTime& t)
     std::string d = t.detail;
     std::replace(d.begin(), d.end(), '\t', ' ');
     return t.when + "\t" + t.kind + "\t" + std::to_string(t.ms) + "\t" + d + "\t" + std::to_string(t.peakCommit) +
-           "\t" + t.version;
+           "\t" + t.version + (t.order.empty() ? std::string() : "\t" + t.order);
 }
 
 // False for a header, a damaged line, or anything else.
@@ -1112,6 +1139,224 @@ inline bool parseLoadTime(std::string_view line, LoadTime& out)
         out.peakCommit = std::stoull(f[4]);
     if (f.size() > 5)
         out.version = f[5];
+    if (f.size() > 6)
+        out.order = f[6];
+    return true;
+}
+
+// ---- the saves of a session, and loads that never finished (0.9.6) ------------------------------------
+
+// A save's file name without the character's name in it: "Save126_D0107_4E41_QASmoke_031013_20261229013218_50_2"
+// is "Save126 (QASmoke, level 50)". The number alone is not enough: the game uses it again after an earlier
+// save was loaded. A name of another form is cut at its first "_".
+inline std::string shortSaveName(std::string_view file)
+{
+    std::vector<std::string> f;
+    size_t start = 0;
+    for (size_t i = 0; i <= file.size(); ++i)
+        if (i == file.size() || file[i] == '_') {
+            f.emplace_back(file.substr(start, i - start));
+            start = i + 1;
+        }
+    const auto digits = [](const std::string& s, size_t least, size_t most) {
+        return s.size() >= least && s.size() <= most &&
+               std::all_of(s.begin(), s.end(), [](char c) { return c >= '0' && c <= '9'; });
+    };
+    // From the end: a number, the level, the time saved (14 digits), the time played, then the place, which can
+    // have a "_" of its own. Before the place: the character's id and name, in hexadecimal.
+    const size_t n = f.size();
+    if (n < 7 || !digits(f[n - 3], 14, 14) || !digits(f[n - 4], 4, 10) || !digits(f[n - 2], 1, 4))
+        return f.front();
+    const auto coded = [](const std::string& s) {
+        return s.size() >= 2 && std::all_of(s.begin(), s.end(), [](char c) {
+                   return (c >= '0' && c <= '9') || (c >= 'A' && c <= 'F') || c == 'S';
+               });
+    };
+    size_t p = 1;
+    while (p < 3 && p < n - 5 && coded(f[p]))
+        ++p;
+    std::string place = f[p];
+    for (size_t i = p + 1; i < n - 4; ++i)
+        place += "_" + f[i];
+    return f.front() + " (" + place + ", level " + f[n - 2] + ")";
+}
+
+// Which save was loaded before which: a save that loads only after another one is a clue no file read shows.
+class SaveOrder {
+public:
+    // A save is being loaded: how it comes in this session.
+    std::string start(const std::string& save) const
+    {
+        std::string s = last_.empty() ? std::string("first save loaded since the game started") : "loaded after " + last_;
+        if (!refused_.empty())
+            s += refused_ == save ? std::string(" (tried again after the game refused it)")
+                                  : " (the game had refused " + shortSaveName(refused_) + " just before)";
+        return s;
+    }
+    void finished(const std::string& save, bool loaded)
+    {
+        refused_ = loaded ? std::string() : save;
+        if (loaded)
+            last_ = shortSaveName(save);
+    }
+    void newGame()
+    {
+        refused_.clear();
+        last_ = "a new game";
+    }
+
+private:
+    std::string last_, refused_;
+};
+
+// The save loads of earlier sessions that began and never ended, from the load times file: the game crashed, or
+// was closed, while the save loaded.
+class SaveHistory {
+public:
+    // The file's lines in order, then this session's.
+    void add(const LoadTime& t)
+    {
+        if (t.kind == "save started") {
+            settle();
+            pending_ = t;
+        } else if (t.kind == "start-up") {
+            settle();
+        } else if (t.kind == "save" || t.kind == "save failed") {
+            pending_ = LoadTime{};
+            if (t.kind == "save")
+                unfinished_.erase(t.detail);
+        }
+    }
+    // After the file's last line: the load still open is the last session's.
+    void endOfFile()
+    {
+        last_ = pending_;
+        settle();
+    }
+    // The load the last session ended in, if any.
+    std::string lastSessionLine() const
+    {
+        return last_.kind.empty() ? std::string()
+                                  : "Last time, the load of " + shortSaveName(last_.detail) + " never finished (" + when(last_) +
+                                        "): the game was closed or crashed while it loaded";
+    }
+    // As a save starts to load: it did not finish the last time it was tried.
+    std::string noteAtStart(const std::string& save) const
+    {
+        const auto it = unfinished_.find(save);
+        return it == unfinished_.end() ? std::string() : "This save never finished loading the last time (" + when(it->second) + ")";
+    }
+    // When it has loaded (before that is added): what differs from the time it did not.
+    std::string noteWhenLoaded(const std::string& save, const std::string& order) const
+    {
+        const auto it = unfinished_.find(save);
+        if (it == unfinished_.end())
+            return {};
+        std::string s = "This save loaded now (" + order + "), and never finished the last time (" + when(it->second) + ")";
+        if (!it->second.order.empty() && it->second.order != order)
+            s += ". The order the saves are loaded in may matter";
+        return s;
+    }
+
+private:
+    static std::string when(const LoadTime& t) { return t.when + (t.order.empty() ? std::string() : ", " + t.order); }
+    void settle()
+    {
+        if (!pending_.kind.empty())
+            unfinished_[pending_.detail] = pending_;
+        pending_ = LoadTime{};
+    }
+    LoadTime pending_, last_;
+    std::unordered_map<std::string, LoadTime> unfinished_; // by the save's file name
+};
+
+// The load times without the "save started" lines of loads that ended; one that never did is "save not finished".
+inline std::vector<LoadTime> settledLoadTimes(const std::vector<LoadTime>& times)
+{
+    std::vector<LoadTime> out;
+    for (size_t i = 0; i < times.size(); ++i) {
+        if (times[i].kind != "save started") {
+            out.push_back(times[i]);
+            continue;
+        }
+        size_t next = i + 1;
+        while (next < times.size() && times[next].kind == "in play")
+            ++next;
+        if (next < times.size() && (times[next].kind == "save" || times[next].kind == "save failed"))
+            continue;
+        out.push_back(times[i]);
+        out.back().kind = "save not finished";
+    }
+    return out;
+}
+
+// ---- the F4SE mods in use (0.9.6) ----------------------------------------------------------------------
+
+// Whether a loaded module is an F4SE plugin: in an "F4SE\Plugins" folder (the game's Data, or a mod's own folder
+// with Mod Organizer 2).
+inline bool f4sePluginPath(std::string_view path)
+{
+    std::string p = lowerAscii(path);
+    std::replace(p.begin(), p.end(), '/', '\\');
+    const size_t slash = p.rfind('\\');
+    static const std::string folder = "\\f4se\\plugins";
+    return slash != std::string::npos && slash >= folder.size() && endsWith(p, ".dll") &&
+           p.compare(slash - folder.size(), folder.size(), folder) == 0;
+}
+
+// The file version in a DLL's version resource ("1.9.0", "1.9.0.2"), or empty when there is none.
+inline std::string fixedFileVersion(std::string_view resource)
+{
+    const auto word = [&](size_t at) {
+        std::uint32_t v = 0;
+        for (size_t i = 0; i < 4; ++i)
+            v |= static_cast<std::uint32_t>(static_cast<unsigned char>(resource[at + i])) << (8 * i);
+        return v;
+    };
+    for (size_t at = 0; at + 16 <= resource.size(); at += 4) {
+        if (word(at) != 0xFEEF04BDu) // VS_FIXEDFILEINFO's signature
+            continue;
+        const std::uint32_t high = word(at + 8), low = word(at + 12);
+        if (!high && !low)
+            return {};
+        std::string s = std::to_string(high >> 16) + "." + std::to_string(high & 0xFFFF) + "." + std::to_string(low >> 16);
+        if (low & 0xFFFF)
+            s += "." + std::to_string(low & 0xFFFF);
+        return s;
+    }
+    return {};
+}
+
+// The version an F4SE plugin gives itself (F4SEPlugin_Version), packed as F4SE packs its own; a plain small
+// number is kept as one.
+inline std::string packedPluginVersion(std::uint32_t v)
+{
+    if (v < 0x10000)
+        return v ? std::to_string(v) : std::string();
+    return std::to_string(v >> 24) + "." + std::to_string((v >> 16) & 0xFF) + "." + std::to_string((v >> 4) & 0xFFF);
+}
+
+struct F4seMod {
+    std::string dll, version;
+};
+
+inline std::string f4seModLine(const F4seMod& m)
+{
+    return "F4SE mod: " + m.dll + (m.version.empty() ? std::string(" (no version)") : " " + m.version);
+}
+
+inline bool parseF4seModLine(std::string_view line, F4seMod& out)
+{
+    if (line.rfind("F4SE mod: ", 0) != 0)
+        return false;
+    const std::string rest(line.substr(10));
+    const size_t dll = lowerAscii(rest).rfind(".dll");
+    if (dll == std::string::npos)
+        return false;
+    out.dll = rest.substr(0, dll + 4);
+    out.version = rest.size() > dll + 5 ? rest.substr(dll + 5) : std::string();
+    if (out.version == "(no version)")
+        out.version.clear();
     return true;
 }
 
@@ -1361,6 +1606,9 @@ private:
     int count_ = 0;
 };
 
+// The same DLL for this long, not only in the quick checks of a silence's first seconds.
+constexpr long long kSteadyMs = 45000;
+
 inline std::string silenceVerdict(const ThreadReading& r)
 {
     const std::string percent = std::to_string(r.busiestPercent) + "%";
@@ -1380,7 +1628,7 @@ inline std::string silenceVerdict(const ThreadReading& r)
         if (r.callerUnknown)
             return s + ". Other mods' work passes through this DLL, and what called it could not be read: the cause "
                        "may be another mod";
-        if (r.samples >= 3)
+        if (r.samples >= 3 && r.samplesMs >= kSteadyMs)
             return s + ": it may be stuck there. Test without the mod this DLL comes from";
         return s + ", a DLL that is neither the game's nor Windows': if this lasts, test without the mod it comes from";
     }
@@ -1750,6 +1998,139 @@ inline std::string progressLine(bool save, long long elapsedMs, long long lastMs
     if (elapsedMs <= lastMs)
         return s + " (last time " + last + ": about " + std::to_string(elapsedMs * 100 / lastMs) + "%)";
     return s + " (last time " + last + "; " + duration(elapsedMs - lastMs) + " longer so far)";
+}
+
+// ---- the short report (0.9.6) ----------------------------------------------------------------------------
+//
+// "MultiplexerLoadMonitor Report.txt" beside the log: one page that can be pasted into a comment, without folder
+// paths or the character's name. The last session's is kept beside it under kLastReportFile.
+
+constexpr const char* kReportFile = "MultiplexerLoadMonitor Report.txt";
+constexpr const char* kLastReportFile = "MultiplexerLoadMonitor Report (last session).txt";
+
+// Windows paths in a text cut to the file's name (a folder can hold the user's name).
+inline std::string withoutPaths(std::string_view text)
+{
+    const auto letter = [](char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); };
+    const auto driveAt = [&](size_t i) {
+        return i + 2 < text.size() && letter(text[i]) && text[i + 1] == ':' && (text[i + 2] == '\\' || text[i + 2] == '/') &&
+               (i == 0 || !letter(text[i - 1]));
+    };
+    std::string out;
+    for (size_t i = 0; i < text.size();) {
+        if (!driveAt(i)) {
+            out += text[i++];
+            continue;
+        }
+        size_t cut = i + 2;
+        for (size_t j = i + 3; j < text.size() && !driveAt(j) && std::string_view("\"<>|\r\n").find(text[j]) == std::string_view::npos; ++j)
+            if (text[j] == '\\')
+                cut = j;
+        i = cut + 1;
+    }
+    return out;
+}
+
+// How far a reading of the threads can be trusted. Never "certain": it is where the threads were, not why.
+inline std::string howSure(const ThreadReading& r)
+{
+    if (r.busiestPercent < 20 || r.busiestModDll.empty())
+        return "no mod was seen at work, so none is named";
+    if (r.callerUnknown)
+        return "low, because what called " + r.busiestModDll + " could not be read";
+    if (r.samples >= 3 && r.samplesMs >= kSteadyMs)
+        return "medium, the same in " + std::to_string(r.samples) + " looks over " + duration(r.samplesMs) + " (not proof)";
+    return "low, only " + std::to_string(std::max(1, r.samples)) + (r.samples > 1 ? " looks" : " look") + " in a short time";
+}
+
+struct ReportSave {
+    std::string clock, name, order; // "10:50:11", shortSaveName, SaveOrder
+    std::string result;             // "loaded in 22.1 s"; empty while it loads
+    long long startedAt = 0;
+};
+
+struct ReportQuiet {
+    long long ms = 0;    // how long nothing was seen (0: there was no silence)
+    bool ended = false;  // it went on
+    bool window = false; // during play: the game's window did not answer (else: no file activity while loading)
+    std::string stage, lastSeen, memory;
+    bool sampled = false;
+    ThreadReading reading;
+};
+
+struct ReportData {
+    std::string version, game, started; // "F4SE 0.7.9, Fallout 4 1.11.240", "2026-12-29 10:49:06"
+    long long now = 0;                  // since the monitor loaded
+    std::string stage, startup;         // startup: "59.9 s to the main menu"
+    std::string lastSession;            // SaveHistory::lastSessionLine
+    std::vector<ReportSave> saves;
+    std::vector<std::string> notes;     // SaveHistory's notes
+    ReportQuiet quiet;
+    std::string opened, memory;         // "842 archives and 753 plugin files", the memory line
+    std::vector<F4seMod> mods;
+    bool modsKnown = false;
+};
+
+inline std::string reportText(const ReportData& d)
+{
+    std::string o = "Multiplexer Load Monitor " + d.version + ": short report\n";
+    o += "Folder paths and the character's name are left out. The full log is MultiplexerLoadMonitor.log.\n\n";
+    o += "Session: " + d.started + ", " + d.game + "\n";
+    o += "Written " + duration(d.now) + " after the start, at the stage: " + d.stage + "\n";
+    o += "Start-up: " + (d.startup.empty() ? std::string("the main menu was not reached yet") : d.startup) + "\n";
+    if (!d.lastSession.empty())
+        o += d.lastSession + "\n";
+
+    o += "\nSaves loaded:\n";
+    if (d.saves.empty())
+        o += "  none\n";
+    for (const auto& s : d.saves)
+        o += "  " + s.clock + "  " + s.name + ": " +
+             (s.result.empty() ? "NOT FINISHED after " + duration(d.now - s.startedAt) : s.result) + " (" + s.order + ")\n";
+    for (const auto& n : d.notes)
+        o += "  " + n + "\n";
+
+    const bool loading = !d.saves.empty() && d.saves.back().result.empty();
+    const bool stuck = d.quiet.ms > 0 && !d.quiet.ended;
+    if (d.quiet.ms > 0) {
+        const ThreadReading& r = d.quiet.reading;
+        o += (d.quiet.window ? "\nWhere it froze:\n  The game window did not answer for " : "\nWhere it went quiet:\n  No file was read for ") +
+             duration(d.quiet.ms) + " at the stage: " + d.quiet.stage +
+             (d.quiet.ended ? " (then it went on)" : d.quiet.window ? " (still frozen when this was written)" : " (still quiet when this was written)") +
+             "\n";
+        o += "  Last file seen: " + d.quiet.lastSeen + " (not a confirmed cause)\n";
+        if (d.quiet.sampled) {
+            o += "  Threads: " + silenceVerdict(r) + "\n";
+            o += "  How sure: " + howSure(r) + "\n";
+        }
+        if (!d.quiet.memory.empty())
+            o += "  Memory: " + d.quiet.memory + "\n";
+    }
+    if (stuck && loading) {
+        o += "\nWorth trying:\n";
+        if (d.quiet.ms < kEnoughSilenceMs)
+            o += "  Leave the load for 2 to 3 minutes: this is too early to tell a slow load from a stuck one.\n";
+        if (d.saves.back().order.rfind("first save", 0) == 0)
+            o += "  Load another save first, then this one, and tell the person helping you whether that works.\n";
+        else
+            o += "  Load an older save, and tell the person helping you whether that works.\n";
+        if (d.quiet.sampled && d.quiet.reading.busiestPercent >= 20 && !d.quiet.reading.busiestModDll.empty() &&
+            !d.quiet.reading.callerUnknown)
+            o += "  Test without the mod " + d.quiet.reading.busiestModDll + " comes from. Do not save during the test.\n";
+    }
+
+    o += "\nLoad order: " + (d.opened.empty() ? std::string("not read yet") : d.opened) + "\n";
+    if (!d.memory.empty())
+        o += d.memory + "\n";
+    o += "\nF4SE mods in use";
+    if (!d.modsKnown)
+        o += ": not listed yet\n";
+    else {
+        o += " (" + std::to_string(d.mods.size()) + "):\n";
+        for (const auto& m : d.mods)
+            o += "  " + m.dll + (m.version.empty() ? std::string() : " " + m.version) + "\n";
+    }
+    return withoutPaths(o);
 }
 
 } // namespace fo4mx::loadmon

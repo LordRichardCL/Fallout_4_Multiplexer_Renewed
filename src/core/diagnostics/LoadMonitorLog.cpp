@@ -678,10 +678,12 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                     }
                 r.failedLoads.push_back(std::move(f));
             }
-        } else if (t.rfind("No observed activity for ", 0) == 0) {
+        } else if (const bool quick = t.rfind("Quick check: no observed activity for ", 0) == 0;
+                   quick || t.rfind("No observed activity for ", 0) == 0) {
             settleSamples();
-            const long long ms = parseDuration(t.substr(25));
+            const long long ms = parseDuration(t.substr(quick ? 38 : 25));
             LoadMonitorReading::Silence s;
+            s.quickOnly = quick;
             s.at = at;
             s.ms = s.notedMs = ms;
             s.stage = field(t, "Stage: ", " (for ");
@@ -700,6 +702,7 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             if (inSilence && !r.silences.empty() && !r.silences.back().ended &&
                 r.silences.back().lastObserved == s.lastObserved && r.silences.back().stage == s.stage) {
                 r.silences.back().ms = std::max(r.silences.back().ms, ms);
+                r.silences.back().quickOnly &= quick;
             } else {
                 r.silences.push_back(std::move(s));
             }
@@ -875,6 +878,12 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             }
         } else if (t.rfind("Load time: ", 0) == 0) {
             r.loadTimes.emplace_back(t.substr(11));
+        } else if (t.rfind("Save order: ", 0) == 0) {
+            r.saveNotes.push_back(seconds(at) + "  " + std::string(t.substr(12)));
+        } else if (t.rfind("Save history: ", 0) == 0) {
+            r.saveNotes.emplace_back(t.substr(14));
+        } else if (loadmon::F4seMod m; loadmon::parseF4seModLine(t, m)) {
+            r.f4seMods.push_back(std::move(m));
         } else if (t.rfind("Warning: ", 0) == 0) {
             r.warnings.emplace_back(t.substr(9));
         } else if (t.rfind("Memory growth since the last report", 0) == 0) {
@@ -892,6 +901,9 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
         }
     }
     settleSamples();
+    // A few quiet seconds in a load that went on are nothing to list.
+    r.silences.erase(std::remove_if(r.silences.begin(), r.silences.end(), [](const auto& s) { return s.quickOnly && s.ended; }),
+                     r.silences.end());
     // Memory that kept climbing and falling back during a silence, from the memory lines in it (they go on
     // after its last note).
     for (auto& sil : r.silences) {
@@ -941,6 +953,14 @@ double mainMenuAt(const LoadMonitorReading& r)
     return -1;
 }
 
+long long quietAtEnd(const LoadMonitorReading& r)
+{
+    if (r.silences.empty() || r.silences.back().ended)
+        return 0;
+    const auto& s = r.silences.back();
+    return std::max(s.ms, s.notedMs + static_cast<long long>((r.lastLineAt - s.at) * 1000));
+}
+
 std::string loadMonitorEnding(const LoadMonitorReading& r)
 {
     if (r.stayedOff)
@@ -958,13 +978,24 @@ std::string loadMonitorEnding(const LoadMonitorReading& r)
     if (!r.stages.empty() && (r.stages.back().name == "Loading a save" ||
                               r.stages.back().name.rfind("New game", 0) == 0)) {
         // Nothing read for a minute and more at the end: a load that never finished, not a crash.
-        if (!r.silences.empty() && !r.silences.back().ended && r.silences.back().ms >= 60000) {
+        const long long quiet = quietAtEnd(r);
+        if (quiet >= 60000) {
             const auto& s = r.silences.back();
             return "The log ends " +
                    std::string(r.stages.back().name == "Loading a save" ? "during a save load"
                                                                         : "while a new game was starting") +
-                   ", which had not finished: nothing was read for " + loadmon::duration(s.ms) +
+                   ", which had not finished: nothing was read for " + loadmon::duration(quiet) +
                    " or longer, so the game was probably stuck and then ended by hand." +
+                   (s.verdict.empty() ? "" : " Threads: " + s.verdict + " (a guess from where the threads were).");
+        }
+        // Quiet, but not for long: the log cannot tell a slow load from a stuck one, or from a crash.
+        if (quiet >= 5000) {
+            const auto& s = r.silences.back();
+            return "The log ends too early to be sure: " +
+                   std::string(r.stages.back().name == "Loading a save" ? "a save" : "a new game") +
+                   " was still loading, and nothing had been read for only " + loadmon::duration(quiet) +
+                   ". It may have been stuck, slow, or crashed. Load it again and leave it for 2 to 3 minutes, then "
+                   "read the new log." +
                    (s.verdict.empty() ? "" : " Threads: " + s.verdict + " (a guess from where the threads were).");
         }
         return "The log ends while " + std::string(r.stages.back().name == "Loading a save" ? "loading a save" : "starting a new game") +
@@ -1010,6 +1041,11 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         o << "\nLoad times:\n";
         for (const auto& l : r.loadTimes)
             o << "  " << l << "\n";
+    }
+    if (!r.saveNotes.empty()) {
+        o << "\nSaves, in the order they were loaded:\n";
+        for (const auto& n : r.saveNotes)
+            o << "  " << n << "\n";
     }
     if (!r.stages.empty()) {
         o << "\nTimeline (seconds since the monitor loaded, and how long each stage lasted):\n";
@@ -1236,6 +1272,12 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         o << r.lastStagesMemory << "\n";
     if (!r.atDataReady.empty())
         o << "\nAt game data ready: " << r.atDataReady << "\n";
+    if (!r.f4seMods.empty()) {
+        o << "\nF4SE mods in use, " << r.f4seMods.size() << " (their DLLs):\n  ";
+        for (size_t i = 0; i < r.f4seMods.size(); ++i)
+            o << (i ? ", " : "") << r.f4seMods[i].dll << (r.f4seMods[i].version.empty() ? "" : " " + r.f4seMods[i].version);
+        o << "\n";
+    }
     if (!r.notes.empty()) {
         o << "\nNotes:\n";
         for (const auto& n : r.notes)
@@ -1368,6 +1410,41 @@ std::string compareLoadMonitorReadings(const LoadMonitorReading& a, const std::s
                 o << "     Threads: " << s.verdict << "\n";
         }
     }
+
+    // The F4SE mods: what one session had and the other did not, and other versions.
+    if (a.f4seMods.empty() != b.f4seMods.empty()) {
+        o << "\nF4SE mods: only " << (a.f4seMods.empty() ? "B" : "A")
+          << " lists them (Load Monitor 0.9.6 or newer does), so they can't be compared.\n";
+    } else if (!a.f4seMods.empty()) {
+        std::vector<std::string> lines;
+        auto find = [](const std::vector<loadmon::F4seMod>& v, const std::string& dll) -> const loadmon::F4seMod* {
+            for (const auto& m : v)
+                if (iequals(m.dll, dll))
+                    return &m;
+            return nullptr;
+        };
+        auto shown = [](const loadmon::F4seMod& m) { return m.version.empty() ? std::string("no version") : m.version; };
+        for (const auto& m : a.f4seMods) {
+            const auto* other = find(b.f4seMods, m.dll);
+            if (!other)
+                lines.push_back("only in A: " + m.dll + " (" + shown(m) + ")");
+            else if (other->version != m.version)
+                lines.push_back("another version: " + m.dll + ", A " + shown(m) + ", B " + shown(*other));
+        }
+        for (const auto& m : b.f4seMods)
+            if (!find(a.f4seMods, m.dll))
+                lines.push_back("only in B: " + m.dll + " (" + shown(m) + ")");
+        o << "\nF4SE mods: A " << a.f4seMods.size() << ", B " << b.f4seMods.size()
+          << (lines.empty() ? ", the same ones and versions\n" : "\n");
+        for (const auto& l : lines)
+            o << "  " << l << "\n";
+    }
+    for (const auto* list : {&a.saveNotes, &b.saveNotes})
+        if (!list->empty()) {
+            o << "\nSaves loaded in " << (list == &a.saveNotes ? "A" : "B") << ", in order:\n";
+            for (const auto& n : *list)
+                o << "  " << n << "\n";
+        }
 
     if (!b.pluginTimes.empty()) {
         o << "\nSlowest plugins in B, with A's time:\n";
@@ -1720,16 +1797,21 @@ std::vector<loadmon::LoadTime> readLoadTimes(const fs::path& file)
     return out;
 }
 
-std::string formatLoadTimes(const std::vector<loadmon::LoadTime>& times, size_t limit)
+std::string formatLoadTimes(const std::vector<loadmon::LoadTime>& all, size_t limit)
 {
+    const auto times = loadmon::settledLoadTimes(all);
     if (times.empty())
         return "No load times recorded yet (Load Monitor 0.8 or newer writes them).\n";
     std::ostringstream o;
     size_t shown = 0;
     for (auto it = times.rbegin(); it != times.rend() && shown < limit; ++it, ++shown) {
-        o << it->when << "  " << it->kind << " " << loadmon::duration(it->ms);
+        o << it->when << "  " << it->kind;
+        if (it->kind != "save not finished")
+            o << " " << loadmon::duration(it->ms);
         if (!it->detail.empty())
             o << " (" << it->detail << ")";
+        if (!it->order.empty())
+            o << ", " << it->order;
         if (it->peakCommit)
             o << ", peak memory " << loadmon::gigabytes(it->peakCommit);
         o << "\n";

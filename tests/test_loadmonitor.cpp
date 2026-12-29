@@ -692,6 +692,237 @@ TEST(load_monitor_log_of_an_endless_save_load_names_the_mod)
     CHECK_EQ(build("0.9.5", "Busy inside Written.dll").silences[0].verdict, std::string("Busy inside Written.dll"));
 }
 
+// 0.9.6: a save's name without the character's, and with the place: the game uses a save's number again.
+TEST(load_monitor_save_names_are_short_and_told_apart)
+{
+    namespace lm = fo4mx::loadmon;
+    CHECK_EQ(lm::shortSaveName("Save126_D01073D9_4E415445_QASmoke_031013_20261229013218_50_2"), std::string("Save126 (QASmoke, level 50)"));
+    CHECK_EQ(lm::shortSaveName("Save126_D01073D9_4E415445_GoodneighborTheMemoryDen_031034_20261229184431_50_2"),
+             std::string("Save126 (GoodneighborTheMemoryDen, level 50)"));
+    CHECK_EQ(lm::shortSaveName("Save100_D2867276S4E6F7261_Commonwealth_000724_20261228210129_14_2"),
+             std::string("Save100 (Commonwealth, level 14)"));
+    CHECK_EQ(lm::shortSaveName("Autosave3_D01073D9_4E415445_My_Own_Cell_031012_20261228213525_50_2"),
+             std::string("Autosave3 (My_Own_Cell, level 50)"));
+    CHECK_EQ(lm::shortSaveName("Quicksave0_4E415445"), std::string("Quicksave0"));
+    CHECK_EQ(lm::shortSaveName("MySave"), std::string("MySave"));
+    CHECK_EQ(lm::shortSaveName(""), std::string());
+}
+
+// 0.9.6: the order saves are loaded in, and a load that never finished, known in the next session.
+TEST(load_monitor_knows_the_order_of_saves_and_loads_that_never_finished)
+{
+    namespace lm = fo4mx::loadmon;
+    const std::string bad = "Save126_D01073D9_4E415445_QASmoke_031013_20261229013218_50_2";
+    const std::string good = "Save110_D01073D9_4E415445_Commonwealth_030717_20261226054127_48_2";
+    lm::SaveOrder order;
+    const auto first = order.start(bad);
+    CHECK_EQ(first, std::string("first save loaded since the game started"));
+    order.finished(good, false);
+    CHECK_EQ(order.start(good), first + " (tried again after the game refused it)");
+    CHECK_EQ(order.start(bad), first + " (the game had refused Save110 (Commonwealth, level 48) just before)");
+    order.finished(good, true);
+    const auto after = order.start(bad);
+    CHECK_EQ(after, std::string("loaded after Save110 (Commonwealth, level 48)"));
+    order.newGame();
+    CHECK_EQ(order.start(bad), std::string("loaded after a new game"));
+
+    auto entry = [](const char* when, const char* kind, const std::string& save, const std::string& how) {
+        lm::LoadTime t, back;
+        t.when = when;
+        t.kind = kind;
+        t.detail = save;
+        t.version = "0.9.6";
+        t.order = how;
+        CHECK(lm::parseLoadTime(lm::loadTimeLine(t), back));
+        CHECK_EQ(back.order, how);
+        return back;
+    };
+    const std::vector<lm::LoadTime> file = {entry("2026-12-28 20:00:00", "start-up", {}, {}),
+                                            entry("2026-12-28 20:01:00", "save started", good, first),
+                                            entry("2026-12-28 20:01:20", "save", good, first),
+                                            entry("2026-12-29 10:50:01", "start-up", {}, {}),
+                                            entry("2026-12-29 10:50:11", "save started", bad, first)};
+    lm::SaveHistory h;
+    for (const auto& t : file)
+        h.add(t);
+    h.endOfFile();
+    CHECK(h.lastSessionLine().rfind("Last time, the load of Save126 (QASmoke, level 50) never finished (2026-12-29 10:50:11, first", 0) == 0);
+    CHECK(h.noteAtStart(good).empty());
+    CHECK(h.noteAtStart(bad).find("never finished loading the last time") != std::string::npos);
+    CHECK(h.noteWhenLoaded(bad, after).find("The order the saves are loaded in may matter") != std::string::npos);
+    CHECK(h.noteWhenLoaded(bad, first).find("order the saves") == std::string::npos);
+    h.add(entry("2026-12-29 12:00:00", "save", bad, after));
+    CHECK(h.noteAtStart(bad).empty());
+
+    // An unfinished load two sessions ago is still known for that save, but is not the last session's.
+    lm::SaveHistory older;
+    for (const auto& t : file)
+        older.add(t);
+    older.add(entry("2026-12-29 11:00:00", "start-up", {}, {}));
+    older.endOfFile();
+    CHECK(older.lastSessionLine().empty() && !older.noteAtStart(bad).empty());
+
+    // The app lists the load that never ended, not the start of each one that did.
+    CHECK_EQ(lm::settledLoadTimes(file).size(), size_t(4));
+    const auto text = fo4mx::diagnostics::formatLoadTimes(file);
+    CHECK(text.find("2026-12-29 10:50:11  save not finished (" + bad + "), first save") != std::string::npos);
+    CHECK(text.find("save started") == std::string::npos);
+}
+
+// 0.9.6: which loaded modules are F4SE mods, their versions, and the lines the app reads back.
+TEST(load_monitor_lists_f4se_mods_with_versions)
+{
+    namespace lm = fo4mx::loadmon;
+    CHECK(lm::f4sePluginPath("D:\\Games\\Fallout 4\\Data\\F4SE\\Plugins\\Addictol.dll"));
+    CHECK(lm::f4sePluginPath("E:/MO2/mods/Addictol/f4se/plugins/addictol.DLL"));
+    CHECK(!lm::f4sePluginPath("D:\\Games\\Fallout 4\\f4se_1_11_240.dll"));
+    CHECK(!lm::f4sePluginPath("D:\\Data\\F4SE\\Plugins\\Sub\\helper.dll"));
+    CHECK(!lm::f4sePluginPath("addictol.dll"));
+
+    auto resource = [](std::uint32_t high, std::uint32_t low) {
+        std::string s(40, 'x'); // the block's header and key come first
+        for (const std::uint32_t v : {0xFEEF04BDu, 0x00010000u, high, low, high, low})
+            for (int i = 0; i < 4; ++i)
+                s += static_cast<char>((v >> (8 * i)) & 0xFF);
+        return s;
+    };
+    CHECK_EQ(lm::fixedFileVersion(resource((1u << 16) | 9, 0)), std::string("1.9.0"));
+    CHECK_EQ(lm::fixedFileVersion(resource((1u << 16) | 9, (3u << 16) | 2)), std::string("1.9.3.2"));
+    CHECK(lm::fixedFileVersion(resource(0, 0)).empty());
+    CHECK(lm::fixedFileVersion(resource(1u << 16, 0).substr(0, 48)).empty()); // cut short
+    CHECK(lm::fixedFileVersion("").empty());
+    CHECK_EQ(lm::packedPluginVersion((1u << 24) | (2u << 16) | (3u << 4)), std::string("1.2.3"));
+    CHECK_EQ(lm::packedPluginVersion(7), std::string("7"));
+    CHECK(lm::packedPluginVersion(0).empty());
+
+    lm::F4seMod m;
+    CHECK(lm::parseF4seModLine(lm::f4seModLine({"My Mod 2.dll", "1.2.3"}), m));
+    CHECK(m.dll == "My Mod 2.dll" && m.version == "1.2.3");
+    CHECK(lm::parseF4seModLine(lm::f4seModLine({"Old.dll", ""}), m) && m.version.empty());
+    CHECK(!lm::parseF4seModLine("F4SE mods loaded: 3 (the DLLs)", m));
+}
+
+// 0.9.6: the short report has what a helper needs, and no folder path or character name.
+TEST(load_monitor_short_report)
+{
+    namespace lm = fo4mx::loadmon;
+    CHECK_EQ(lm::withoutPaths("Opened loose file C:\\Users\\Some One\\Data\\a b.dds (0.1 MB)"), std::string("Opened loose file a b.dds (0.1 MB)"));
+    CHECK_EQ(lm::withoutPaths("C:\\Program Files (x86)\\X\\a.esp; D:\\Y\\b.esp"), std::string("a.esp; b.esp"));
+    CHECK_EQ(lm::withoutPaths("at 10:50:11, 3/4 done"), std::string("at 10:50:11, 3/4 done"));
+
+    CHECK(lm::waitLine(15000).find("about 2 more minutes") != std::string::npos);
+    CHECK(lm::waitLine(75000).find("about 1 more minute ") != std::string::npos);
+    CHECK(lm::waitLine(119999).find("a little longer") != std::string::npos);
+    CHECK(lm::waitLine(120000).find("you can close the game") != std::string::npos);
+
+    lm::ReportData d;
+    d.version = "0.9.6";
+    d.started = "2026-12-29 10:49:06";
+    d.game = "F4SE 0.7.9, Fallout 4 1.11.240";
+    d.now = 91000;
+    d.stage = "Loading a save";
+    d.startup = "59.9 s to the main menu";
+    d.saves.push_back({"10:50:11", lm::shortSaveName("Save126_D01073D9_4E415445_QASmoke_031013_20261229013218_50_2"),
+                       "first save loaded since the game started", {}, 66000});
+    d.quiet.ms = 11000;
+    d.quiet.stage = d.stage;
+    d.quiet.lastSeen = "Opened loose file C:\\Users\\Someone\\Data\\x.dds";
+    d.quiet.sampled = true;
+    d.quiet.reading = lm::judgeThreads({{2, 98, false, true, kLoadingInMod}});
+    lm::SameDllCounter same;
+    for (const long long at : {5000, 8000, 11000})
+        same.add(d.quiet.reading, 1, at);
+    auto text = lm::reportText(d);
+    CHECK(text.find("Save126 (QASmoke, level 50): NOT FINISHED after 25.0 s (first save loaded") != std::string::npos);
+    // Three quick looks in six seconds are no proof of being stuck.
+    CHECK(text.find("it may be stuck there") == std::string::npos);
+    CHECK(text.find("How sure: low, only 3 looks in a short time") != std::string::npos);
+    CHECK(text.find("too early to tell") != std::string::npos && text.find("Load another save first") != std::string::npos);
+    CHECK(text.find("Test without the mod SomeMod.dll comes from") != std::string::npos);
+    CHECK(text.find("Users") == std::string::npos && text.find("4E415445") == std::string::npos);
+    CHECK(text.find("F4SE mods in use: not listed yet") != std::string::npos);
+
+    same.add(d.quiet.reading, 1, 125000);
+    d.quiet.ms = 125000;
+    d.mods = {{"Addictol.dll", "1.9.0"}, {"Old.dll", ""}};
+    d.modsKnown = true;
+    text = lm::reportText(d);
+    CHECK(text.find("How sure: medium, the same in 4 looks over 2 min 00 s") != std::string::npos);
+    CHECK(text.find("too early to tell") == std::string::npos);
+    CHECK(text.find("F4SE mods in use (2):\n  Addictol.dll 1.9.0\n  Old.dll\n") != std::string::npos);
+
+    // What called a memory DLL is not known: that mod is not to be tested away.
+    d.quiet.reading = lm::judgeThreads({{2, 98, false, true, "Addictol.dll+0x226CA4"}});
+    text = lm::reportText(d);
+    CHECK(text.find("How sure: low, because what called Addictol.dll") != std::string::npos);
+    CHECK(text.find("Test without") == std::string::npos);
+
+    // It went on, and loaded: nothing to try.
+    d.quiet.ended = true;
+    d.saves.back().result = "loaded in 40.0 s";
+    text = lm::reportText(d);
+    CHECK(text.find("(then it went on)") != std::string::npos && text.find("Worth trying") == std::string::npos);
+}
+
+// 0.9.6: the app reads the quick checks, the order of the saves and the F4SE mods; a log cut short is not called
+// a crash, and two sessions' mods are compared.
+TEST(load_monitor_log_cut_short_says_so)
+{
+    namespace lm = fo4mx::loadmon;
+    namespace dg = fo4mx::diagnostics;
+    auto build = [](bool goesOn, const std::string& version, const std::string& extraMod) {
+        std::string log;
+        auto line = [&](double at, const std::string& text) {
+            char stamp[48];
+            std::snprintf(stamp, sizeof(stamp), "[10:50:05.123 +%4lld.000s] ", static_cast<long long>(at));
+            log += stamp + text + "\r\n";
+        };
+        line(0, "Fallout 4 Multiplexer Load Monitor 0.9.6 loaded (F4SE 0.7.9, Fallout 4 1.11.240, thread 1). Observation only: nothing is changed.");
+        line(1, lm::f4seModLine({"Addictol.dll", version}));
+        if (!extraMod.empty())
+            line(1, lm::f4seModLine({extraMod, ""}));
+        line(60, "Stage: Main menu reached | F4SE message GameLoaded (thread 1)");
+        line(66, "Stage: Loading a save | F4SE message PreLoadGame: Save126 (thread 2)");
+        line(66, "Save order: Save126, first save loaded since the game started");
+        lm::Snapshot s;
+        s.stage = "Loading a save";
+        s.stageSince = 66000;
+        s.current = "Reading Fallout4 - Animations.ba2 (17.6 MB of 343.1 MB read so far)";
+        s.lastActivity = 70000;
+        for (const double at : {75, 78, 81}) {
+            line(at, lm::quickCheckLine(s, static_cast<long long>(at) * 1000));
+            line(at + 1, "Reading: Busy inside SomeMod.dll (98% CPU) (a guess from where the threads are, not a confirmed cause)");
+        }
+        if (goesOn) {
+            line(83, "Activity observed again after 13.0 s: Reading a.dds");
+            line(90, "Stage: Save loaded | F4SE message PostLoadGame: loaded (thread 2)");
+        } else {
+            line(84, "Memory: game 7.8 GB committed (peak 7.8 GB), 6.9 GB in RAM");
+        }
+        return dg::readLoadMonitorLog(log);
+    };
+    const auto cut = build(false, "1.9.0", "New.dll");
+    CHECK_EQ(cut.silences.size(), size_t(1));
+    CHECK(cut.silences[0].quickOnly && cut.silences[0].ms == 11000);
+    CHECK_EQ(dg::quietAtEnd(cut), 14000LL);
+    const auto ending = dg::loadMonitorEnding(cut);
+    CHECK(ending.rfind("The log ends too early to be sure", 0) == 0);
+    CHECK(ending.find("only 14.0 s") != std::string::npos && ending.find("SomeMod.dll") != std::string::npos);
+    const auto text = dg::formatLoadMonitorReading(cut);
+    CHECK(text.find("Saves, in the order they were loaded:\n  +66.0 s  Save126, first save") != std::string::npos);
+    CHECK(text.find("F4SE mods in use, 2 (their DLLs):\n  Addictol.dll 1.9.0, New.dll\n") != std::string::npos);
+
+    const auto fine = build(true, "1.8.0", {});
+    CHECK(fine.silences.empty()); // a few quiet seconds in a load that went on
+    CHECK_EQ(dg::quietAtEnd(fine), 0LL);
+    const auto both = dg::compareLoadMonitorReadings(fine, "a.log", cut, "b.log");
+    CHECK(both.find("another version: Addictol.dll, A 1.8.0, B 1.9.0") != std::string::npos);
+    CHECK(both.find("only in B: New.dll (no version)") != std::string::npos);
+    auto old = fine;
+    old.f4seMods.clear();
+    CHECK(dg::compareLoadMonitorReadings(old, "a", cut, "b").find("only B lists them") != std::string::npos);
+}
+
 // The app reads a monitor log: built here from the monitor's own line functions, so the two stay in step.
 TEST(load_monitor_log_is_read_in_plain_words)
 {

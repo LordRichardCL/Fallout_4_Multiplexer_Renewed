@@ -86,6 +86,15 @@ The monitor still only watches Windows calls the game makes (opening and reading
 - **Progress in the overlay.** While starting or loading a save, the overlay says how far along it probably is from the last load of the same kind (*Starting for 1 min 12 s (last time 3 min 10 s to the main menu: about 37%)*), and how much longer it is taking once it passes that.
 - **The time line and the report.** The app's Load Monitor reading has the session on a time line above the text: the stages, silences (orange), hangs (red), loading during play (blue), what was read in each 5 s summary (bars) and the committed memory (a line); pointing at it says what is there. **Save Report (HTML)…** (and `fo4mx load-log --html FILE`) writes the time line and the reading as one web page to share on a forum or Discord.
 
+## Helping with a load that hangs (0.9.6)
+
+- **The F4SE mods in use.** Once F4SE has loaded its plugins, the log lists the DLLs loaded from `F4SE\Plugins` with their versions (`F4SE mod: Addictol.dll 1.9.0`), read from memory. The app's Compare Sessions shows which ones only one session had, and which have another version.
+- **The order of the saves.** `Save order: Save126 (QASmoke, level 50), first save loaded since the game started`, or `loaded after …`. The place is named because the game uses a save's number again after an earlier save was loaded.
+- **Loads that never finished.** The load times file gets a line when a save starts to load, so the next session knows when a load never ended. `Save history: …` says so at the start, when that save is loaded again, and when it then loads in another order. A load that never finished means the game crashed or was closed during it; the monitor can't tell which.
+- **Quick checks.** While a save loads, the threads are also sampled after 5, 8 and 11 seconds without activity (`Quick check: …`), before the first note at 15 seconds. The reading speaks of being stuck only when the same DLL was found for 45 seconds or more.
+- **Advice in the overlay.** After 15 seconds of silence during a save load, the overlay says how much longer to wait for a useful log, and after 2 minutes that the game can be closed. It is only about the log: a slow load can still finish.
+- **The short report.** `MultiplexerLoadMonitor Report.txt`, beside the log, is one page to paste when asking for help: the saves and how each load went, where it went quiet, what the threads were doing and how sure that is, and the F4SE mods. Folder paths and the character's name are left out. It is written by the monitor's own thread when something in it changes, and the last session's is kept as `MultiplexerLoadMonitor Report (last session).txt`. `Report=0` turns it off.
+
 ## What can be observed (research for v0.1)
 
 The mechanisms were checked against the F4SE source (`PluginAPI.h`, `Hooks_Papyrus.cpp` and `Hooks_Scaleform.cpp`, in F4SE 0.6.23 and the current 0.7.x). Timings come from the Multiplexer Archive Loader's start-up trace on a real load order of 2,587 plugin files.
@@ -171,6 +180,7 @@ DrawInGame=auto     ; draw the overlay in the game's picture: auto (only in excl
 Memory=1            ; read memory use (0 = off)
 KeepLogs=5          ; earlier sessions' logs kept in "MultiplexerLoadMonitor Logs" (0 to 50; 0 = replace the log)
 LoadTimes=1         ; write each start-up and save load time to "MultiplexerLoadMonitor Load Times.tsv" (0 = off)
+Report=1            ; the short report beside the log (0.9.6); 0 = not written
 ```
 
 The toggle key (0.4) shows the overlay at any time, also in the game after a load, or hides it, until it is pressed again. The monitor only reads the key's state while the game is in front: it never catches the key, so the game gets it too. That's why the default is F10, which Fallout 4 doesn't use. Ctrl is sneak by default, so Ctrl+X also crouches. With `Overlay=0` there is no overlay, and the key does nothing.
@@ -195,9 +205,10 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
   - While a save loads (0.9.5), the thread judged is the one loading the save: the thread F4SE's `PreLoadGame` message came on, marked `(loading the save)` in the samples. The main thread uses a whole core then just to draw the loading screen. When the loading thread is not the one working, the busiest thread other than the main one is judged.
   - Overlays and screen recorders (Steam, Discord, RivaTuner and others) are never named as the cause: the game's window loop calls them every frame. The script extender and the DLLs that take over the game's memory functions (Addictol, Buffout 4 and others) are named only when no other mod's DLL is on the stack.
   - A call stack is read while its thread runs on, so it can end early. It is then read again, up to six times in all, 7 ms apart (0.9.5), and the longest one is logged. If only a DLL that other mods' work passes through is seen and the stack still ends there, the reading says that what called it could not be read: the cause may be another mod.
-  - `the same in N samples over …` (0.9.5) means the same DLL was found in that many samples in a row during this silence. From three on, the reading says the game may be stuck there.
+  - `the same in N samples over …` (0.9.5) means the same DLL was found in that many samples in a row during this silence. From three on, over 45 seconds or more, the reading says the game may be stuck there.
 - `Committed memory climbed to … and fell back to …` (0.9.5) follows a silence note when memory climbed by 4 GB or more, fell back to about where it began, and climbed again. The same work may be repeating (a mod reading damaged data in a loop, for example), so waiting longer may not help.
 - The app reads logs of older monitors by the same rules: it judges their thread samples and memory lines again instead of repeating their `Reading:` line.
+- `F4SE mod: …`, `Save order: …`, `Save history: …` and `Quick check: …` (0.9.6): see *Helping with a load that hangs*.
 - `Load time: …` (0.8) gives how long a start-up or a save load took.
 - `Mods behind N output plugins read from …` (0.8): the names file for the overlay was found.
 - `Last archive position: …`, `Not found: …`, `Loose file: …`, `File opens: …`, `Reading speed: …`, `Files named so far: …` and `Loading during play: …` (0.9): see *File access, loading during play and the report*.

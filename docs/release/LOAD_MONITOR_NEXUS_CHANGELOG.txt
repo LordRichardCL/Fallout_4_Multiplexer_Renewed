@@ -1,9 +1,20 @@
-MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.5)
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.6)
 ===============================================================
 
 On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
 the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
 here). Leave out the versions the page already lists.
+
+
+--- 0.9.6 ------------------------------------------------------------------
+
+New: a short report beside the log (MultiplexerLoadMonitor Report.txt), one page to paste when you ask for help. It leaves out folder paths and your character's name
+The log and the report now list the F4SE mods you have loaded, with their versions
+The log now says in which order your saves were loaded, and tells apart saves that have the same number
+A save that never finished loading is remembered: the next time you play, the log says which one it was
+A save load that goes quiet is now checked after 5, 8 and 11 seconds too, so a log that was cut short still shows something
+The overlay now says how long to wait when a save load looks stuck, and when the log has enough and you can close the game
+New ini setting: Report (0 turns the short report off)
 
 
 --- 0.9.5 ------------------------------------------------------------------

@@ -89,6 +89,7 @@ struct LoadMonitorReading {
         std::string archive;
         std::uint64_t archiveOffset = 0;
         bool hasArchiveOffset = false;
+        bool quickOnly = false; // 0.9.6: only the quick checks of its first seconds saw it (the log ends there)
     };
     std::vector<Silence> silences;
     // The loose precombined meshes and previs files the game opened (the monitor logs each one's first open),
@@ -145,6 +146,10 @@ struct LoadMonitorReading {
     };
     std::vector<FailedLoad> failedLoads;
     std::vector<std::string> loadTimes;      // "Load time: ..." lines
+    // 0.9.6: the saves in the order they were loaded, with the monitor's notes on loads that never finished; and
+    // the F4SE mods in use with their versions.
+    std::vector<std::string> saveNotes;
+    std::vector<loadmon::F4seMod> f4seMods;
     std::vector<std::string> warnings;       // memory warnings
     std::vector<std::string> notes;          // other editions, imports not observed, ...
     std::string lastGrowth, lastStagesMemory; // the last memory reports
@@ -212,6 +217,8 @@ std::string compareLoadMonitorReadings(const LoadMonitorReading& a, const std::s
 std::string compareLoadMonitorLogs(const std::filesystem::path& a, const std::filesystem::path& b,
                                    const OutputSources* sources = nullptr);
 LoadMonitorReading readLoadMonitorFile(const std::filesystem::path& log);
+// How long nothing had been seen when the log ends (0: it did not end in a silence).
+long long quietAtEnd(const LoadMonitorReading& r);
 std::string loadMonitorEnding(const LoadMonitorReading& r);
 // The reading in plain words; output plugins it names are followed by the plugins their records come from.
 std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSources* sources = nullptr,

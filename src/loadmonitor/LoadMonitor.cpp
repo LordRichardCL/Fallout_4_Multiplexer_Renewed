@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 5); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 6); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -103,6 +103,7 @@ struct Config {
     int drawInGame = -1;                // -1 auto (in exclusive full screen), 0 never, 1 always
     int keepLogs = 5;                   // earlier sessions' logs kept (0: the log is replaced, as before 0.8)
     bool loadTimes = true;              // write each load's time to the load times file
+    bool report = true;                 // write the short report beside the log
 } g_cfg;
 // Whether the overlay is drawn into the game's picture (Present wrapped): DrawInGame, and for auto whether
 // Fallout4Prefs.ini asks for exclusive full screen. Set once at load.
@@ -164,6 +165,15 @@ DWORD g_dataThread = 0;   // the thread that sent GameDataReady (the game's data
 DWORD g_watchThread = 0;
 std::atomic<DWORD> g_loadThread{0}; // the thread loading a save, while it loads (0: none)
 SameDllCounter g_sameDll;            // used by the watchdog thread only
+// The session as the short report tells it, the order its saves were loaded in, and the loads of earlier sessions
+// that never finished. Written by the message handler and the watchdog; the watchdog writes the file.
+std::mutex g_reportLock;
+ReportData g_report;
+SaveOrder g_saveOrder;
+SaveHistory g_saveHistory;
+std::string g_saveOrderText;          // how the save being loaded comes in the session
+std::atomic<bool> g_reportDue{false};
+std::atomic<bool> g_pluginsLoaded{false}; // F4SE has loaded every plugin: they can be listed
 
 using CreateFileW_t = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileA_t = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -313,6 +323,7 @@ void readConfig()
     }
     g_cfg.keepLogs = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"KeepLogs", 5, file.c_str())), 0, 50);
     g_cfg.loadTimes = GetPrivateProfileIntW(L"Monitor", L"LoadTimes", 1, file.c_str()) != 0;
+    g_cfg.report = GetPrivateProfileIntW(L"Monitor", L"Report", 1, file.c_str()) != 0;
 }
 
 // ---- the log before, and the load times ------------------------------------------------------------
@@ -431,11 +442,14 @@ void readLoadTimes()
         LoadTime t;
         if (!parseLoadTime(l, t))
             continue;
+        g_saveHistory.add(t);
         if (t.kind == "start-up")
             g_lastStartupMs = t.ms;
         else if (t.kind == "save")
             g_lastSaveMs = t.ms;
     }
+    g_saveHistory.endOfFile();
+    g_report.lastSession = g_saveHistory.lastSessionLine();
     if (text.size() > 256 * 1024 && lines.size() > 1000) {
         std::string keep;
         for (size_t i = lines.size() - 1000; i < lines.size(); ++i) {
@@ -456,20 +470,21 @@ void readLoadTimes()
 
 std::uint64_t peakCommitNow();
 
-void writeLoadTime(const char* kind, long long ms, const std::string& detail);
+void writeLoadTime(const char* kind, long long ms, const std::string& detail, const std::string& order = {});
 
-void recordLoadTime(const char* kind, long long ms, const std::string& detail, long long last)
+void recordLoadTime(const char* kind, long long ms, const std::string& detail, long long last,
+                    const std::string& order = {})
 {
     log(std::string("Load time: ") + kind + " " + duration(ms) +
             (std::string(kind) == "start-up" ? " (from the game starting to the main menu)" : "") +
             (detail.empty() ? std::string() : " (" + detail + ")") +
             (last > 0 ? "; last time " + duration(last) : std::string()),
         true);
-    writeLoadTime(kind, ms, detail);
+    writeLoadTime(kind, ms, detail, order);
 }
 
 // One line in the load times file (LoadTimes=0: none).
-void writeLoadTime(const char* kind, long long ms, const std::string& detail)
+void writeLoadTime(const char* kind, long long ms, const std::string& detail, const std::string& order)
 {
     if (!g_cfg.loadTimes)
         return;
@@ -485,6 +500,7 @@ void writeLoadTime(const char* kind, long long ms, const std::string& detail)
     t.detail = detail;
     t.peakCommit = peakCommitNow();
     t.version = kVersionText;
+    t.order = order;
     const std::string line = loadTimeLine(t) + "\r\n";
     const HANDLE h = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
                                  OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
@@ -492,6 +508,93 @@ void writeLoadTime(const char* kind, long long ms, const std::string& detail)
         return;
     DWORD written = 0;
     WriteFile(h, line.data(), static_cast<DWORD>(line.size()), &written, nullptr);
+    CloseHandle(h);
+}
+
+// ---- the saves of the session, and the short report -------------------------------------------------
+
+std::string clockNow()
+{
+    SYSTEMTIME t{};
+    GetLocalTime(&t);
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
+    return buf;
+}
+
+// A save begins to load: how it comes in the session, and whether it never finished the last time. The load is
+// noted in the load times file at once, so a load that never ends is known next time.
+void saveStarts(const std::string& save)
+{
+    std::string order, note;
+    {
+        std::lock_guard<std::mutex> lock(g_reportLock);
+        order = g_saveOrderText = g_saveOrder.start(save);
+        note = g_saveHistory.noteAtStart(save);
+        g_report.saves.push_back({clockNow(), shortSaveName(save), order, {}, now()});
+        if (g_report.saves.size() > 12)
+            g_report.saves.erase(g_report.saves.begin());
+        g_report.notes.clear();
+        if (!note.empty())
+            g_report.notes.push_back(note);
+        g_report.quiet = ReportQuiet{};
+    }
+    log("Save order: " + shortSaveName(save) + ", " + order);
+    if (!note.empty())
+        log("Save history: " + note, true);
+    writeLoadTime("save started", 0, save, order);
+    g_reportDue.store(true);
+}
+
+// It loaded, or the game refused it. Returns how it came in the session.
+std::string saveEnds(const std::string& save, long long ms, bool loaded)
+{
+    std::string order, note;
+    {
+        std::lock_guard<std::mutex> lock(g_reportLock);
+        order = g_saveOrderText;
+        if (loaded)
+            note = g_saveHistory.noteWhenLoaded(save, order);
+        LoadTime t;
+        t.kind = loaded ? "save" : "save failed";
+        t.detail = save;
+        g_saveHistory.add(t);
+        g_saveOrder.finished(save, loaded);
+        if (!g_report.saves.empty())
+            g_report.saves.back().result = (loaded ? "loaded in " : "refused by the game after ") + duration(ms);
+        if (!note.empty())
+            g_report.notes.assign(1, note);
+    }
+    if (!note.empty())
+        log("Save history: " + note, true);
+    g_reportDue.store(true);
+    return order;
+}
+
+// The last session's report is kept under another name: a player who starts the game again before looking for the
+// report still finds the one about the load that went wrong.
+void keepLastReport()
+{
+    if (!g_cfg.report || g_logDir.empty())
+        return;
+    MoveFileExW((g_logDir + wide(kReportFile)).c_str(), (g_logDir + wide(kLastReportFile)).c_str(),
+                MOVEFILE_REPLACE_EXISTING);
+}
+
+void writeReport(const std::string& text)
+{
+    if (g_logDir.empty())
+        return;
+    std::string out;
+    out.reserve(text.size() + text.size() / 16);
+    for (const char c : text)
+        out += c == '\n' ? std::string("\r\n") : std::string(1, c);
+    const HANDLE h = CreateFileW((g_logDir + wide(kReportFile)).c_str(), GENERIC_WRITE, FILE_SHARE_READ, nullptr,
+                                 CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (h == INVALID_HANDLE_VALUE)
+        return;
+    DWORD written = 0;
+    WriteFile(h, out.data(), static_cast<DWORD>(out.size()), &written, nullptr);
     CloseHandle(h);
 }
 
@@ -751,6 +854,7 @@ void onMessage(Msg::Message* msg)
             milestone("F4SE plugins loaded", "F4SE message PostLoad" + thread);
             break;
         case Msg::kPostPostLoad:
+            g_pluginsLoaded.store(true);
             g_state.completed("F4SE message PostPostLoad", now());
             log("F4SE message PostPostLoad" + thread);
             break;
@@ -780,8 +884,13 @@ void onMessage(Msg::Message* msg)
             milestone("Main menu reached", "F4SE message GameLoaded" + thread);
             log("At main menu: " + counts(), true);
             logAccess();
-            if (!g_startupTimed.exchange(true))
-                recordLoadTime("start-up", g_processAgeMs + now(), {}, g_lastStartupMs);
+            if (!g_startupTimed.exchange(true)) {
+                const long long ms = g_processAgeMs + now();
+                recordLoadTime("start-up", ms, {}, g_lastStartupMs);
+                std::lock_guard<std::mutex> lock(g_reportLock);
+                g_report.startup = duration(ms) + " to the main menu";
+            }
+            g_reportDue.store(true);
 #if FO4MX_LOADMON_MEMORY
             memoryReport();
 #endif
@@ -794,6 +903,12 @@ void onMessage(Msg::Message* msg)
             milestone("New game: the engine is loading the world",
                       "F4SE message NewGame (F4SE sends no message when the world has loaded)" + thread);
             g_newGameAt.store(now());
+            {
+                std::lock_guard<std::mutex> lock(g_reportLock);
+                g_saveOrder.newGame();
+                g_report.quiet = ReportQuiet{};
+            }
+            g_reportDue.store(true);
             break;
         case Msg::kPreLoadGame: {
             g_newGameAt.store(-1);
@@ -810,6 +925,7 @@ void onMessage(Msg::Message* msg)
                 g_saveName = fileName(save);
             }
             g_saveStart.store(now());
+            saveStarts(fileName(save));
             g_loadingSave.store(true);
             break;
         }
@@ -823,7 +939,8 @@ void onMessage(Msg::Message* msg)
                     name = g_saveName;
                 }
                 const long long ms = now() - g_saveStart.load();
-                recordLoadTime(msg->data ? "save" : "save failed", ms, name, g_lastSaveMs);
+                const std::string order = saveEnds(name, ms, msg->data != nullptr);
+                recordLoadTime(msg->data ? "save" : "save failed", ms, name, g_lastSaveMs, order);
                 if (msg->data)
                     g_lastSaveMs = ms;
             }
@@ -1076,6 +1193,13 @@ void sampleThreads(long long episode)
         std::lock_guard<std::mutex> lock(g_verdictLock);
         g_verdict = verdict;
     }
+    {
+        std::lock_guard<std::mutex> lock(g_reportLock);
+        // A look whose caller could not be read says nothing against the mod found before it.
+        if (!reading.callerUnknown || !g_report.quiet.sampled || g_report.quiet.reading.busiestModDll.empty())
+            g_report.quiet.reading = reading;
+        g_report.quiet.sampled = true;
+    }
     g_verdictAt.store(now());
     FlushFileBuffers(g_log);
 }
@@ -1095,6 +1219,86 @@ std::uint64_t peakCommitNow()
     return 0;
 }
 
+// ---- the F4SE mods in use, and writing the report ---------------------------------------------------
+
+// A loaded DLL's version: from its version resource (already in memory: no file is opened), else the one it gives
+// F4SE.
+std::string moduleVersion(HMODULE m)
+{
+    std::string v;
+    if (const HRSRC r = FindResourceW(m, MAKEINTRESOURCEW(1), MAKEINTRESOURCEW(16))) // VS_VERSION_INFO, RT_VERSION
+        if (const HGLOBAL g = LoadResource(m, r))
+            if (const void* data = LockResource(g))
+                v = fixedFileVersion({static_cast<const char*>(data), SizeofResource(m, r)});
+    if (v.empty())
+        if (const auto* data = reinterpret_cast<const f4se_abi::F4SEPluginVersionData*>(
+                reinterpret_cast<const void*>(GetProcAddress(m, "F4SEPlugin_Version"))))
+            v = packedPluginVersion(data->pluginVersion);
+    return v;
+}
+
+// Once, after F4SE has loaded every plugin, from the watchdog thread.
+void listF4seMods()
+{
+    HANDLE snap = INVALID_HANDLE_VALUE;
+    for (int tries = 0; tries < 5 && snap == INVALID_HANDLE_VALUE; ++tries) {
+        snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+        if (snap == INVALID_HANDLE_VALUE && GetLastError() != ERROR_BAD_LENGTH) // a DLL was loading: try again
+            break;
+    }
+    if (snap == INVALID_HANDLE_VALUE) {
+        log("F4SE mods loaded: could not be listed");
+        return;
+    }
+    std::vector<F4seMod> mods;
+    MODULEENTRY32W me{};
+    me.dwSize = sizeof(me);
+    for (BOOL more = Module32FirstW(snap, &me); more; more = Module32NextW(snap, &me)) {
+        HMODULE m = nullptr; // held while it is looked at, in case it is unloaded meanwhile
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(me.modBaseAddr), &m) || !m)
+            continue;
+        std::vector<wchar_t> path(2048);
+        const DWORD n = GetModuleFileNameW(m, path.data(), static_cast<DWORD>(path.size()));
+        const std::string name = utf8(std::wstring(path.data(), n));
+        if (f4sePluginPath(name))
+            mods.push_back({fileName(name), moduleVersion(m)});
+        FreeLibrary(m);
+    }
+    CloseHandle(snap);
+    std::sort(mods.begin(), mods.end(),
+              [](const F4seMod& a, const F4seMod& b) { return lowerAscii(a.dll) < lowerAscii(b.dll); });
+    log("F4SE mods loaded: " + std::to_string(mods.size()) + " (the DLLs from F4SE\\Plugins, with their versions)");
+    for (const auto& m : mods)
+        log(f4seModLine(m));
+    std::lock_guard<std::mutex> lock(g_reportLock);
+    g_report.mods = std::move(mods);
+    g_report.modsKnown = true;
+}
+
+// The report as of now, when something in it changed.
+void reportTick(long long t, const Snapshot& s)
+{
+    if (!g_cfg.report || !g_reportDue.exchange(false))
+        return;
+    std::string text;
+    {
+        std::lock_guard<std::mutex> lock(g_reportLock);
+        g_report.now = t;
+        g_report.stage = s.stage;
+        const auto totals = g_files.totals();
+        const auto archives = totals.files[static_cast<size_t>(FileKind::Archive)];
+        const auto plugins = totals.files[static_cast<size_t>(FileKind::Plugin)];
+        g_report.opened = archives || plugins ? std::to_string(plugins) + " plugins and " + std::to_string(archives) +
+                                                    " archives opened"
+                                              : std::string();
+#if FO4MX_LOADMON_MEMORY
+        g_report.memory = memoryOverlayText();
+#endif
+        text = reportText(g_report);
+    }
+    writeReport(text);
+}
+
 // ---- watchdog: quiet notes, read summaries and the heartbeat ----------------------------------------
 
 HWND heartbeatWindow(); // the game's main window (with the overlay)
@@ -1108,6 +1312,21 @@ struct Heartbeat {
     long long nextHungSample = 0;
     HWND window = nullptr;
     long long lookedAt = -100000;
+
+    // The freeze in the short report.
+    static void report(const Snapshot& s, long long ms, bool ended)
+    {
+        std::lock_guard<std::mutex> lock(g_reportLock);
+        auto& q = g_report.quiet;
+        if (!q.window || q.ended)
+            q = ReportQuiet{};
+        q.window = true;
+        q.ms = ms;
+        q.ended = ended;
+        q.stage = s.stage;
+        q.lastSeen = s.current.empty() ? std::string("(nothing yet)") : s.current;
+        g_reportDue.store(true);
+    }
 
     void tick(long long t, const Snapshot& s)
     {
@@ -1128,20 +1347,24 @@ struct Heartbeat {
             hungSince = t - 5000;
         const long long hungMs = hungSince >= 0 ? t - hungSince : 0;
         if (!hung && hungSince >= 0) {
-            if (hungNoted)
+            if (hungNoted) {
                 log(respondingAgainLine(hungMs), true);
+                report(s, hungMs, true);
+            }
             hungSince = -1;
             hungNoted = false;
         }
         if (hung && hungMs >= 10000 && !hungNoted) {
             hungNoted = true;
             log(notRespondingLine(s, t, hungMs), true);
+            report(s, hungMs, false);
             if (g_cfg.threads)
                 sampleThreads(hungSince);
             nextHungSample = t + 30000;
         } else if (hungNoted && t >= nextHungSample) {
             // Still hung: where the threads are now, at a gap that grows to every 10 minutes.
             log(notRespondingLine(s, t, hungMs), true);
+            report(s, hungMs, false);
             if (g_cfg.threads)
                 sampleThreads(hungSince);
             nextHungSample = t + std::min<long long>(600000, std::max<long long>(30000, hungMs / 2));
@@ -1167,6 +1390,10 @@ DWORD WINAPI watchdog(LPVOID)
     long long reportedFor = -1; // the activity time the current quiet note is about
     long long nextNote = 0;
     long long lastSummary = 0;
+    long long quickFor = -1; // the silence the quick checks are about (its last activity), and how many were made
+    size_t quickDone = 0;
+    bool enoughLogged = false;
+    bool modsListed = false;
     Heartbeat heartbeat;
     PlayLoadDetector playDetector;
     bool playWatching = false;
@@ -1183,11 +1410,60 @@ DWORD WINAPI watchdog(LPVOID)
                 memoryTick(t, s);
 #endif
             heartbeat.tick(t, s);
+            if (!modsListed && g_pluginsLoaded.load()) {
+                modsListed = true;
+                listF4seMods();
+                g_reportDue.store(true);
+            }
+            reportTick(t, s);
             if (s.lastActivity < 0)
                 continue;
-            if (reportedFor >= 0 && s.lastActivity > reportedFor) {
-                log("Activity observed again after " + duration(s.lastActivity - reportedFor) + ": " + s.current, true);
+            // A silence that a note or a quick check was about is over.
+            if (const long long about = reportedFor >= 0 ? reportedFor : quickDone ? quickFor : -1;
+                about >= 0 && s.lastActivity > about) {
+                log("Activity observed again after " + duration(s.lastActivity - about) + ": " + s.current, true);
+                {
+                    std::lock_guard<std::mutex> lock(g_reportLock);
+                    if (g_report.quiet.ms > 0) {
+                        g_report.quiet.ms = s.lastActivity - about;
+                        g_report.quiet.ended = true;
+                    }
+                }
+                g_reportDue.store(true);
                 reportedFor = -1;
+                quickDone = 0;
+            }
+            const auto quietNow = [&](long long ms) {
+                std::lock_guard<std::mutex> lock(g_reportLock);
+                if (g_report.quiet.ended || g_report.quiet.window)
+                    g_report.quiet = ReportQuiet{};
+                g_report.quiet.ms = ms;
+                g_report.quiet.stage = s.stage;
+                g_report.quiet.lastSeen = s.current.empty() ? std::string("(nothing yet)") : s.current;
+            };
+            // While a save loads: quick looks at the threads before the first note.
+            if (g_cfg.threads && g_loadingSave.load() && t - s.lastActivity < g_cfg.quietMs) {
+                if (quickFor != s.lastActivity) {
+                    quickFor = s.lastActivity;
+                    quickDone = 0;
+                }
+                if (quickDone < std::size(kQuickChecksMs) && t - s.lastActivity >= kQuickChecksMs[quickDone]) {
+                    ++quickDone;
+                    log(quickCheckLine(s, t));
+                    quietNow(t - s.lastActivity);
+                    sampleThreads(s.lastActivity);
+                    g_reportDue.store(true);
+                }
+            }
+            if (g_loadingSave.load() && t - s.lastActivity >= kEnoughSilenceMs) {
+                if (!enoughLogged) {
+                    log("The log has enough about this silence: the game can be closed", true);
+                    quietNow(t - s.lastActivity);
+                    g_reportDue.store(true);
+                }
+                enoughLogged = true;
+            } else {
+                enoughLogged = false;
             }
             if (g_loading.load() && t - s.lastActivity >= g_cfg.quietMs) {
                 if (reportedFor != s.lastActivity) {
@@ -1196,6 +1472,8 @@ DWORD WINAPI watchdog(LPVOID)
                 }
                 if (t >= nextNote) {
                     log(quietLine(s, t), true);
+                    quietNow(t - s.lastActivity);
+                    g_reportDue.store(true);
                     if (const TrackedFile* a = g_lastArchive.load(std::memory_order_relaxed)) {
                         const std::uint64_t at = a->lastOffset.load(std::memory_order_relaxed);
                         if (at != ~0ull)
@@ -1203,10 +1481,13 @@ DWORD WINAPI watchdog(LPVOID)
                     }
 #if FO4MX_LOADMON_MEMORY
                     // Since the silence began: the sample at its last observed activity.
-                    if (const long long before = g_mem.commitAt(s.lastActivity); before >= 0)
-                        log(memoryDuringSilence(g_commitNow.load() - before, memorySwings(g_mem.commitsSince(s.lastActivity))) +
-                                ". " + memoryOverlayText(),
-                            true);
+                    if (const long long before = g_mem.commitAt(s.lastActivity); before >= 0) {
+                        const std::string memory =
+                            memoryDuringSilence(g_commitNow.load() - before, memorySwings(g_mem.commitsSince(s.lastActivity)));
+                        log(memory + ". " + memoryOverlayText(), true);
+                        std::lock_guard<std::mutex> lock(g_reportLock);
+                        g_report.quiet.memory = memory;
+                    }
 #endif
                     if (g_cfg.threads)
                         sampleThreads(s.lastActivity);
@@ -1533,6 +1814,8 @@ DWORD WINAPI overlayThread(LPVOID)
                     else if (!g_startupTimed.load())
                         extra.push_back(progressLine(false, g_processAgeMs + t, g_lastStartupMs));
                 }
+                if (g_loadingSave.load() && s.lastActivity >= 0 && t - s.lastActivity >= g_cfg.quietMs)
+                    extra.push_back(waitLine(t - s.lastActivity));
                 if (s.lastActivity >= 0 && t - s.lastActivity >= g_cfg.quietMs && g_verdictAt.load() > s.lastActivity) {
                     std::lock_guard<std::mutex> lock(g_verdictLock);
                     extra.push_back("Threads: " + g_verdict);
@@ -1746,6 +2029,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             }
         }
         readLoadTimes();
+        keepLastReport();
         char v[160];
         std::snprintf(v, sizeof(v), "F4SE %u.%u.%u, Fallout 4 %u.%u.%u", f4se->f4seVersion >> 24,
                       (f4se->f4seVersion >> 16) & 0xFF, (f4se->f4seVersion >> 4) & 0xFFF, f4se->runtimeVersion >> 24,
@@ -1761,7 +2045,12 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             std::snprintf(when, sizeof(when), "Started: %04u-%02u-%02u %02u:%02u:%02u (local time)", st.wYear, st.wMonth,
                           st.wDay, st.wHour, st.wMinute, st.wSecond);
             log(when);
+            g_report.started = std::string(when).substr(9, 19);
+            g_report.version = kVersionText;
+            g_report.game = v;
         }
+        if (!g_report.lastSession.empty())
+            log("Save history: " + g_report.lastSession);
         log(std::string("Note: ") + kNotACause + ". Times after the clock are seconds since this line.");
         readSourceNames();
         log(std::string("Settings: overlay ") + (g_cfg.overlay < 0 ? "auto" : g_cfg.overlay ? "on" : "off") +
@@ -1774,7 +2063,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             " (margin " + std::to_string(g_cfg.margin) + ")" + ", memory readings " + (g_cfg.memory ? "on" : "off") +
             ", draw in the game " + (g_cfg.drawInGame < 0 ? "auto" : g_cfg.drawInGame ? "always" : "never") +
             ", logs kept " + std::to_string(g_cfg.keepLogs) + ", load times " + (g_cfg.loadTimes ? "on" : "off") +
-            ", toggle key " +
+            ", short report " + (g_cfg.report ? "on" : "off") + ", toggle key " +
             (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +
                  (g_cfg.toggleKeyText.empty() || lowerAscii(g_cfg.toggleKeyText) == "none"
                       ? std::string()
