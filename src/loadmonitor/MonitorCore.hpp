@@ -1137,6 +1137,7 @@ struct ThreadReading {
     bool loadingSave = false;  // it is the thread that loads the save
     std::string callerDll;     // the game is working, called through this mod's DLL (often only a hook)
     std::string overlayDll;    // an overlay (Steam, Discord, ...) that sits in the game's window loop
+    bool callerUnknown = false; // only a DLL other mods' work passes through was seen: the stack ended there
     int samples = 0;           // how many samples in a row found it in the same DLL (0: not counted)
     long long samplesMs = 0;   // ... and over how long
 };
@@ -1203,6 +1204,43 @@ inline std::vector<std::string> stackModules(std::string_view stack)
     return out;
 }
 
+constexpr int kStackFrames = 24; // the most frames read of one stack
+
+inline int stackFrames(std::string_view stack)
+{
+    if (stack.find("0x") == std::string_view::npos) // "could not be read"
+        return 0;
+    int n = 1;
+    for (size_t at = stack.find(" <- "); at != std::string_view::npos; at = stack.find(" <- ", at + 4))
+        ++n;
+    return n;
+}
+
+// Whether a stack was read to its end: to where Windows started the thread (in ntdll.dll), or to the limit.
+inline bool stackComplete(std::string_view stack)
+{
+    const int frames = stackFrames(stack);
+    if (frames >= kStackFrames)
+        return true;
+    const size_t last = stack.rfind(" <- ");
+    return frames >= 2 && lowerAscii(stack.substr(last + 4)).rfind("ntdll.dll+", 0) == 0;
+}
+
+// A stack is walked while its thread runs on, so a thread in a tight loop can change it under the walk, which
+// then ends early. It is read again, up to `tries` times in all, until it is complete; else the longest is kept.
+template <class Read, class Pause>
+std::string readStackWithRetries(Read read, Pause pause, int tries)
+{
+    std::string best = read();
+    for (int i = 1; i < tries && !stackComplete(best); ++i) {
+        pause();
+        std::string again = read();
+        if (stackComplete(again) || stackFrames(again) > stackFrames(best))
+            best = std::move(again);
+    }
+    return best;
+}
+
 // Fills the reading's modules from the judged thread's stack. The DLL named is the innermost one of a mod,
 // before the DLLs its work passes through. When the game's own code is innermost, a mod further out is named
 // only if F4SE called it (its own work, calling the game): otherwise it is likely a hook the game runs through
@@ -1214,6 +1252,7 @@ inline void readStack(ThreadReading& r, std::string_view stack)
     r.busiestModDll.clear();
     r.callerDll.clear();
     r.overlayDll.clear();
+    r.callerUnknown = false;
     std::string passedThrough, caller;
     bool game = false;
     for (const auto& m : mods) {
@@ -1243,8 +1282,10 @@ inline void readStack(ThreadReading& r, std::string_view stack)
                 r.callerDll = m;
         }
     }
-    if (r.busiestModDll.empty() && r.overlayDll.empty())
+    if (r.busiestModDll.empty() && r.overlayDll.empty() && !passedThrough.empty()) {
         r.busiestModDll = passedThrough;
+        r.callerUnknown = !game && !stackComplete(stack);
+    }
 }
 
 // One thread of a sample. `stack` is empty when it was not looked at.
@@ -1299,6 +1340,9 @@ public:
     void add(ThreadReading& r, long long episode, long long now)
     {
         const std::string dll = lowerAscii(r.busiestModDll);
+        // A sample whose caller is unknown says nothing against the mod found before it.
+        if (r.callerUnknown && episode == episode_ && !dll_.empty() && dll != dll_)
+            return;
         if (dll != dll_ || episode != episode_) {
             dll_ = dll;
             episode_ = episode;
@@ -1333,6 +1377,9 @@ inline std::string silenceVerdict(const ThreadReading& r)
             s += " on the thread loading the save";
         if (r.samples >= 2)
             s += ", the same in " + std::to_string(r.samples) + " samples over " + duration(r.samplesMs);
+        if (r.callerUnknown)
+            return s + ". Other mods' work passes through this DLL, and what called it could not be read: the cause "
+                       "may be another mod";
         if (r.samples >= 3)
             return s + ": it may be stuck there. Test without the mod this DLL comes from";
         return s + ", a DLL that is neither the game's nor Windows': if this lasts, test without the mod it comes from";

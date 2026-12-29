@@ -561,6 +561,58 @@ TEST(load_monitor_names_the_mod_on_the_loading_thread)
     CHECK_EQ(r.busiestModDll, std::string("Addictol.dll"));
 }
 
+// 0.9.5: a stack that ended early is read again, and when the caller stays unknown the reading says so.
+TEST(load_monitor_reads_a_short_stack_again)
+{
+    namespace lm = fo4mx::loadmon;
+    const std::string full = std::string(kLoadingInMod) + " <- KERNEL32.DLL+0x17374 <- ntdll.dll+0x4CC91";
+    CHECK(lm::stackComplete(full));
+    CHECK(!lm::stackComplete("Addictol.dll+0x226CA4"));
+    CHECK(!lm::stackComplete("ntdll.dll+0x9DC44"));
+    CHECK(!lm::stackComplete("could not be read"));
+    CHECK_EQ(lm::stackFrames("could not be read"), 0);
+    CHECK_EQ(lm::stackFrames("ntdll.dll+0x1 <- 0x7FFE40010C09 (no module)"), 2);
+    std::string deep = "A.dll+0x1";
+    for (int i = 1; i < lm::kStackFrames; ++i)
+        deep += " <- A.dll+0x1";
+    CHECK(lm::stackComplete(deep));
+
+    auto readAll = [](std::vector<std::string> stacks, int tries, int& reads) {
+        reads = 0;
+        return lm::readStackWithRetries([&] { return stacks[static_cast<size_t>(reads++)]; }, [] {}, tries);
+    };
+    int reads = 0;
+    CHECK_EQ(readAll({full}, 6, reads), full); // complete at once: read once
+    CHECK_EQ(reads, 1);
+    CHECK_EQ(readAll({"Addictol.dll+0x1", "could not be read", full, "Addictol.dll+0x1"}, 4, reads), full);
+    CHECK_EQ(reads, 3);
+    CHECK_EQ(readAll({"Addictol.dll+0x1", "Addictol.dll+0x1 <- SomeMod.dll+0x2", "Addictol.dll+0x3"}, 3, reads),
+             std::string("Addictol.dll+0x1 <- SomeMod.dll+0x2")); // never complete: the longest
+    CHECK_EQ(reads, 3);
+
+    // Only the DLL others' work passes through, and the stack ends there.
+    auto unknown = lm::judgeThreads({{1, 100, true, false, kDrawing}, {2, 98, false, true, "Addictol.dll+0x226CA4"}});
+    CHECK(unknown.callerUnknown);
+    const auto text = lm::silenceVerdict(unknown);
+    CHECK(text.rfind("Busy inside Addictol.dll (98% CPU) on the thread loading the save. Other mods' work", 0) == 0);
+    CHECK(text.find("may be another mod") != std::string::npos && text.find("test without") == std::string::npos);
+    // The game called it, as far as the stack shows: the DLL itself is named.
+    lm::ThreadReading r;
+    lm::readStack(r, "Addictol.dll+0x1 <- Fallout4.exe+0x2 <- KERNEL32.DLL+0x3 <- ntdll.dll+0x4");
+    CHECK(!r.callerUnknown && r.busiestModDll == "Addictol.dll");
+    lm::readStack(r, "Addictol.dll+0x1 <- SomeMod.dll+0x2");
+    CHECK(!r.callerUnknown && r.busiestModDll == "SomeMod.dll");
+
+    // A sample with an unknown caller does not break a mod's run of samples.
+    lm::SameDllCounter same;
+    auto mod = lm::judgeThreads({{2, 98, false, true, full}});
+    same.add(mod, 1, 0);
+    same.add(unknown, 1, 30000);
+    CHECK_EQ(unknown.samples, 0);
+    same.add(mod, 1, 60000);
+    CHECK_EQ(mod.samples, 2);
+}
+
 // 0.9.5: memory that climbs and falls back again and again is told from ordinary growth.
 TEST(load_monitor_tells_repeated_memory_climbs_from_growth)
 {

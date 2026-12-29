@@ -949,14 +949,14 @@ int walkStack(CONTEXT* ctx, DWORD64* frames, int max)
 }
 #endif
 
-std::string stackText(DWORD tid)
+std::string stackTextOnce(DWORD tid)
 {
     alignas(16) CONTEXT ctx{};
     if (!capture(tid, ctx))
         return "could not be read";
 #ifdef _MSC_VER
-    DWORD64 frames[24];
-    const int n = walkStack(&ctx, frames, 24);
+    DWORD64 frames[kStackFrames];
+    const int n = walkStack(&ctx, frames, kStackFrames);
     std::string s;
     for (int i = 0; i < n; ++i)
         s += (i ? " <- " : "") + where(frames[i]);
@@ -964,6 +964,12 @@ std::string stackText(DWORD tid)
 #else
     return where(ctx.Rip);
 #endif
+}
+
+// Read again when it ended early (six tries, 7 ms apart: a little off any even rhythm of the thread).
+std::string stackText(DWORD tid)
+{
+    return readStackWithRetries([tid] { return stackTextOnce(tid); }, [] { Sleep(7); }, 6);
 }
 
 // CPU time (100 ns units) of every thread of the game.
