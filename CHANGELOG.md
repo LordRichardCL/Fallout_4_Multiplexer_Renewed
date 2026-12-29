@@ -52,6 +52,8 @@ Release policy (alpha):
 
 - **Moving precombined cells, made safer.** The check before compiling and the move itself now use the same rules; meshes are read again at export instead of being held in memory, and the export stops when one changed since compiling; a cell with nothing to move compiles; and the free space check counts the copies. *Tested:* new and extended checks. **Still not confirmed in game.**
 
+- **Load Monitor 0.9.9: a part for the mod author, and `Detail=1` by default.** When the game goes quiet or freezes inside a mod's DLL, the short report gives the DLL, its version, the exact places and callers, and the game version, to paste into a bug report. `Detail=1` is now the default; an ini that says `Detail=0` still turns it off. *Tested:* new checks and a MinGW build of the DLL. **Not yet run in game.**
+
 - **Load Monitor 0.9.8: what F4SE mods stored with the save, and reads that can't be seen.** With `Detail=1` it lists each F4SE mod's share of the `.f4se` file and says when one is large or damaged. It now says when another mod hides the game's file reads (a player's log had 842 archives opened and no read seen), and how much the process read during a silence. The report suggests `Detail=1` after a load that never finished. *Tested:* new checks and a MinGW build of the DLL. **Not yet run in game.**
 
 - **Fixed: Load Monitor never noticed the save file being read.** It looked for `.ess`; Fallout 4's saves are `.fos`.

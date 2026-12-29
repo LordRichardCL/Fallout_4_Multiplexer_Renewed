@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 8); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 9); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -104,7 +104,7 @@ struct Config {
     int keepLogs = 5;                   // earlier sessions' logs kept (0: the log is replaced, as before 0.8)
     bool loadTimes = true;              // write each load's time to the load times file
     bool report = true;                 // write the short report beside the log
-    bool detail = false;                // what the save and the plugins need, and the files read from archives
+    bool detail = true;                 // what the save and the plugins need, and the files read from archives
 } g_cfg;
 // Whether the overlay is drawn into the game's picture (Present wrapped): DrawInGame, and for auto whether
 // Fallout4Prefs.ini asks for exclusive full screen. Set once at load.
@@ -330,7 +330,7 @@ void readConfig()
     g_cfg.keepLogs = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"KeepLogs", 5, file.c_str())), 0, 50);
     g_cfg.loadTimes = GetPrivateProfileIntW(L"Monitor", L"LoadTimes", 1, file.c_str()) != 0;
     g_cfg.report = GetPrivateProfileIntW(L"Monitor", L"Report", 1, file.c_str()) != 0;
-    g_cfg.detail = GetPrivateProfileIntW(L"Monitor", L"Detail", 0, file.c_str()) != 0;
+    g_cfg.detail = GetPrivateProfileIntW(L"Monitor", L"Detail", 1, file.c_str()) != 0;
 }
 
 // ---- the log before, and the load times ------------------------------------------------------------
@@ -1248,10 +1248,7 @@ void sampleThreads(long long episode)
     }
     {
         std::lock_guard<std::mutex> lock(g_reportLock);
-        // A look whose caller could not be read says nothing against the mod found before it.
-        if (!reading.callerUnknown || !g_report.quiet.sampled || g_report.quiet.reading.busiestModDll.empty())
-            g_report.quiet.reading = reading;
-        g_report.quiet.sampled = true;
+        g_report.quiet.look(reading);
     }
     g_verdictAt.store(now());
     FlushFileBuffers(g_log);

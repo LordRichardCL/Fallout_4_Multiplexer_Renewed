@@ -97,7 +97,7 @@ The monitor still only watches Windows calls the game makes (opening and reading
 
 ## More detail: what is needed, and what is read (0.9.7)
 
-`Detail=1` in the ini, off by default. For finding a fault; turn it off again afterwards. With `Detail=0` the thread that does this isn't started.
+`Detail=1` in the ini, on by default since 0.9.9. It works in its own low-priority thread: at start it reads the first few KB of each plugin, and while a save loads it reads the save's plugin list and notes which parts of the archives are read. With `Detail=0` that thread isn't started, and the log is smaller. An ini kept from 0.9.7 or 0.9.8 still says `Detail=0`.
 
 - **What the plugins need.** Before the game reads its plugins, the monitor reads the masters of each plugin that `Plugins.txt` switches on, and logs the ones that aren't loaded: `Plugin needs: B.esp needs ammo.esl (not in Data)`, or `(in Data, but switched off)`. A plugin that is switched on but not in Data is logged too. Plugins.txt and Fallout4.ccc are read as the game process sees them, so Mod Organizer 2's profile is the one used. If Plugins.txt can't be read, only plugins missing from Data are named.
 - **What the save needs.** When a save starts to load, its own plugin list is read from the save file: `Save needs: Save110 (Commonwealth, level 48): 2 of the 755 plugins it was made with not loaded: …`. This is what is behind the game's "content no longer present" question. Both lists are also in the short report.
@@ -116,7 +116,8 @@ What it can't tell:
 - **Another mod reads the files.** Some mods replace the way the game reads files. The monitor then sees files opened but not read, and a silence may be a load that is still going. The log and the report say so (`File reads: the game's file reads can't be seen in this session …`), with the DLL that took over when that can be told. The app says it for older logs too.
 - **What was read during a silence.** Each note about a silence is followed by `Read by any route during this silence: …`, from Windows' own count for the whole process (nothing more is hooked). Hundreds of MB mean a slow load; next to nothing means that it isn't waiting for files. Files mapped into memory aren't in that count.
 - **The save file.** While a save loads, reading its `.fos` file counts as activity: `Save file opened: …` and `Save file closed: …, 12.3 MB of it read in 0.4 s`. Earlier editions looked for `.ess` and never saw it. The saves the load menu opens for its list aren't logged.
-- **A hint in the report.** After a load that never finished, the short report suggests one more try with `Detail=1`. The monitor never switches it on itself.
+- **A hint in the report.** After a load that never finished, the short report suggests one more try with `Detail=1` when `Detail=0` is set.
+- **For the mod author (0.9.9).** When the game went quiet or froze with a thread at work in a mod's DLL, the short report has a part to paste into a bug report: the DLL and its version, the game and F4SE versions, up to five exact places in the DLL with what called it, and the other mods on the way there. The author can look the places up only with that exact version. It is where the game was, not proof of a fault.
 
 ## What can be observed (research for v0.1)
 
@@ -204,7 +205,7 @@ Memory=1            ; read memory use (0 = off)
 KeepLogs=5          ; earlier sessions' logs kept in "MultiplexerLoadMonitor Logs" (0 to 50; 0 = replace the log)
 LoadTimes=1         ; write each start-up and save load time to "MultiplexerLoadMonitor Load Times.tsv" (0 = off)
 Report=1            ; the short report beside the log (0.9.6); 0 = not written
-Detail=0            ; 1 = what the save and the plugins need, and the files read from archives while a save loads (0.9.7)
+Detail=1            ; what the save and the plugins need, and the files read from archives while a save loads (0.9.7); 0 = off
 ```
 
 The toggle key (0.4) shows the overlay at any time, also in the game after a load, or hides it, until it is pressed again. The monitor only reads the key's state while the game is in front: it never catches the key, so the game gets it too. That's why the default is F10, which Fallout 4 doesn't use. Ctrl is sneak by default, so Ctrl+X also crouches. With `Overlay=0` there is no overlay, and the key does nothing.

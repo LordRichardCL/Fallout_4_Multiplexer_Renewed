@@ -1,9 +1,15 @@
-MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.8)
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.9)
 ===============================================================
 
 On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
 the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
 here). Leave out the versions the page already lists.
+
+
+--- 0.9.9 ------------------------------------------------------------------
+
+New in the short report: a "For the mod author" part. When the game gets stuck inside a mod's DLL, it gives the DLL, its version, the exact spot and the game version, ready to paste into a bug report
+Detail=1 is now the default, so the first log you send already has the full picture. Set Detail=0 for a smaller log
 
 
 --- 0.9.8 ------------------------------------------------------------------
@@ -17,7 +23,7 @@ After a load that never finished, the short report suggests trying once more wit
 
 --- 0.9.7 ------------------------------------------------------------------
 
-New ini setting: Detail (off by default). Set it to 1 when you are hunting a fault, and back to 0 afterwards
+New ini setting: Detail (off by default in this version)
 With Detail=1 the log names the plugins your save was made with that are missing or switched off
 With Detail=1 the log names every plugin whose masters are missing or switched off, before the game loads them
 With Detail=1 the log notes what is read from the archives while a save loads; Fallout 4 Multiplexer Renewed turns that into file names such as skeleton.nif

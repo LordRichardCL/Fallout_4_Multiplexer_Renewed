@@ -29,7 +29,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.8";
+constexpr const char* kMonitorVersionText = "0.9.9";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -1386,6 +1386,7 @@ struct ThreadReading {
     bool callerUnknown = false; // only a DLL other mods' work passes through was seen: the stack ended there
     int samples = 0;           // how many samples in a row found it in the same DLL (0: not counted)
     long long samplesMs = 0;   // ... and over how long
+    std::string stack;         // where the thread judged was, innermost first: "X.dll+0x12 <- Fallout4.exe+0x34"
 };
 
 inline bool windowsModule(std::string_view name)
@@ -1567,6 +1568,7 @@ inline ThreadReading judgeThreads(const std::vector<ThreadUse>& threads)
         ThreadReading x;
         x.busiestPercent = t.percent;
         x.loadingSave = t.loadingSave;
+        x.stack = t.stack;
         readStack(x, t.stack);
         return x;
     };
@@ -2058,9 +2060,33 @@ struct ReportQuiet {
     std::string reads;   // 0.9.8: what was read by any route meanwhile
     bool sampled = false;
     ThreadReading reading;
+    std::vector<std::string> places; // 0.9.9: where the thread was in that mod's DLL, a line per place, the first ones
+
+    // A look at the threads. One whose caller could not be read says nothing against the mod found before it.
+    void look(const ThreadReading& r)
+    {
+        if (!r.callerUnknown || !sampled || reading.busiestModDll.empty()) {
+            if (lowerAscii(r.busiestModDll) != lowerAscii(reading.busiestModDll))
+                places.clear();
+            reading = r;
+        }
+        sampled = true;
+        if (r.busiestModDll.empty() || r.stack.empty() || lowerAscii(r.busiestModDll) != lowerAscii(reading.busiestModDll))
+            return;
+        // One line per innermost place; the longest stack seen there, which tells most about who called it.
+        const auto inner = [](const std::string& s) { return s.substr(0, s.find(" <- ")); };
+        for (auto& p : places)
+            if (inner(p) == inner(r.stack)) {
+                if (r.stack.size() > p.size())
+                    p = r.stack;
+                return;
+            }
+        if (places.size() < 5)
+            places.push_back(r.stack);
+    }
 };
 
-// ---- what a save and the plugins need, and what is read from the archives (0.9.7, Detail=1) ----------
+// ---- what a save and the plugins need, and what is read from the archives (0.9.7, unless Detail=0) -----
 // All of it comes from files: the save's own plugin list, each plugin's own list of masters, Plugins.txt and
 // Fallout4.ccc as the game process sees them, and the reads the monitor observes anyway.
 
@@ -2483,10 +2509,50 @@ struct ReportData {
     bool modsKnown = false;
     std::string saveNeeds;                // 0.9.7 (Detail=1): what the last save needs that is not loaded
     std::vector<std::string> pluginNeeds; // "B.esp needs ammo.esl (not in Data)"
-    bool detail = false;                  // Detail=1
+    bool detail = false;                  // Detail=1 (the default since 0.9.9)
     std::string modData;                  // 0.9.8 (Detail=1): what the F4SE mods stored with the last save
     std::string hiddenReads;              // 0.9.8: hiddenReadsText, when it is so
 };
+
+// For the report: what the author of the DLL the game was stuck in needs to look it up (0.9.9). Empty when no mod's
+// DLL was found at work.
+inline std::string authorPart(const ReportData& d)
+{
+    const ThreadReading& r = d.quiet.reading;
+    if (!d.quiet.sampled || d.quiet.places.empty() || r.busiestModDll.empty())
+        return {};
+    const auto version = [&](const std::string& dll) {
+        for (const auto& m : d.mods)
+            if (lowerAscii(m.dll) == lowerAscii(dll))
+                return m.version.empty() ? std::string(" (it gives no version)") : " " + m.version;
+        return std::string(" (version not known)");
+    };
+    std::string o = "\nFor the mod author (paste this into a bug report; it is where the game was, not proof of a fault):\n";
+    o += "  DLL: " + r.busiestModDll + version(r.busiestModDll) + "\n";
+    o += "  Game: " + d.game + "\n";
+    o += "  When: " + d.quiet.stage;
+    if (!d.saves.empty() && r.loadingSave)
+        o += ", " + d.saves.back().order;
+    o += ", " + duration(d.quiet.ms) + (d.quiet.window ? " without an answer from the game window" : " without file activity") +
+         (d.quiet.ended ? ", then it went on" : "") + "\n";
+    o += "  Thread: " + std::string(r.loadingSave ? "the one loading the save" : "not the one loading a save") + ", " +
+         std::to_string(r.busiestPercent) + "% of a core" +
+         (r.samples > 1 ? ", in this DLL in " + std::to_string(r.samples) + " looks over " + duration(r.samplesMs) : "") + "\n";
+    o += "  Where (offsets from each DLL's start, innermost first):\n";
+    std::vector<std::string> others;
+    for (const auto& p : d.quiet.places) {
+        o += "    " + p + "\n";
+        for (const auto& m : d.mods)
+            if (lowerAscii(m.dll) != lowerAscii(r.busiestModDll) && (" " + lowerAscii(p)).find(" " + lowerAscii(m.dll) + "+0x") != std::string::npos &&
+                std::find(others.begin(), others.end(), m.dll + version(m.dll)) == others.end())
+                others.push_back(m.dll + version(m.dll));
+    }
+    for (size_t i = 0; i < others.size(); ++i)
+        o += (i ? ", " : "  Other mods on the way there: ") + others[i] + (i + 1 == others.size() ? "\n" : "");
+    if (r.callerUnknown)
+        o += "  What called the DLL could not be read.\n";
+    return o;
+}
 
 inline std::string reportText(const ReportData& d)
 {
@@ -2537,11 +2603,12 @@ inline std::string reportText(const ReportData& d)
             !d.quiet.reading.callerUnknown)
             o += "  Test without the mod " + d.quiet.reading.busiestModDll + " comes from. Do not save during the test.\n";
     }
+    o += authorPart(d);
     // A load that never finished, now or last time (until a save loads): what would tell more.
     const bool loadedOne = std::any_of(d.saves.begin(), d.saves.end(), [](const ReportSave& s) { return s.result.rfind("loaded", 0) == 0; });
     if (!d.detail && ((stuck && loading) || (!d.lastSession.empty() && !loadedOne)))
-        o += "\nFor more detail:\n  Set Detail=1 in MultiplexerLoadMonitor.ini, try that save once more and send the new log. Set it "
-             "back to 0 afterwards.\n";
+        o += "\nFor more detail:\n  Detail is switched off (Detail=0 in MultiplexerLoadMonitor.ini). Set Detail=1, try that save once "
+             "more and send the new log.\n";
     if (!d.hiddenReads.empty())
         o += "\nNote: " + d.hiddenReads + ".\n";
 

@@ -841,6 +841,7 @@ TEST(load_monitor_short_report)
     CHECK(text.find("Test without the mod SomeMod.dll comes from") != std::string::npos);
     CHECK(text.find("Users") == std::string::npos && text.find("4E415445") == std::string::npos);
     CHECK(text.find("F4SE mods in use: not listed yet") != std::string::npos);
+    CHECK(text.find("For the mod author") == std::string::npos); // no look was kept
 
     same.add(d.quiet.reading, 1, 125000);
     d.quiet.ms = 125000;
@@ -1091,7 +1092,7 @@ TEST(load_monitor_tells_hidden_reads_and_suggests_detail)
 
     // The suggestion: only with Detail=0, for a load that never finished, until a save loads.
     lm::ReportData d;
-    const auto suggests = [&] { return lm::reportText(d).find("Set Detail=1") != std::string::npos; };
+    const auto suggests = [&] { return lm::reportText(d).find("Detail is switched off") != std::string::npos; };
     CHECK(!suggests());
     d.lastSession = "Last time, the load of Save1 never finished";
     CHECK(suggests());
@@ -1110,6 +1111,50 @@ TEST(load_monitor_tells_hidden_reads_and_suggests_detail)
     const auto report = lm::reportText(d);
     CHECK(report.find("300.0 MB") != std::string::npos && report.find("MSFW 11.0 MB") != std::string::npos);
     CHECK(report.find("Note: the game's file reads can't be seen") != std::string::npos);
+}
+
+// 0.9.9: what a mod's author needs to look up the place, and nothing that names the player.
+TEST(load_monitor_report_has_a_part_for_the_mod_author)
+{
+    namespace lm = fo4mx::loadmon;
+    const auto look = [](lm::ReportQuiet& q, const std::string& stack) { q.look(lm::judgeThreads({{2, 98, false, true, stack}})); };
+    lm::ReportData d;
+    d.game = "F4SE 0.7.9, Fallout 4 1.11.240";
+    d.mods = {{"SomeMod.dll", "1.2.3"}, {"Hook.dll", "2.0"}, {"Addictol.dll", "1.9.0"}, {"Mod.dll", "9"}};
+    d.modsKnown = true;
+    d.saves.push_back({"10:50:11", "Save1 (Commonwealth, level 5)", "first save loaded since the game started", "", 0});
+    d.quiet.ms = 65000;
+    d.quiet.stage = "Loading a save";
+    look(d.quiet, "SomeMod.dll+0x10 <- Fallout4.exe+0x20");
+    look(d.quiet, "SomeMod.dll+0x10 <- Fallout4.exe+0x20 <- Hook.dll+0x30 <- Fallout4.exe+0x40");
+    look(d.quiet, "SomeMod.dll+0x99 <- Fallout4.exe+0x20");
+    CHECK_EQ(d.quiet.places.size(), size_t(2)); // the same place once, with the longer stack
+    look(d.quiet, "Addictol.dll+0x226CA4");      // its caller unknown: says nothing against SomeMod
+    CHECK_EQ(d.quiet.reading.busiestModDll, std::string("SomeMod.dll"));
+    auto text = lm::reportText(d);
+    CHECK(text.find("  DLL: SomeMod.dll 1.2.3\n  Game: F4SE 0.7.9, Fallout 4 1.11.240\n"
+                    "  When: Loading a save, first save loaded since the game started, 1 min 05 s without file activity\n"
+                    "  Thread: the one loading the save, 98% of a core\n") != std::string::npos);
+    CHECK(text.find("    SomeMod.dll+0x10 <- Fallout4.exe+0x20 <- Hook.dll+0x30 <- Fallout4.exe+0x40\n    SomeMod.dll+0x99 <- ") != std::string::npos);
+    CHECK(text.find("  Other mods on the way there: Hook.dll 2.0\n") != std::string::npos); // not Mod.dll
+    CHECK(text.find("could not be read") == std::string::npos);
+
+    // Only a DLL others' work passes through was seen: said, with its place all the same.
+    d.quiet = {};
+    d.quiet.ms = 20000;
+    look(d.quiet, "Addictol.dll+0x226CA4");
+    look(d.quiet, "Addictol.dll+0x225A28");
+    text = lm::reportText(d);
+    CHECK(text.find("  DLL: Addictol.dll 1.9.0\n") != std::string::npos);
+    CHECK(text.find("    Addictol.dll+0x226CA4\n    Addictol.dll+0x225A28\n  What called the DLL could not be read.\n") != std::string::npos);
+    // Another mod found later starts its own list; the game's own work gives no part.
+    look(d.quiet, "SomeMod.dll+0x10 <- Fallout4.exe+0x20");
+    CHECK(d.quiet.places == std::vector<std::string>{"SomeMod.dll+0x10 <- Fallout4.exe+0x20"});
+    look(d.quiet, "Fallout4.exe+0x20 <- KERNEL32.DLL+0x1 <- ntdll.dll+0x2");
+    CHECK(d.quiet.places.empty() && lm::authorPart(d).empty());
+    for (int i = 0; i < 20; ++i)
+        look(d.quiet, "SomeMod.dll+0x1" + std::to_string(i) + " <- Fallout4.exe+0x20");
+    CHECK_EQ(d.quiet.places.size(), size_t(5));
 }
 
 // The archive reads of a load: joined per archive, read back by the app, and a line cut short is harmless.
