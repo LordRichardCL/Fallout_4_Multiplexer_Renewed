@@ -19,6 +19,7 @@
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -28,7 +29,7 @@
 namespace fo4mx::loadmon {
 
 // This version of the monitor (the DLL writes it in its first line; the app says when a log is older).
-constexpr const char* kMonitorVersionText = "0.9.6";
+constexpr const char* kMonitorVersionText = "0.9.7";
 
 // Which of two "X.Y.Z" versions is newer: <0, 0 or >0. Missing parts count as 0.
 inline int compareVersions(std::string_view a, std::string_view b)
@@ -2058,6 +2059,292 @@ struct ReportQuiet {
     ThreadReading reading;
 };
 
+// ---- what a save and the plugins need, and what is read from the archives (0.9.7, Detail=1) ----------
+// All of it comes from files: the save's own plugin list, each plugin's own list of masters, Plugins.txt and
+// Fallout4.ccc as the game process sees them, and the reads the monitor observes anyway.
+
+inline std::vector<std::string> textLines(std::string_view text)
+{
+    std::vector<std::string> out;
+    if (text.rfind("\xEF\xBB\xBF", 0) == 0)
+        text.remove_prefix(3);
+    while (!text.empty()) {
+        const size_t e = text.find('\n');
+        std::string_view l = text.substr(0, e);
+        text.remove_prefix(e == std::string_view::npos ? text.size() : e + 1);
+        while (!l.empty() && (l.back() == '\r' || l.back() == ' ' || l.back() == '\t'))
+            l.remove_suffix(1);
+        while (!l.empty() && (l.front() == ' ' || l.front() == '\t'))
+            l.remove_prefix(1);
+        if (!l.empty() && l.front() != '#')
+            out.emplace_back(l);
+    }
+    return out;
+}
+
+// The plugins the game loads: its own, the Creation Club ones Fallout4.ccc lists, and those with a star in
+// Plugins.txt. Not known when Plugins.txt could not be read or marks none (then only "in Data or not" is told).
+struct ActivePlugins {
+    std::vector<std::string> names;  // the starred ones, as written
+    std::set<std::string> on;        // all of them, lower case
+    bool known = false;
+};
+inline ActivePlugins activePlugins(std::string_view pluginsTxt, std::string_view ccc)
+{
+    ActivePlugins a;
+    for (const char* base : {"fallout4.esm", "dlcrobot.esm", "dlcworkshop01.esm", "dlccoast.esm", "dlcworkshop02.esm",
+                             "dlcworkshop03.esm", "dlcnukaworld.esm", "dlcultrahighresolution.esm"})
+        a.on.insert(base);
+    for (const auto& l : textLines(ccc))
+        a.on.insert(lowerAscii(l));
+    for (const auto& l : textLines(pluginsTxt)) {
+        if (l.front() != '*')
+            continue;
+        a.names.push_back(l.substr(1));
+        a.on.insert(lowerAscii(a.names.back()));
+    }
+    a.known = !a.names.empty();
+    return a;
+}
+
+struct NeededPlugin {
+    std::string name;
+    bool inData = false; // there, but switched off
+};
+// Of the plugins named, those the game does not load. `inData(name)`: whether the file is in Data.
+template <class InData>
+std::vector<NeededPlugin> notLoaded(const std::vector<std::string>& needed, const ActivePlugins& active, InData&& inData)
+{
+    std::vector<NeededPlugin> out;
+    for (const auto& n : needed) {
+        const bool there = inData(n);
+        if (!there || (active.known && !active.on.count(lowerAscii(n))))
+            out.push_back({n, there});
+    }
+    return out;
+}
+// "ammo.esl (not in Data), Old.esp (in Data, but switched off)"
+inline std::string neededText(const std::vector<NeededPlugin>& v, size_t most = 40)
+{
+    std::string s;
+    for (size_t i = 0; i < v.size() && i < most; ++i)
+        s += (i ? ", " : "") + v[i].name + (v[i].inData ? " (in Data, but switched off)" : " (not in Data)");
+    if (v.size() > most)
+        s += " and " + std::to_string(v.size() - most) + " more";
+    return s;
+}
+inline std::string pluginNeedsLine(const std::string& plugin, const std::vector<NeededPlugin>& v)
+{
+    return "Plugin needs: " + plugin + " needs " + neededText(v);
+}
+inline std::string saveNeedsLine(const std::string& save, size_t all, const std::vector<NeededPlugin>& v)
+{
+    return "Save needs: " + save + ": " +
+           (v.empty() ? "all " + std::to_string(all) + " plugins it was made with are loaded"
+                      : std::to_string(v.size()) + " of the " + std::to_string(all) +
+                            " plugins it was made with not loaded: " + neededText(v));
+}
+
+// Little-endian numbers and length-prefixed text out of a file's bytes; `ok` turns false at their end.
+struct ByteReader {
+    std::string_view b;
+    size_t at = 0;
+    bool ok = true;
+    std::uint64_t number(int bytes)
+    {
+        if (!ok || b.size() - at < static_cast<size_t>(bytes)) {
+            ok = false;
+            return 0;
+        }
+        std::uint64_t v = 0;
+        for (int i = 0; i < bytes; ++i)
+            v |= static_cast<std::uint64_t>(static_cast<unsigned char>(b[at + static_cast<size_t>(i)])) << (8 * i);
+        at += static_cast<size_t>(bytes);
+        return v;
+    }
+    std::string text(size_t n)
+    {
+        if (!ok || b.size() - at < n) {
+            ok = false;
+            return {};
+        }
+        std::string s(b.substr(at, n));
+        at += n;
+        return s;
+    }
+    std::string text16() { return text(static_cast<size_t>(number(2))); }
+};
+
+// A plugin's masters, from the bytes at its start (its TES4 record). `more`: how many bytes from the start hold
+// the whole record, when these are too few. False when it is not a plugin.
+inline bool pluginMasters(std::string_view bytes, std::vector<std::string>& masters, std::uint64_t& more)
+{
+    masters.clear();
+    more = 0;
+    ByteReader r{bytes};
+    if (r.text(4) != "TES4")
+        return false;
+    const std::uint64_t size = r.number(4);
+    r.at = 24; // the record header
+    if (bytes.size() < 24)
+        return false;
+    if (bytes.size() < 24 + size)
+        more = 24 + size;
+    r.b = bytes.substr(0, static_cast<size_t>(std::min<std::uint64_t>(bytes.size(), 24 + size)));
+    while (r.ok && r.at < r.b.size()) {
+        const std::string type = r.text(4);
+        std::string data = r.text16();
+        if (!r.ok)
+            break;
+        if (type == "MAST") {
+            data = data.substr(0, data.find('\0'));
+            if (!data.empty())
+                masters.push_back(std::move(data));
+        }
+    }
+    return true;
+}
+
+// The plugins a save (.fos) was made with. `fetch(offset, size)` returns the file's bytes there (fewer at its
+// end): the list comes after a header and a screenshot, which is skipped. False when it cannot be read.
+template <class Fetch>
+bool savePlugins(Fetch&& fetch, std::vector<std::string>& plugins)
+{
+    plugins.clear();
+    const std::string head = fetch(std::uint64_t{0}, size_t{65536});
+    ByteReader r{head};
+    if (r.text(12) != "FO4_SAVEGAME")
+        return false;
+    const std::uint64_t headerSize = r.number(4);
+    const std::uint64_t start = r.at;
+    r.number(4); // version
+    r.number(4); // save number
+    r.text16();  // the character's name: never kept
+    r.number(4); // level
+    r.text16();  // place
+    r.text16();  // play time
+    r.text16();  // race
+    r.text(2 + 4 + 4 + 8); // sex, experience, experience for the next level, the time it was saved
+    const std::uint64_t width = r.number(4), height = r.number(4);
+    if (!r.ok || headerSize < r.at - start || headerSize > (1u << 20) || width > 16384 || height > 16384)
+        return false;
+    const std::string rest = fetch(start + headerSize + width * height * 4, size_t{1} << 20);
+    ByteReader p{rest};
+    p.number(1); // form version
+    p.text16();  // game version
+    const std::uint64_t size = p.number(4);
+    const size_t from = p.at;
+    for (std::uint64_t n = p.number(1); p.ok && n; --n)
+        plugins.push_back(p.text16());
+    if (p.ok && p.at - from < size) // light plugins, in saves of game versions that load them
+        for (std::uint64_t n = p.number(2); p.ok && n; --n)
+            plugins.push_back(p.text16());
+    if (!p.ok || p.at - from > size) {
+        plugins.clear();
+        return false;
+    }
+    return true;
+}
+
+// The parts of archives read while a save loads. The game's reading threads add to it; the detail thread writes
+// what came since, about twice a second, as one line per archive with neighbouring reads joined:
+// "Archive reads: SomeMod - Main.ba2 | 1F0000+20000 250000+10000" (where and how much, in hex).
+class ArchiveReads {
+public:
+    static constexpr size_t kMost = 400000; // reads kept per session: far beyond a long load, so a loop ends
+    void add(const TrackedFile* f, std::uint64_t at, std::uint64_t size)
+    {
+        std::lock_guard<std::mutex> lock(m_);
+        if (count_ >= kMost || !size)
+            return;
+        ++count_;
+        reads_.push_back({f, at, size});
+    }
+    std::vector<std::string> lines()
+    {
+        std::vector<Read> reads;
+        bool full = false;
+        {
+            std::lock_guard<std::mutex> lock(m_);
+            reads.swap(reads_);
+            full = count_ >= kMost && !toldFull_;
+            toldFull_ = toldFull_ || full;
+        }
+        std::vector<std::string> out;
+        std::stable_sort(reads.begin(), reads.end(), [](const Read& a, const Read& b) {
+            return a.f != b.f ? a.f->name != b.f->name ? a.f->name < b.f->name : a.f < b.f : a.at < b.at;
+        });
+        std::string line;
+        for (size_t i = 0; i < reads.size();) {
+            const TrackedFile* f = reads[i].f;
+            const std::uint64_t from = reads[i].at;
+            std::uint64_t to = from + reads[i].size;
+            for (++i; i < reads.size() && reads[i].f == f && reads[i].at <= to; ++i)
+                to = std::max(to, reads[i].at + reads[i].size);
+            char range[48];
+            std::snprintf(range, sizeof(range), " %llX+%llX", static_cast<unsigned long long>(from),
+                          static_cast<unsigned long long>(to - from));
+            if (line.empty())
+                line = "Archive reads: " + f->name + " |";
+            line += range;
+            if (i == reads.size() || reads[i].f != f || line.size() > 3000) {
+                out.push_back(std::move(line));
+                line.clear();
+            }
+        }
+        if (full)
+            out.push_back("Archive reads: too many to list, no more are written this session");
+        return out;
+    }
+
+private:
+    struct Read {
+        const TrackedFile* f;
+        std::uint64_t at, size;
+    };
+    std::mutex m_;
+    std::vector<Read> reads_;
+    size_t count_ = 0;
+    bool toldFull_ = false;
+};
+struct ArchiveRange {
+    std::uint64_t from = 0, size = 0;
+};
+inline bool parseArchiveReads(std::string_view line, std::string& archive, std::vector<ArchiveRange>& ranges)
+{
+    constexpr std::string_view start = "Archive reads: ";
+    const size_t bar = line.find(" |");
+    if (line.rfind(start, 0) != 0 || bar == std::string_view::npos || bar <= start.size())
+        return false;
+    archive = std::string(line.substr(start.size(), bar - start.size()));
+    ranges.clear();
+    line.remove_prefix(bar + 2);
+    ArchiveRange r;
+    std::uint64_t v = 0;
+    int digits = 0;
+    bool second = false;
+    for (size_t i = 0; i <= line.size(); ++i) {
+        const char c = i < line.size() ? line[i] : ' ';
+        const int d = c >= '0' && c <= '9' ? c - '0' : c >= 'A' && c <= 'F' ? c - 'A' + 10 : -1;
+        if (d >= 0 && digits < 16) {
+            v = v * 16 + static_cast<unsigned>(d);
+            ++digits;
+            continue;
+        }
+        if (c == '+' && digits) {
+            r.from = v;
+            second = true;
+        } else {
+            if (second && digits && v && v < (1ull << 40) && r.from < (1ull << 48)) // a line cut short ends in half a range
+                ranges.push_back({r.from, v});
+            second = false;
+        }
+        v = 0;
+        digits = 0;
+    }
+    return true;
+}
+
 struct ReportData {
     std::string version, game, started; // "F4SE 0.7.9, Fallout 4 1.11.240", "2026-12-29 10:49:06"
     long long now = 0;                  // since the monitor loaded
@@ -2069,6 +2356,8 @@ struct ReportData {
     std::string opened, memory;         // "842 archives and 753 plugin files", the memory line
     std::vector<F4seMod> mods;
     bool modsKnown = false;
+    std::string saveNeeds;                // 0.9.7 (Detail=1): what the last save needs that is not loaded
+    std::vector<std::string> pluginNeeds; // "B.esp needs ammo.esl (not in Data)"
 };
 
 inline std::string reportText(const ReportData& d)
@@ -2119,6 +2408,15 @@ inline std::string reportText(const ReportData& d)
             o += "  Test without the mod " + d.quiet.reading.busiestModDll + " comes from. Do not save during the test.\n";
     }
 
+    if (!d.saveNeeds.empty() || !d.pluginNeeds.empty()) {
+        o += "\nPlugins that are needed but not loaded:\n";
+        if (!d.saveNeeds.empty())
+            o += "  " + d.saveNeeds + "\n";
+        for (size_t i = 0; i < d.pluginNeeds.size() && i < 15; ++i)
+            o += "  " + d.pluginNeeds[i] + "\n";
+        if (d.pluginNeeds.size() > 15)
+            o += "  and " + std::to_string(d.pluginNeeds.size() - 15) + " more plugins (in the full log)\n";
+    }
     o += "\nLoad order: " + (d.opened.empty() ? std::string("not read yet") : d.opened) + "\n";
     if (!d.memory.empty())
         o += d.memory + "\n";

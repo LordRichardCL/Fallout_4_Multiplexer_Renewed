@@ -1,9 +1,18 @@
-MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.6)
+MULTIPLEXER LOAD MONITOR: NEXUS MODS CHANGELOG (current: 0.9.7)
 ===============================================================
 
 On the mod's Nexus page: Manage > Documentation > Changelogs. Add one entry per version: the number goes in
 the version box, the lines below it in the changes box (Nexus makes each line a bullet, so there are none
 here). Leave out the versions the page already lists.
+
+
+--- 0.9.7 ------------------------------------------------------------------
+
+New ini setting: Detail (off by default). Set it to 1 when you are hunting a fault, and back to 0 afterwards
+With Detail=1 the log names the plugins your save was made with that are missing or switched off
+With Detail=1 the log names every plugin whose masters are missing or switched off, before the game loads them
+With Detail=1 the log notes what is read from the archives while a save loads; Fallout 4 Multiplexer Renewed turns that into file names such as skeleton.nif
+Missing plugins are also listed in the short report
 
 
 --- 0.9.6 ------------------------------------------------------------------

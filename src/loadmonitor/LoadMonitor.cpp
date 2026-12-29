@@ -72,7 +72,7 @@ namespace {
 using namespace fo4mx::loadmon;
 using Msg = f4se_abi::F4SEMessagingInterface;
 
-constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 6); // kMonitorVersionText in MonitorCore.hpp
+constexpr std::uint32_t kVersion = f4se_abi::packVersion(0, 9, 7); // kMonitorVersionText in MonitorCore.hpp
 constexpr const char* kVersionText = kMonitorVersionText;
 #define FO4MX_LOADMON_NAME "MultiplexerLoadMonitor"
 // The editions of 0.7 and earlier. Left installed beside this one, the highest of them runs (they do not
@@ -104,6 +104,7 @@ struct Config {
     int keepLogs = 5;                   // earlier sessions' logs kept (0: the log is replaced, as before 0.8)
     bool loadTimes = true;              // write each load's time to the load times file
     bool report = true;                 // write the short report beside the log
+    bool detail = false;                // what the save and the plugins need, and the files read from archives
 } g_cfg;
 // Whether the overlay is drawn into the game's picture (Present wrapped): DrawInGame, and for auto whether
 // Fallout4Prefs.ini asks for exclusive full screen. Set once at load.
@@ -174,6 +175,9 @@ SaveHistory g_saveHistory;
 std::string g_saveOrderText;          // how the save being loaded comes in the session
 std::atomic<bool> g_reportDue{false};
 std::atomic<bool> g_pluginsLoaded{false}; // F4SE has loaded every plugin: they can be listed
+// Detail=1 (its own thread, which runs only then): the archive reads of the load, and the save to check.
+ArchiveReads g_archiveReads;
+std::string g_detailSave;             // under g_reportLock; emptied when taken
 
 using CreateFileW_t = HANDLE(WINAPI*)(LPCWSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
 using CreateFileA_t = HANDLE(WINAPI*)(LPCSTR, DWORD, DWORD, LPSECURITY_ATTRIBUTES, DWORD, DWORD, HANDLE);
@@ -324,6 +328,7 @@ void readConfig()
     g_cfg.keepLogs = std::clamp(static_cast<int>(GetPrivateProfileIntW(L"Monitor", L"KeepLogs", 5, file.c_str())), 0, 50);
     g_cfg.loadTimes = GetPrivateProfileIntW(L"Monitor", L"LoadTimes", 1, file.c_str()) != 0;
     g_cfg.report = GetPrivateProfileIntW(L"Monitor", L"Report", 1, file.c_str()) != 0;
+    g_cfg.detail = GetPrivateProfileIntW(L"Monitor", L"Detail", 0, file.c_str()) != 0;
 }
 
 // ---- the log before, and the load times ------------------------------------------------------------
@@ -538,6 +543,9 @@ void saveStarts(const std::string& save)
         if (!note.empty())
             g_report.notes.push_back(note);
         g_report.quiet = ReportQuiet{};
+        g_report.saveNeeds.clear();
+        if (g_cfg.detail)
+            g_detailSave = save;
     }
     log("Save order: " + shortSaveName(save) + ", " + order);
     if (!note.empty())
@@ -714,8 +722,11 @@ BOOL WINAPI onRead(HANDLE h, LPVOID buffer, DWORD wanted, LPDWORD got, LPOVERLAP
                     if (SetFilePointerEx(h, zero, &pos, FILE_CURRENT) && static_cast<std::uint64_t>(pos.QuadPart) >= n)
                         at = static_cast<std::uint64_t>(pos.QuadPart) - n;
                 }
-                if (at != ~0ull)
+                if (at != ~0ull) {
                     f->lastOffset.store(at, std::memory_order_relaxed);
+                    if (g_cfg.detail && !f->streamed && g_loadingSave.load(std::memory_order_relaxed))
+                        g_archiveReads.add(f, at, n);
+                }
                 g_lastArchive.store(f, std::memory_order_relaxed);
             }
             f->bytes.fetch_add(n, std::memory_order_relaxed);
@@ -1273,6 +1284,186 @@ void listF4seMods()
     std::lock_guard<std::mutex> lock(g_reportLock);
     g_report.mods = std::move(mods);
     g_report.modsKnown = true;
+}
+
+// ---- Detail=1: what the save and the plugins need --------------------------------------------------
+
+// Bytes of a file, read by this DLL itself (the game's own reads are observed, not these).
+std::string fileBytes(HANDLE h, std::uint64_t at, size_t size)
+{
+    LARGE_INTEGER pos{};
+    pos.QuadPart = static_cast<LONGLONG>(at);
+    std::string out;
+    if (!SetFilePointerEx(h, pos, nullptr, FILE_BEGIN))
+        return out;
+    out.resize(size);
+    DWORD got = 0;
+    if (!ReadFile(h, out.data(), static_cast<DWORD>(size), &got, nullptr))
+        got = 0;
+    out.resize(got);
+    return out;
+}
+
+struct OpenFile {
+    HANDLE h;
+    explicit OpenFile(const std::wstring& path)
+        : h(CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
+                        OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, nullptr))
+    {
+    }
+    ~OpenFile()
+    {
+        if (h != INVALID_HANDLE_VALUE)
+            CloseHandle(h);
+    }
+    OpenFile(const OpenFile&) = delete;
+    OpenFile& operator=(const OpenFile&) = delete;
+    explicit operator bool() const { return h != INVALID_HANDLE_VALUE; }
+};
+
+// Plugin names are written in UTF-8 or in the system's own code page.
+std::string anyTextUtf8(const std::string& s)
+{
+    if (s.empty() || MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, s.data(), static_cast<int>(s.size()), nullptr, 0) > 0)
+        return s;
+    const int n = MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), nullptr, 0);
+    std::wstring w(static_cast<size_t>(n > 0 ? n : 0), L'\0');
+    if (n > 0)
+        MultiByteToWideChar(CP_ACP, 0, s.data(), static_cast<int>(s.size()), w.data(), n);
+    return utf8(w);
+}
+
+bool inData(const std::string& name)
+{
+    return GetFileAttributesW((g_dataDirW + wide(name)).c_str()) != INVALID_FILE_ATTRIBUTES;
+}
+
+ActivePlugins g_active; // the detail thread's
+
+// The masters of every plugin that is switched on, before the game reads them: a missing one can stop the game
+// before the main menu.
+void checkPluginNeeds()
+{
+    const auto text = [](const std::wstring& path) {
+        const OpenFile f(path);
+        return f ? anyTextUtf8(fileBytes(f.h, 0, size_t{4} << 20)) : std::string();
+    };
+    std::wstring game = g_dataDirW;
+    while (!game.empty() && (game.back() == L'\\' || game.back() == L'/'))
+        game.pop_back();
+    game = game.substr(0, game.find_last_of(L"\\/") + 1);
+    g_active = activePlugins(text(knownFolder(FOLDERID_LocalAppData) + L"Fallout4\\Plugins.txt"), text(game + L"Fallout4.ccc"));
+    if (!g_active.known) {
+        log("Detail: Plugins.txt could not be read or switches no plugin on, so only plugins missing from Data are told");
+        return;
+    }
+    size_t checked = 0, problems = 0;
+    std::vector<std::string> needs;
+    const auto problem = [&](const std::string& line) {
+        if (++problems <= 200)
+            log(line);
+    };
+    for (const auto& name : g_active.names) {
+        if (g_stop.load())
+            return;
+        const OpenFile f(g_dataDirW + wide(name));
+        if (!f) {
+            if (!inData(name)) {
+                problem("Plugin needs: " + name + " is switched on, but not in Data");
+                needs.push_back(name + " is switched on, but not in Data");
+            }
+            continue;
+        }
+        std::vector<std::string> masters;
+        std::uint64_t more = 0;
+        if (!pluginMasters(fileBytes(f.h, 0, 4096), masters, more))
+            continue;
+        if (more)
+            pluginMasters(fileBytes(f.h, 0, static_cast<size_t>(std::min<std::uint64_t>(more, 8u << 20))), masters, more);
+        for (auto& m : masters)
+            m = anyTextUtf8(m);
+        ++checked;
+        if (const auto missing = notLoaded(masters, g_active, inData); !missing.empty()) {
+            const auto line = pluginNeedsLine(name, missing);
+            problem(line);
+            needs.push_back(line.substr(std::string_view("Plugin needs: ").size()));
+        }
+    }
+    log("Detail: checked what " + std::to_string(checked) + " plugins need: " +
+            (problems ? std::to_string(problems) + (problems == 1 ? " problem" : " problems") + (problems > 200 ? " (the first 200 are listed)" : "")
+                      : std::string("everything is loaded")),
+        true);
+    std::lock_guard<std::mutex> lock(g_reportLock);
+    g_report.pluginNeeds = std::move(needs);
+    g_reportDue.store(true);
+}
+
+// The folder the game keeps its saves in (sLocalSavePath: Mod Organizer 2 changes it for a profile's own saves).
+std::wstring savesFolder()
+{
+    wchar_t folder[MAX_PATH] = {};
+    for (const wchar_t* ini : {L"Fallout4Custom.ini", L"Fallout4.ini"}) {
+        GetPrivateProfileStringW(L"General", L"sLocalSavePath", L"", folder, MAX_PATH, (g_myGames + ini).c_str());
+        if (folder[0])
+            break;
+    }
+    std::wstring f = folder[0] ? folder : L"Saves";
+    if (f.back() != L'\\' && f.back() != L'/')
+        f += L'\\';
+    return g_myGames + f;
+}
+
+void checkSaveNeeds(const std::string& save)
+{
+    std::wstring file = wide(save);
+    if (lowerAscii(save).rfind(".fos") != save.size() - std::min<size_t>(save.size(), 4))
+        file += L".fos";
+    const std::string name = shortSaveName(save);
+    std::vector<std::string> plugins;
+    const OpenFile f(savesFolder() + file);
+    if (!f || !savePlugins([&](std::uint64_t at, size_t n) { return fileBytes(f.h, at, n); }, plugins)) {
+        log("Detail: the plugin list of " + name + " could not be read");
+        return;
+    }
+    for (auto& p : plugins)
+        p = anyTextUtf8(p);
+    const auto missing = notLoaded(plugins, g_active, inData);
+    const auto line = saveNeedsLine(name, plugins.size(), missing);
+    log(line, true);
+    if (missing.empty())
+        return;
+    std::lock_guard<std::mutex> lock(g_reportLock);
+    g_report.saveNeeds = line.substr(std::string_view("Save needs: ").size());
+    g_reportDue.store(true);
+}
+
+// Runs only with Detail=1, below the game's own threads.
+DWORD WINAPI detailThread(void*)
+{
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    bool pluginsChecked = false;
+    while (!g_stop.load()) {
+        Sleep(400);
+        try {
+            if (!pluginsChecked) {
+                if (!g_pluginsLoaded.load())
+                    continue;
+                pluginsChecked = true;
+                checkPluginNeeds();
+            }
+            std::string save;
+            {
+                std::lock_guard<std::mutex> lock(g_reportLock);
+                save.swap(g_detailSave);
+            }
+            if (!save.empty())
+                checkSaveNeeds(save);
+            for (const auto& l : g_archiveReads.lines())
+                log(l);
+        } catch (...) {
+        }
+    }
+    return 0;
 }
 
 // The report as of now, when something in it changed.
@@ -2063,7 +2254,7 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
             " (margin " + std::to_string(g_cfg.margin) + ")" + ", memory readings " + (g_cfg.memory ? "on" : "off") +
             ", draw in the game " + (g_cfg.drawInGame < 0 ? "auto" : g_cfg.drawInGame ? "always" : "never") +
             ", logs kept " + std::to_string(g_cfg.keepLogs) + ", load times " + (g_cfg.loadTimes ? "on" : "off") +
-            ", short report " + (g_cfg.report ? "on" : "off") + ", toggle key " +
+            ", short report " + (g_cfg.report ? "on" : "off") + ", detail " + (g_cfg.detail ? "on" : "off") + ", toggle key " +
             (g_cfg.toggleKey.vk ? g_cfg.toggleKeyText : std::string("none") +
                  (g_cfg.toggleKeyText.empty() || lowerAscii(g_cfg.toggleKeyText) == "none"
                       ? std::string()
@@ -2101,6 +2292,9 @@ __declspec(dllexport) bool F4SEPlugin_Load(const f4se_abi::F4SEInterface* f4se)
 
         if (HANDLE t = CreateThread(nullptr, 0, watchdog, nullptr, 0, &g_watchThread))
             CloseHandle(t);
+        if (g_cfg.detail)
+            if (HANDLE t = CreateThread(nullptr, 0, detailThread, nullptr, 0, nullptr))
+                CloseHandle(t);
         const bool fullScreen = exclusiveFullScreen();
         g_drawInGame = g_cfg.overlay != 0 && (g_cfg.drawInGame == 1 || (g_cfg.drawInGame < 0 && fullScreen));
         if (g_lastStartupMs || g_lastSaveMs)

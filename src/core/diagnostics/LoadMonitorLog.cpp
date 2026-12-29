@@ -21,6 +21,7 @@
 #include <ctime>
 #include <fstream>
 #include <sstream>
+#include <tuple>
 
 namespace fo4mx::diagnostics {
 
@@ -471,6 +472,64 @@ long long ba2EntryAt(const Ba2Archive& archive, std::uint64_t offset)
 
 namespace {
 
+// Where each entry's data is, sorted, to look up many places in one archive.
+struct Ba2Pieces {
+    struct Piece {
+        std::uint64_t from, to;
+        size_t entry;
+    };
+    std::vector<Piece> pieces;
+    std::uint64_t longest = 0, end = 0;
+    explicit Ba2Pieces(const Ba2Archive& archive)
+    {
+        const auto& entries = archive.entries();
+        const auto add = [&](std::uint64_t at, std::uint64_t packed, std::uint64_t size, size_t i) {
+            const std::uint64_t stored = std::max<std::uint64_t>(packed ? packed : size, 1);
+            pieces.push_back({at, at + stored, i});
+            longest = std::max(longest, stored);
+            end = std::max(end, at + stored);
+        };
+        for (size_t i = 0; i < entries.size(); ++i) {
+            if (entries[i].chunks.empty())
+                add(entries[i].offset, entries[i].packedSize, entries[i].unpackedSize, i);
+            for (const auto& c : entries[i].chunks)
+                add(c.offset, c.packedSize, c.unpackedSize, i);
+        }
+        std::sort(pieces.begin(), pieces.end(),
+                  [](const Piece& a, const Piece& b) { return a.from != b.from ? a.from < b.from : a.entry < b.entry; });
+    }
+    std::vector<size_t> in(std::uint64_t from, std::uint64_t size) const
+    {
+        std::vector<size_t> out;
+        const std::uint64_t to = from + size;
+        // No piece that starts more than the longest one before the place can reach it.
+        auto it = std::lower_bound(pieces.begin(), pieces.end(), from > longest ? from - longest : 0,
+                                   [](const Piece& p, std::uint64_t at) { return p.from < at; });
+        for (; it != pieces.end() && it->from < to; ++it)
+            if (it->to > from && std::find(out.begin(), out.end(), it->entry) == out.end())
+                out.push_back(it->entry);
+        return out;
+    }
+};
+
+// The game reads archives in blocks of this size, from multiples of it: where a read begins says which block was
+// read, not which file in it was wanted.
+constexpr std::uint64_t kReadBlock = 65536;
+
+std::string entryPath(const Ba2Entry& e)
+{
+    return e.path.empty() ? unnamedBa2Path(e) : e.path;
+}
+
+} // namespace
+
+std::vector<size_t> ba2EntriesIn(const Ba2Archive& archive, std::uint64_t from, std::uint64_t size)
+{
+    return Ba2Pieces(archive).in(from, size);
+}
+
+namespace {
+
 // Whether a file the game did not find matters: asset kinds the game needs to draw, animate, play or run.
 // Strings files (looked for beside every plugin, localised or not), INI files and the like are probes.
 bool assetThatMatters(const std::string& normalized)
@@ -511,13 +570,46 @@ LoadMonitorAssets resolveLoadMonitorAssets(const LoadMonitorReading& r, const As
         for (const auto& a : assets.archives) {
             if (!a.archive || toLower(a.name) != toLower(sil.archive))
                 continue;
-            const long long e = ba2EntryAt(*a.archive, sil.archiveOffset);
-            if (e < 0)
+            const auto inside = ba2EntriesIn(*a.archive, sil.archiveOffset, sil.archiveOffset % kReadBlock ? 1 : kReadBlock);
+            if (inside.empty())
                 break;
-            const auto& entry = a.archive->entries()[static_cast<size_t>(e)];
-            out.silenceFiles[i] = (entry.path.empty() ? unnamedBa2Path(entry) : entry.path) + " (in " + a.name +
-                                  (a.modName.empty() ? std::string() : ", from " + a.modName) + ")";
+            std::string names = inside.size() > 1 ? "one of " : "";
+            for (size_t k = 0; k < inside.size() && k < 4; ++k)
+                names += (k ? ", " : "") + entryPath(a.archive->entries()[inside[k]]);
+            if (inside.size() > 4)
+                names += " and " + std::to_string(inside.size() - 4) + " more stored beside them";
+            out.silenceFiles[i] = names + " (in " + a.name + (a.modName.empty() ? std::string() : ", from " + a.modName) + ")";
             break;
+        }
+    }
+    // The files in the parts of archives read while saves loaded.
+    if (!r.archiveReads.empty()) {
+        std::map<std::string, const ArchiveInfo*> byName;
+        for (const auto& a : assets.archives)
+            if (a.archive)
+                byName.emplace(toLower(a.name), &a);
+        std::map<const ArchiveInfo*, Ba2Pieces> pieces;
+        std::map<std::tuple<size_t, const ArchiveInfo*, size_t>, size_t> known; // load, archive, entry -> filesRead
+        for (const auto& read : r.archiveReads) {
+            const auto it = byName.find(toLower(read.archive));
+            if (it == byName.end()) {
+                out.unknownArchives.insert(read.archive);
+                continue;
+            }
+            const ArchiveInfo* a = it->second;
+            const auto& places = pieces.try_emplace(a, *a->archive).first->second;
+            for (const auto& range : read.ranges) {
+                const std::uint64_t to = std::min(range.from + range.size, places.end);
+                for (std::uint64_t at = range.from; at < to; at += kReadBlock) {
+                    const auto inside = places.in(at, std::min(kReadBlock, to - at));
+                    for (const size_t e : inside) {
+                        const auto [k, fresh] = known.try_emplace({read.load, a, e}, out.filesRead.size());
+                        if (fresh)
+                            out.filesRead.push_back({read.at, read.load, entryPath(a->archive->entries()[e]), a->name, a->modName, false});
+                        out.filesRead[k->second].sure |= inside.size() == 1;
+                    }
+                }
+            }
         }
     }
     // Files not found that no mod provides, by folder.
@@ -580,6 +672,18 @@ LoadMonitorAssets resolveLoadMonitorAssets(const LoadMonitorReading& r, const As
     }
     std::stable_sort(out.overrides.begin(), out.overrides.end(), [](const auto& a, const auto& b) { return a.files > b.files; });
     return out;
+}
+
+std::string loadMonitorFilesTable(const LoadMonitorReading& r, const LoadMonitorAssets& assets)
+{
+    std::string s = "Seconds\tSave\tRead\tFile\tArchive\tMod\r\n";
+    char at[32];
+    for (const auto& f : assets.filesRead) {
+        std::snprintf(at, sizeof(at), "%.1f", f.at);
+        s += std::string(at) + "\t" + (f.load < r.saveLoads.size() ? r.saveLoads[f.load] : std::string()) + "\t" +
+             (f.sure ? "yes" : "this or a file beside it") + "\t" + f.path + "\t" + f.archive + "\t" + f.mod + "\r\n";
+    }
+    return s;
 }
 
 LoadMonitorReading readLoadMonitorLog(std::string_view text)
@@ -880,6 +984,21 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
             r.loadTimes.emplace_back(t.substr(11));
         } else if (t.rfind("Save order: ", 0) == 0) {
             r.saveNotes.push_back(seconds(at) + "  " + std::string(t.substr(12)));
+            r.saveLoads.emplace_back(t.substr(12, t.rfind(", first save") != std::string_view::npos
+                                                      ? t.rfind(", first save") - 12
+                                                      : t.rfind(", loaded after") != std::string_view::npos
+                                                            ? t.rfind(", loaded after") - 12
+                                                            : std::string_view::npos));
+        } else if (t.rfind("Save needs: ", 0) == 0) {
+            r.saveNeeds.emplace_back(t.substr(12));
+        } else if (t.rfind("Plugin needs: ", 0) == 0) {
+            r.pluginNeeds.emplace_back(t.substr(14));
+        } else if (LoadMonitorReading::ArchiveRead read; loadmon::parseArchiveReads(t, read.archive, read.ranges)) {
+            if (!r.saveLoads.empty()) {
+                read.at = at;
+                read.load = r.saveLoads.size() - 1;
+                r.archiveReads.push_back(std::move(read));
+            }
         } else if (t.rfind("Save history: ", 0) == 0) {
             r.saveNotes.emplace_back(t.substr(14));
         } else if (loadmon::F4seMod m; loadmon::parseF4seModLine(t, m)) {
@@ -1047,6 +1166,15 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
         for (const auto& n : r.saveNotes)
             o << "  " << n << "\n";
     }
+    if (!r.saveNeeds.empty() || !r.pluginNeeds.empty()) {
+        o << "\nWhat the saves and the plugins need (Detail=1):\n";
+        for (const auto& n : r.saveNeeds)
+            o << "  " << n << "\n";
+        for (size_t i = 0; i < r.pluginNeeds.size() && i < 40; ++i)
+            o << "  " << r.pluginNeeds[i] << "\n";
+        if (r.pluginNeeds.size() > 40)
+            o << "  and " << r.pluginNeeds.size() - 40 << " more plugins (Plugin needs: lines in the log)\n";
+    }
     if (!r.stages.empty()) {
         o << "\nTimeline (seconds since the monitor loaded, and how long each stage lasted):\n";
         for (size_t i = 0; i < r.stages.size(); ++i) {
@@ -1121,6 +1249,59 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
             if (!s.memory.empty())
                 o << "     Memory: " << s.memory << "\n";
         }
+    }
+    if (!r.archiveReads.empty()) {
+        o << "\nFiles read from archives while saves loaded (Detail=1):\n";
+        if (!assets) {
+            std::set<std::string> archives;
+            for (const auto& a : r.archiveReads)
+                archives.insert(toLower(a.archive));
+            o << "  Parts of " << archives.size() << " archives were read. Scan the load order in the app to name the files.\n";
+        } else {
+            for (size_t load = 0; load < r.saveLoads.size(); ++load) {
+                std::vector<const LoadMonitorAssets::FileRead*> files;
+                std::map<std::string, size_t> kinds;
+                size_t sure = 0;
+                for (const auto& f : assets->filesRead)
+                    if (f.load == load) {
+                        files.push_back(&f);
+                        sure += f.sure;
+                        const size_t dot = f.path.find_last_of('.');
+                        ++kinds[dot == std::string::npos ? std::string("(none)") : f.path.substr(dot)];
+                    }
+                if (files.empty())
+                    continue;
+                o << "  " << r.saveLoads[load] << ": " << sure << " read for certain, and " << files.size() - sure
+                  << " more that may only be stored beside one that was\n";
+                std::vector<std::pair<std::string, size_t>> byKind(kinds.begin(), kinds.end());
+                std::stable_sort(byKind.begin(), byKind.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+                o << "    Kinds:";
+                for (size_t i = 0; i < byKind.size() && i < 8; ++i)
+                    o << (i ? ", " : " ") << byKind[i].first << " " << byKind[i].second;
+                o << "\n";
+                const auto show = [&](const LoadMonitorAssets::FileRead& f) {
+                    o << "      " << seconds(f.at) << "  " << f.path << (f.sure ? "" : " (or a file beside it)") << " (in " << f.archive
+                      << (f.mod.empty() ? "" : ", from " + f.mod) << ")\n";
+                };
+                std::vector<const LoadMonitorAssets::FileRead*> skeletons;
+                for (const auto* f : files)
+                    if (const std::string low = toLower(f->path); low.find("skeleton") != std::string::npos && iendsWith(low, ".nif"))
+                        skeletons.push_back(f);
+                if (!skeletons.empty()) {
+                    o << "    Skeletons, " << skeletons.size() << ":\n";
+                    for (size_t i = 0; i < skeletons.size() && i < 15; ++i)
+                        show(*skeletons[i]);
+                }
+                o << "    The last ones read for the first time:\n";
+                for (size_t i = files.size() > 12 ? files.size() - 12 : 0; i < files.size(); ++i)
+                    show(*files[i]);
+            }
+            if (!assets->unknownArchives.empty())
+                o << "  " << assets->unknownArchives.size() << " archives read are not in the scanned load order (for example "
+                  << *assets->unknownArchives.begin() << ").\n";
+        }
+        o << "  A file the game already had in memory is not read again, and a file that is in no archive is never read: "
+             "one that is not listed was not necessarily missing.\n";
     }
     if (!r.hangs.empty()) {
         o << "\nGame window not responding (after a load):\n";

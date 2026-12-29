@@ -923,6 +923,196 @@ TEST(load_monitor_log_cut_short_says_so)
     CHECK(dg::compareLoadMonitorReadings(old, "a", cut, "b").find("only B lists them") != std::string::npos);
 }
 
+// 0.9.7 (Detail=1): the plugins the game loads, and what a plugin or a save needs that is not among them.
+TEST(load_monitor_finds_plugins_that_are_needed_but_not_loaded)
+{
+    namespace lm = fo4mx::loadmon;
+    const auto active = lm::activePlugins("\xEF\xBB\xBF# comment\r\n*ModA.esp\r\n\r\nOld.esp\r\n  *Small.esl  \r\n*Last.esp", "ccA.esl\r\nccB.esl\r\n");
+    CHECK(active.known);
+    CHECK(active.names == std::vector<std::string>({"ModA.esp", "Small.esl", "Last.esp"}));
+    CHECK(active.on.count("ccb.esl") && active.on.count("dlccoast.esm") && !active.on.count("old.esp"));
+    CHECK(!lm::activePlugins("", "ccA.esl").known);
+    CHECK(!lm::activePlugins("Old.esp\nModA.esp", "").known); // nothing marked: not the format known
+
+    const std::set<std::string> data = {"Fallout4.esm", "MODA.esp", "Old.esp", "ccA.esl"};
+    const auto inData = [&](const std::string& n) { return data.count(n) != 0; };
+    const std::vector<std::string> needed = {"Fallout4.esm", "MODA.esp", "ammo.esl", "Old.esp", "ccA.esl"};
+    const auto missing = lm::notLoaded(needed, active, inData);
+    CHECK_EQ(lm::neededText(missing), std::string("ammo.esl (not in Data), Old.esp (in Data, but switched off)"));
+    CHECK_EQ(lm::neededText(missing, 1), std::string("ammo.esl (not in Data) and 1 more"));
+    // Without a load order only the files in Data are known.
+    CHECK_EQ(lm::notLoaded(needed, {}, inData).size(), size_t(1));
+    CHECK_EQ(lm::pluginNeedsLine("B.esp", missing), "Plugin needs: B.esp needs " + lm::neededText(missing));
+    CHECK_EQ(lm::saveNeedsLine("Save1", 5, {}), std::string("Save needs: Save1: all 5 plugins it was made with are loaded"));
+    CHECK(lm::saveNeedsLine("Save1", 5, missing).find("2 of the 5 plugins it was made with not loaded: ammo.esl") != std::string::npos);
+}
+
+TEST(load_monitor_reads_the_masters_of_a_plugin)
+{
+    namespace lm = fo4mx::loadmon;
+    auto field = [](const std::string& type, const std::string& data) {
+        return type + std::string{static_cast<char>(data.size() & 0xFF), static_cast<char>(data.size() >> 8)} + data;
+    };
+    const std::string body = field("HEDR", std::string(12, '\1')) + field("CNAM", std::string("Me\0", 3)) +
+                             field("MAST", std::string("Fallout4.esm\0", 13)) + field("DATA", std::string(8, '\0')) +
+                             field("MAST", std::string("ammo.esl\0", 9)) + field("DATA", std::string(8, '\0')) +
+                             field("ONAM", std::string(600, '\7'));
+    std::string bytes = "TES4";
+    for (int i = 0; i < 4; ++i)
+        bytes += static_cast<char>((body.size() >> (8 * i)) & 0xFF);
+    bytes += std::string(16, '\0') + body;
+    std::vector<std::string> masters;
+    std::uint64_t more = 0;
+    CHECK(lm::pluginMasters(bytes + "GRUP....", masters, more));
+    CHECK(more == 0 && masters == std::vector<std::string>({"Fallout4.esm", "ammo.esl"}));
+    // Only the start was read: how much is needed is told, and nothing past it is touched.
+    for (size_t n = 0; n < bytes.size(); ++n) {
+        const bool plugin = lm::pluginMasters(std::string_view(bytes).substr(0, n), masters, more);
+        CHECK_EQ(plugin, n >= 24);
+        CHECK(!plugin || more == bytes.size());
+        CHECK(masters.size() <= 2);
+    }
+    CHECK(!lm::pluginMasters("not a plugin at all, just some text", masters, more));
+}
+
+// The monitor's own reader of a save's plugin list agrees with the app's, and refuses a damaged one.
+TEST(load_monitor_reads_the_plugins_of_a_save)
+{
+    namespace lm = fo4mx::loadmon;
+    const auto raw = fo4mx::fixtures::fakeSave({"Fallout4.esm", "ModA.esp"}, {"Small.esl"});
+    const std::string save(raw.begin(), raw.end());
+    size_t length = save.size();
+    const auto fetch = [&](std::uint64_t at, size_t n) {
+        return at >= length ? std::string() : save.substr(static_cast<size_t>(at), std::min(n, length - static_cast<size_t>(at)));
+    };
+    std::vector<std::string> plugins;
+    CHECK(lm::savePlugins(fetch, plugins));
+    CHECK(plugins == std::vector<std::string>({"Fallout4.esm", "ModA.esp", "Small.esl"}));
+    for (length = 0; length < save.size() - 40; ++length)
+        CHECK(!lm::savePlugins(fetch, plugins) && plugins.empty());
+}
+
+// The archive reads of a load: joined per archive, read back by the app, and a line cut short is harmless.
+TEST(load_monitor_archive_reads_round_trip)
+{
+    namespace lm = fo4mx::loadmon;
+    lm::TrackedFile a, b;
+    a.name = "B - Main.ba2";
+    b.name = "A - Textures.ba2";
+    lm::ArchiveReads reads;
+    CHECK(reads.lines().empty());
+    reads.add(&a, 0x20000, 0x10000);
+    reads.add(&b, 0, 0x10000);
+    reads.add(&a, 0x10000, 0x10000); // out of order, beside the first
+    reads.add(&a, 0x20000, 0x10000); // again
+    reads.add(&a, 0x90000, 0x10000);
+    reads.add(&a, 0x90000, 0);
+    const auto lines = reads.lines();
+    CHECK(lines == std::vector<std::string>({"Archive reads: A - Textures.ba2 | 0+10000",
+                                             "Archive reads: B - Main.ba2 | 10000+20000 90000+10000"}));
+    CHECK(reads.lines().empty());
+
+    std::string name;
+    std::vector<lm::ArchiveRange> ranges;
+    CHECK(lm::parseArchiveReads(lines[1], name, ranges));
+    CHECK_EQ(name, std::string("B - Main.ba2"));
+    CHECK(ranges.size() == 2 && ranges[0].from == 0x10000 && ranges[0].size == 0x20000 && ranges[1].from == 0x90000);
+    CHECK(lm::parseArchiveReads("Archive reads: X.ba2 | 10000+20000 9000", name, ranges) && ranges.size() == 1);
+    CHECK(lm::parseArchiveReads("Archive reads: X.ba2 | 10000+ +5 zz FFFFFFFFFFFFFFFFFFFF+1 1+FFFFFFFFFFFFFFF", name, ranges));
+    CHECK(ranges.size() <= 1);
+    CHECK(!lm::parseArchiveReads("Archive reads: too many to list, no more are written this session", name, ranges));
+
+    // Long lists go on in another line, and nothing is lost.
+    for (std::uint64_t i = 0; i < 2000; ++i)
+        reads.add(&a, i * 0x20000, 0x10000);
+    size_t total = 0;
+    for (const auto& l : reads.lines()) {
+        CHECK(l.size() < 3100);
+        CHECK(lm::parseArchiveReads(l, name, ranges));
+        total += ranges.size();
+    }
+    CHECK_EQ(total, size_t(2000));
+}
+
+// The app names the files in what was read. The game reads 64 KB at a time, so small files stored together cannot
+// be told apart, and the one the block begins with is not singled out.
+TEST(load_monitor_detail_names_the_files_a_save_load_read)
+{
+    namespace lm = fo4mx::loadmon;
+    namespace dg = fo4mx::diagnostics;
+    const auto dir = fo4mx::fixtures::tempDir("load_monitor_detail");
+    const auto ba2 = dir / "SomeMod - Main.ba2";
+    fo4mx::writeGeneralBa2(ba2,
+                           {{"meshes\\actors\\character\\skeleton.nif", std::vector<uint8_t>(3000, 1)},
+                            {"meshes\\somemod\\small.nif", std::vector<uint8_t>(3000, 2)},
+                            {"meshes\\somemod\\big.nif", std::vector<uint8_t>(300000, 3)},
+                            {"meshes\\somemod\\never.nif", std::vector<uint8_t>(200000, 4)}},
+                           false);
+    fo4mx::AssetIndex assets;
+    fo4mx::ArchiveInfo info;
+    info.name = "SomeMod - Main.ba2";
+    info.modName = "SomeMod";
+    info.archive = fo4mx::Ba2Archive::open(ba2);
+    const auto big = info.archive->entries()[2];
+    CHECK_EQ(dg::ba2EntriesIn(*info.archive, 0, 65536).size(), size_t(3));
+    CHECK(dg::ba2EntriesIn(*info.archive, big.offset + 5, 1) == std::vector<size_t>{2});
+    CHECK(dg::ba2EntriesIn(*info.archive, 1ull << 40, 65536).empty());
+    assets.archives.push_back(std::move(info));
+
+    std::string log;
+    auto line = [&](double at, const std::string& text) {
+        char stamp[48];
+        std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4lld.000s] ", static_cast<long long>(at));
+        log += stamp + text + "\r\n";
+    };
+    line(0, "Fallout 4 Multiplexer Load Monitor 0.9.7 loaded (F4SE 0.7.9, Fallout 4 1.11.240, thread 1). Observation only: nothing is changed.");
+    line(1, "Plugin needs: B.esp needs ammo.esl (not in Data)");
+    line(60, "Stage: Loading a save | F4SE message PreLoadGame: Save1 (thread 2)");
+    line(60, "Save order: Save1 (Commonwealth, level 5), first save loaded since the game started");
+    line(61, "Save needs: Save1 (Commonwealth, level 5): 1 of the 9 plugins it was made with not loaded: ammo.esl (not in Data)");
+    line(61, "Archive reads: SomeMod - Main.ba2 | 0+20000");
+    line(62, "Archive reads: Other - Main.ba2 | 0+10000");
+    lm::Snapshot s;
+    s.stage = "Loading a save";
+    s.stageSince = 60000;
+    s.current = "Reading SomeMod - Main.ba2 (0.1 MB read so far)";
+    s.lastActivity = 62000;
+    line(77, lm::quietLine(s, 77000));
+    line(77, lm::archivePositionLine("SomeMod - Main.ba2", 0));
+    const auto r = dg::readLoadMonitorLog(log);
+    CHECK_EQ(r.saveLoads.size(), size_t(1));
+    CHECK_EQ(r.saveLoads[0], std::string("Save1 (Commonwealth, level 5)"));
+    CHECK_EQ(r.archiveReads.size(), size_t(2));
+
+    const auto res = dg::resolveLoadMonitorAssets(r, assets);
+    CHECK_EQ(res.filesRead.size(), size_t(3));
+    for (const auto& f : res.filesRead)
+        CHECK_EQ(f.sure, f.path == "meshes\\somemod\\big.nif"); // the second block holds nothing else
+    CHECK(res.silenceFiles[0].rfind("one of meshes\\actors\\character\\skeleton.nif, meshes\\somemod\\small.nif, ", 0) == 0);
+    CHECK(res.unknownArchives.count("Other - Main.ba2") == 1);
+
+    const auto text = dg::formatLoadMonitorReading(r, nullptr, &res);
+    CHECK(text.find("B.esp needs ammo.esl (not in Data)") != std::string::npos);
+    CHECK(text.find("1 of the 9 plugins it was made with not loaded: ammo.esl") != std::string::npos);
+    CHECK(text.find("Save1 (Commonwealth, level 5): 1 read for certain, and 2 more that may only be stored beside one that was") != std::string::npos);
+    CHECK(text.find("Skeletons, 1:") != std::string::npos);
+    CHECK(text.find("skeleton.nif (or a file beside it) (in SomeMod - Main.ba2, from SomeMod)") != std::string::npos);
+    CHECK(text.find("never.nif") == std::string::npos);
+    CHECK(dg::formatLoadMonitorReading(r).find("Scan the load order in the app to name the files") != std::string::npos);
+    const auto table = dg::loadMonitorFilesTable(r, res);
+    CHECK_EQ(std::count(table.begin(), table.end(), '\n'), 4);
+    CHECK(table.find("61.0\tSave1 (Commonwealth, level 5)\tyes\tmeshes\\somemod\\big.nif\tSomeMod - Main.ba2\tSomeMod\r\n") != std::string::npos);
+
+    // The short report carries what is missing.
+    lm::ReportData d;
+    d.saveNeeds = r.saveNeeds[0];
+    d.pluginNeeds.assign(17, r.pluginNeeds[0]);
+    const auto report = lm::reportText(d);
+    CHECK(report.find("Plugins that are needed but not loaded:\n  Save1") != std::string::npos);
+    CHECK(report.find("and 2 more plugins (in the full log)") != std::string::npos);
+    CHECK(lm::reportText({}).find("needed but not loaded") == std::string::npos);
+}
+
 // The app reads a monitor log: built here from the monitor's own line functions, so the two stay in step.
 TEST(load_monitor_log_is_read_in_plain_words)
 {

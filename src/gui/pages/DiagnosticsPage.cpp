@@ -1599,6 +1599,10 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
     // The session on a time line above the reading, and the two together as a one-file HTML report.
     const auto parsed = dg::readLoadMonitorFile(toPath(file));
     const auto timeline = dg::loadMonitorTimeline(parsed);
+    // Detail=1: every file read from the archives while saves loaded, as a table.
+    std::string filesTable;
+    if (assets && !parsed.archiveReads.empty())
+        filesTable = dg::loadMonitorFilesTable(parsed, dg::resolveLoadMonitorAssets(parsed, *assets));
     // A save the game refused to load: the newest such save that is still in the saves folder, to check.
     std::filesystem::path refused;
     {
@@ -1613,7 +1617,7 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
     }
     showReading("Load Monitor log", file, text, "Load Monitor logs (*.log)",
                 [this](const QString& f) { readLoadMonitorLog(f); }, {},
-                [this, timeline, file, text, refused](QDialog* dlg, QVBoxLayout* v, QHBoxLayout* buttons) {
+                [this, timeline, file, text, refused, filesTable](QDialog* dlg, QVBoxLayout* v, QHBoxLayout* buttons) {
                     if (!timeline.empty())
                         v->insertWidget(0, new LoadTimeline(timeline));
                     if (!refused.empty()) {
@@ -1625,6 +1629,23 @@ void DiagnosticsPage::readLoadMonitorLog(QString file)
                         buttons->insertWidget(1, check);
                         QObject::connect(check, &QPushButton::clicked, dlg,
                                          [this, refused] { checkSaveGame(toQString(refused)); });
+                    }
+                    if (!filesTable.empty()) {
+                        auto* list = makeButton("Save File List…", nullptr, "export");
+                        list->setObjectName("saveLoadFiles");
+                        list->setToolTip("Every file read from the archives while saves loaded, with its archive and "
+                                         "mod, as a table to open in a spreadsheet or search in a text editor.");
+                        buttons->insertWidget(buttons->count() - 2, list);
+                        QObject::connect(list, &QPushButton::clicked, dlg, [dlg, file, filesTable] {
+                            const QString out = QFileDialog::getSaveFileName(dlg, "Save the file list", file + ".files.tsv",
+                                                                             "Table (*.tsv)");
+                            if (out.isEmpty())
+                                return;
+                            QFile f(out);
+                            if (!f.open(QIODevice::WriteOnly | QIODevice::Truncate) ||
+                                f.write(QByteArray::fromStdString(filesTable)) != qint64(filesTable.size()))
+                                QMessageBox::warning(dlg, "Save the file list", "Could not write " + out + ".");
+                        });
                     }
                     auto* html = makeButton("Save Report (HTML)…", nullptr, "export");
                     html->setObjectName("saveLoadReport");

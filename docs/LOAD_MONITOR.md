@@ -77,7 +77,7 @@ With each export, when the Load Monitor is installed, the app writes `Documents\
 
 The monitor still only watches Windows calls the game makes (opening and reading files) and Windows' own counters; nothing in the game is changed.
 
-- **The file inside an archive.** For each archive it keeps where the last read started. A silence note is followed by `Last archive position: SomeMod - Textures.ba2 at byte 123456789`, and the app (with the load order scanned) names the file whose data is there: *In the archive: textures\somemod\rock_d.dds (in SomeMod - Textures.ba2, from SomeMod)*.
+- **The file inside an archive.** For each archive it keeps where the last read started. A silence note is followed by `Last archive position: SomeMod - Textures.ba2 at byte 123456789`, and the app (with the load order scanned) names the file whose data is there: *In the archive: textures\somemod\rock_d.dds (in SomeMod - Textures.ba2, from SomeMod)*. The game reads 64 KB at a time, so when several files are stored in that block it says *one of …* (0.9.7).
 - **Files not found.** Each file the game asked for under `Data` that was not there is logged once (`Not found: Meshes\Gone\x.nif`, up to 5,000). The game also looks for loose files that it then finds in an archive, so the app counts a file as missing only when no archive or mod provides it, and only for assets (meshes, textures, materials, sounds, animations, scripts, interface files; not Strings files or INIs). The reading groups them by folder, which usually names the mod.
 - **Loose files.** With `LooseFiles=0` (the default) each loose file opened is now named once (`Loose file: …`, up to 5,000) instead of only counted. The app lists, by mod, the loose files that replace a copy an archive also has (*Old Patch: 120 files over SomeMod - Main.ba2*). Leftovers from an older version of a mod are a common cause of crashes and missing walls.
 - **File access.** At game data ready, the main menu and each loaded save: `File opens: N, average X ms, slowest Y ms (path)` and `Reading speed: D: 110 MB/s (2.6 GB read, 23.6 s inside reads; …)`, per drive. The reading says when opening files is slow (2 ms or more on average, which usually means antivirus scanning each file: exclude the game and mods folders) and when a drive with at least 512 MB read reads under 150 MB/s, like a hard disk. Reads served from Windows' file cache count as fast, so a slow figure is meaningful and a fast one may be the cache.
@@ -94,6 +94,20 @@ The monitor still only watches Windows calls the game makes (opening and reading
 - **Quick checks.** While a save loads, the threads are also sampled after 5, 8 and 11 seconds without activity (`Quick check: …`), before the first note at 15 seconds. The reading speaks of being stuck only when the same DLL was found for 45 seconds or more.
 - **Advice in the overlay.** After 15 seconds of silence during a save load, the overlay says how much longer to wait for a useful log, and after 2 minutes that the game can be closed. It is only about the log: a slow load can still finish.
 - **The short report.** `MultiplexerLoadMonitor Report.txt`, beside the log, is one page to paste when asking for help: the saves and how each load went, where it went quiet, what the threads were doing and how sure that is, and the F4SE mods. Folder paths and the character's name are left out. It is written by the monitor's own thread when something in it changes, and the last session's is kept as `MultiplexerLoadMonitor Report (last session).txt`. `Report=0` turns it off.
+
+## More detail: what is needed, and what is read (0.9.7)
+
+`Detail=1` in the ini, off by default. For finding a fault; turn it off again afterwards. With `Detail=0` the thread that does this isn't started.
+
+- **What the plugins need.** Before the game reads its plugins, the monitor reads the masters of each plugin that `Plugins.txt` switches on, and logs the ones that aren't loaded: `Plugin needs: B.esp needs ammo.esl (not in Data)`, or `(in Data, but switched off)`. A plugin that is switched on but not in Data is logged too. Plugins.txt and Fallout4.ccc are read as the game process sees them, so Mod Organizer 2's profile is the one used. If Plugins.txt can't be read, only plugins missing from Data are named.
+- **What the save needs.** When a save starts to load, its own plugin list is read from the save file: `Save needs: Save110 (Commonwealth, level 48): 2 of the 755 plugins it was made with not loaded: …`. This is what is behind the game's "content no longer present" question. Both lists are also in the short report.
+- **What is read from the archives.** While a save loads, each part of an archive the game reads is noted, and written about twice a second: `Archive reads: SomeMod - Main.ba2 | 1F0000+20000` (where, and how much, in hex). The app, with the load order scanned, names the files there with their mod, lists the skeletons and the last files read, and saves the whole list as a table (**Save File List…**). `TrackReads=0` turns this part off too.
+
+What it can't tell:
+
+- The game reads archives 64 KB at a time. Small files stored in the same block can't be told apart, so the app says *or a file beside it*.
+- A file the game already had in memory isn't read again, and a file in no archive is never read. A file that isn't listed was not necessarily missing. The game looks files up in a list of its own, so a missing mesh leaves no trace here; seeing that would need a hook inside the game, which this monitor doesn't do.
+- The game doesn't say which plugin asked for a file.
 
 ## What can be observed (research for v0.1)
 
@@ -181,6 +195,7 @@ Memory=1            ; read memory use (0 = off)
 KeepLogs=5          ; earlier sessions' logs kept in "MultiplexerLoadMonitor Logs" (0 to 50; 0 = replace the log)
 LoadTimes=1         ; write each start-up and save load time to "MultiplexerLoadMonitor Load Times.tsv" (0 = off)
 Report=1            ; the short report beside the log (0.9.6); 0 = not written
+Detail=0            ; 1 = what the save and the plugins need, and the files read from archives while a save loads (0.9.7)
 ```
 
 The toggle key (0.4) shows the overlay at any time, also in the game after a load, or hides it, until it is pressed again. The monitor only reads the key's state while the game is in front: it never catches the key, so the game gets it too. That's why the default is F10, which Fallout 4 doesn't use. Ctrl is sneak by default, so Ctrl+X also crouches. With `Overlay=0` there is no overlay, and the key does nothing.
@@ -209,6 +224,7 @@ The toggle key (0.4) shows the overlay at any time, also in the game after a loa
 - `Committed memory climbed to … and fell back to …` (0.9.5) follows a silence note when memory climbed by 4 GB or more, fell back to about where it began, and climbed again. The same work may be repeating (a mod reading damaged data in a loop, for example), so waiting longer may not help.
 - The app reads logs of older monitors by the same rules: it judges their thread samples and memory lines again instead of repeating their `Reading:` line.
 - `F4SE mod: …`, `Save order: …`, `Save history: …` and `Quick check: …` (0.9.6): see *Helping with a load that hangs*.
+- `Plugin needs: …`, `Save needs: …`, `Archive reads: …` and `Detail: …` (0.9.7, `Detail=1`): see *More detail*.
 - `Load time: …` (0.8) gives how long a start-up or a save load took.
 - `Mods behind N output plugins read from …` (0.8): the names file for the overlay was found.
 - `Last archive position: …`, `Not found: …`, `Loose file: …`, `File opens: …`, `Reading speed: …`, `Files named so far: …` and `Loading during play: …` (0.9): see *File access, loading during play and the report*.

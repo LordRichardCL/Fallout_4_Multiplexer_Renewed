@@ -6,6 +6,7 @@
 #include <ctime>
 #include <filesystem>
 #include <map>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -150,6 +151,17 @@ struct LoadMonitorReading {
     // the F4SE mods in use with their versions.
     std::vector<std::string> saveNotes;
     std::vector<loadmon::F4seMod> f4seMods;
+    // 0.9.7, Detail=1: what the saves and the plugins need that is not loaded, and the parts of archives read
+    // while each save loaded (`load`: 0 for the first save load of the log).
+    std::vector<std::string> saveNeeds, pluginNeeds;
+    std::vector<std::string> saveLoads; // the save of each load, as the monitor names it
+    struct ArchiveRead {
+        double at = 0;
+        size_t load = 0;
+        std::string archive;
+        std::vector<loadmon::ArchiveRange> ranges;
+    };
+    std::vector<ArchiveRead> archiveReads;
     std::vector<std::string> warnings;       // memory warnings
     std::vector<std::string> notes;          // other editions, imports not observed, ...
     std::string lastGrowth, lastStagesMemory; // the last memory reports
@@ -181,7 +193,19 @@ bool worldFileCell(std::string_view path, WorldFileCell& out);
 // archive at a silence's archive position, the files not found that no mod provides, and the loose files
 // that override an archive's copy, by mod.
 struct LoadMonitorAssets {
-    std::vector<std::string> silenceFiles; // parallel to the silences: "Textures\\X.dds (in SomeMod - Textures.ba2, from SomeMod)", or empty
+    // Parallel to the silences: "Textures\\X.dds (in SomeMod - Textures.ba2, from SomeMod)", or empty. The game reads
+    // 64 KB at a time: when several files are in that block, "one of A, B, C (in ...)".
+    std::vector<std::string> silenceFiles;
+    // 0.9.7: the files in the parts of archives read while saves loaded, in the order first read. `sure`: a block
+    // was read that holds no other file; otherwise a neighbour may be what the game wanted.
+    struct FileRead {
+        double at = 0;
+        size_t load = 0;
+        std::string path, archive, mod;
+        bool sure = false;
+    };
+    std::vector<FileRead> filesRead;
+    std::set<std::string> unknownArchives; // read, but not in the scanned load order
     struct Missing {
         std::string folder; // "Meshes\\SomeMod"
         size_t count = 0;
@@ -201,6 +225,10 @@ struct LoadMonitorAssets {
 LoadMonitorAssets resolveLoadMonitorAssets(const LoadMonitorReading& r, const AssetIndex& assets);
 // The entry of a BA2 whose data holds this byte (-1 when none does).
 long long ba2EntryAt(const Ba2Archive& archive, std::uint64_t offset);
+// The entries with data in this part of a BA2, in the order they are stored.
+std::vector<size_t> ba2EntriesIn(const Ba2Archive& archive, std::uint64_t from, std::uint64_t size);
+// The files read while saves loaded as a table to open in a spreadsheet (tab-separated, with a header line).
+std::string loadMonitorFilesTable(const LoadMonitorReading& r, const LoadMonitorAssets& assets);
 
 // A log's text (any version since 0.1) read line by line.
 LoadMonitorReading readLoadMonitorLog(std::string_view text);
