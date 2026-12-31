@@ -13,6 +13,8 @@ Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has
 - **More plugins compile with Cell Offset Generator installed:** its cache folders no longer keep plugins in your load order.
 - **Move precombined new cells (experimental, off by default):** new interior cells can compile with their precombined meshes. **More → Cells to Walk Through** lists each one with the console command to go there.
 - **Merge NPCs and other whole records (experimental, off by default).**
+- **Leveled lists that always load:** the game reads at most 255 entries of a leveled list. Merged lists now keep to that, and a warning names any mod whose additions did not fit.
+- **What the game was doing, by name:** for Fallout 4 1.10.163, the Load Monitor and crash log readings name the game's own functions.
 - **Reads the Load Monitor's log.** The Load Monitor is now a separate mod on Nexus Mods. With it installed, the app shows where the loading time went, by plugin, what stopped it, and how two sessions compare.
 - **Settings profiles:** save your build choices under a name, switch between them, or share them as a file.
 - **Apply to Game says what is next:** it puts the zip in your mod manager's downloads folder, then lists the steps to install it, in order.
