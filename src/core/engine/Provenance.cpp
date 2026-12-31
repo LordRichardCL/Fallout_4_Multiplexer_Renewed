@@ -756,6 +756,10 @@ std::vector<size_t> applyChanges(FieldSet& result, const std::vector<FieldSet>& 
         case ChangeOp::Set: break;
         }
     }
+    // Leveled lists the changes left out of level order: too many such entries and the game cannot read them.
+    for (auto& f : result.fields)
+        if (isLeveledList(f) && leveledListSlots(f) > kMaxLeveledEntries)
+            sortLeveledList(f);
     std::vector<size_t> missing;
     for (size_t i = 0; i < changes.size(); ++i)
         if (!holds(result, chain, *changes[i]))

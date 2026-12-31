@@ -103,10 +103,28 @@ struct Lineage {
     }
 };
 
+// Whether both lists hold the same entries, in any order.
+bool sameEntries(const Field& a, const Field& b)
+{
+    if (a.items.size() != b.items.size())
+        return false;
+    std::vector<const ListItem*> left;
+    left.reserve(b.items.size());
+    for (const auto& item : b.items)
+        left.push_back(&item);
+    for (const auto& item : a.items) {
+        auto match = std::find_if(left.begin(), left.end(), [&](const ListItem* o) { return itemEquivalent(item, *o); });
+        if (match == left.end())
+            return false;
+        left.erase(match);
+    }
+    return true;
+}
+
 // Merges list fields: start with the base items and replay every changer's
 // additions and removals (against the version it was made against) in load order.
 Field mergeList(const std::vector<const Field*>& values, const std::vector<size_t>& changers, const Field& shape,
-                const Lineage& lineage, bool& hard)
+                const Lineage& lineage, bool& hard, FieldAnalysis& fa)
 {
     Field result = shape;
     result.items.clear();
@@ -172,7 +190,7 @@ Field mergeList(const std::vector<const Field*>& values, const std::vector<size_
     }
 
     // Set / Multiset.
-    for (size_t c : changers) {
+    auto replay = [&](size_t c) {
         const Field* v = values[c];
         const Field* parent = values[lineage.parent(c)];
         std::vector<ListItem> parentRemaining = parent ? parent->items : std::vector<ListItem>{};
@@ -203,7 +221,52 @@ Field mergeList(const std::vector<const Field*>& values, const std::vector<size_
             }
             result.items.push_back(add);
         }
+    };
+    for (size_t c : changers)
+        replay(c);
+    if (!isLeveledList(result))
+        return result;
+
+    // A leveled list has to stay one the game can read (see kMaxLeveledEntries). With too many entries, the
+    // last plugin's list is kept, then the others' changes, the later plugins first: each one's whole or not
+    // at all, so an entry a plugin replaced does not go without its replacement.
+    if (result.items.size() > kMaxLeveledEntries) {
+        fa.leveledEntries = result.items.size();
+        const std::vector<ListItem> baseItems = base ? base->items : std::vector<ListItem>{};
+        std::vector<bool> in(values.size(), false);
+        auto with = [&](std::vector<bool> set, size_t c) { // c and the versions it was made from
+            for (; c != 0; c = lineage.parent(c))
+                set[c] = true;
+            return set;
+        };
+        auto build = [&](const std::vector<bool>& set) {
+            result.items = baseItems;
+            for (size_t c : changers)
+                if (set[c])
+                    replay(c);
+        };
+        in = with(in, values.size() - 1);
+        for (size_t i = changers.size(); i-- > 0;) {
+            if (in[changers[i]])
+                continue;
+            const auto more = with(in, changers[i]);
+            build(more);
+            if (result.items.size() <= kMaxLeveledEntries)
+                in = more;
+        }
+        build(in);
+        for (size_t c : changers)
+            if (!in[c])
+                fa.leveledLeftOut.push_back(c);
     }
+    // The same entries as one of the versions: in that version's order, so that the result is not taken for a
+    // change (the game puts them in level order either way). Otherwise in level order.
+    for (size_t c = values.size(); c-- > 0;)
+        if (values[c] && leveledListSlots(*values[c]) <= kMaxLeveledEntries && sameEntries(*values[c], result)) {
+            result.items = values[c]->items;
+            return result;
+        }
+    sortLeveledList(result);
     return result;
 }
 
@@ -307,8 +370,8 @@ MergeResult MergeEngine::merge(const std::vector<FieldSet>& chain, const MergeOp
             fa.source = options.mergeCompatible ? 0 : winner;
         } else if (fa.listField) {
             bool listHard = false;
-            merged = mergeList(values, fa.changers, *shape, lineage, listHard);
-            fa.hard = fa.hard || listHard;
+            merged = mergeList(values, fa.changers, *shape, lineage, listHard, fa);
+            fa.hard = fa.hard || listHard || !fa.leveledLeftOut.empty();
             fa.source = fa.changers.back();
             present = !merged.items.empty() || values[winner] != nullptr;
         } else {

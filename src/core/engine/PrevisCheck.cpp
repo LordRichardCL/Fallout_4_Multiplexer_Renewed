@@ -345,7 +345,7 @@ bool assessNewCell(Session& session, const EmittedRecord& e, std::string& text)
     if (!meshes.empty()) {
         const std::string folder =
             "meshes\\precombined\\" + (iequals(plugin.name, "Fallout4.esm") ? std::string() : plugin.name + "\\");
-        size_t found = 0, physics = 0, named = 0, read = 0;
+        size_t found = 0, named = 0, read = 0;
         std::string otherName;
         for (uint32_t m : meshes) {
             const std::string base = folder + id + "_" + hex8(m);
@@ -353,7 +353,6 @@ bool assessNewCell(Session& session, const EmittedRecord& e, std::string& text)
             if (!assetExists(session, oc))
                 continue;
             ++found;
-            physics += assetExists(session, normalizeAssetPath(base + "_physics.nif"));
             try {
                 if (auto info = preview::readNifInfo(session.readAsset(oc)); info && info->complete) {
                     ++read;
@@ -367,9 +366,23 @@ bool assessNewCell(Session& session, const EmittedRecord& e, std::string& text)
             } catch (const std::exception&) {
             }
         }
-        facts.push_back(std::to_string(found) + " of " + std::to_string(meshes.size()) + " meshes found (" +
-                        std::to_string(physics) + " with a physics mesh), " + std::to_string(named) + " of " +
-                        std::to_string(read) + " read name the cell's FormID " + id);
+        facts.push_back(std::to_string(found) + " of " + std::to_string(meshes.size()) + " meshes found, " +
+                        std::to_string(named) + " of " + std::to_string(read) + " read name the cell's FormID " + id);
+        // One physics mesh per cell (the collision of everything combined in it).
+        const std::string physics = normalizeAssetPath(folder + id + "_physics.nif");
+        if (!assetExists(session, physics)) {
+            facts.push_back("no physics mesh");
+        } else {
+            bool ok = false;
+            try {
+                const auto info = preview::readNifInfo(session.readAsset(physics));
+                ok = info && info->complete;
+            } catch (const std::exception&) {
+            }
+            facts.push_back(ok ? "a physics mesh" : "a physics mesh that could not be read");
+            if (!ok)
+                blockers.push_back("its physics mesh could not be read");
+        }
         if (found < meshes.size())
             blockers.push_back(std::to_string(meshes.size() - found) + " of the meshes XCRI names " +
                                (meshes.size() - found == 1 ? "is" : "are") + " not installed");
@@ -471,7 +484,8 @@ bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedR
     }
     const auto& op = out.outputs.at(static_cast<size_t>(e.output));
     if (op.light) {
-        problem = op.name + " is a light plugin: how a light plugin's cell names these files is not established";
+        problem = op.name + " is a light plugin: the game looks for its cells' files under a name holding its light slot, "
+                            "which changes with the load order";
         return false;
     }
     if (!ownsPrevisFile(e)) {
@@ -502,38 +516,43 @@ bool relocateNewCell(Session& session, const CompiledOutput& out, const EmittedR
     };
     if (const auto* s = subOf(e, Signature("XCRI")); s && s->bytes.size() >= 8) {
         const uint32_t n = loadLE<uint32_t>(s->bytes.data());
+        const std::string fromFolder = "meshes\\precombined\\" + plugin.name + "\\";
+        const std::string toFolder = "meshes\\precombined\\" + op.name + "\\";
         for (uint32_t i = 0; i < n; ++i) {
             if (8 + 4 * size_t(i) + 4 > s->bytes.size()) {
                 problem = "its XCRI mesh list is shorter than its count";
                 return false;
             }
             const std::string mesh = hex8(loadLE<uint32_t>(s->bytes.data() + 8 + 4 * size_t(i)));
-            const std::string from = "meshes\\precombined\\" + plugin.name + "\\" + oldId + "_" + mesh;
-            const std::string to = "meshes\\precombined\\" + op.name + "\\" + newId + "_" + mesh;
-            for (const auto& [suffix, kind] : {std::pair<const char*, const char*>{"_oc.nif", "mesh"},
-                                               std::pair<const char*, const char*>{"_physics.nif", "physics"}}) {
-                const std::string src = normalizeAssetPath(from + suffix);
-                if (!assetExists(session, src)) {
-                    if (std::string(kind) == "physics")
-                        continue; // physics meshes are optional
-                    problem = "the precombined mesh " + src + " is not installed";
+            const std::string src = normalizeAssetPath(fromFolder + oldId + "_" + mesh + "_oc.nif");
+            if (!assetExists(session, src)) {
+                problem = "the precombined mesh " + src + " is not installed";
+                return false;
+            }
+            auto bytes = session.readAsset(src);
+            std::string why;
+            if (!renameNifCellId(bytes, oldId, newId, why)) {
+                problem = src + ": " + why;
+                return false;
+            }
+            copy(src, toFolder + newId + "_" + mesh + "_oc.nif", "mesh", std::move(bytes), true);
+        }
+        // The cell's one physics mesh, asked for with the others: the collision of everything combined in it. A
+        // cell can have none.
+        const std::string src = normalizeAssetPath(fromFolder + oldId + "_physics.nif");
+        if (n && assetExists(session, src)) {
+            auto bytes = session.readAsset(src);
+            std::string why;
+            bool renamed = true;
+            if (!renameNifCellId(bytes, oldId, newId, why)) {
+                if (why.rfind("no string", 0) != 0) {
+                    problem = src + ": " + why;
                     return false;
                 }
-                auto bytes = session.readAsset(src);
-                std::string why;
-                bool renamed = true;
-                if (!renameNifCellId(bytes, oldId, newId, why)) {
-                    // A physics mesh may hold no name of the cell: copied as it is.
-                    if (std::string(kind) == "physics" && why.rfind("no string", 0) == 0) {
-                        bytes = session.readAsset(src);
-                        renamed = false;
-                    } else {
-                        problem = src + ": " + why;
-                        return false;
-                    }
-                }
-                copy(src, to + suffix, kind, std::move(bytes), renamed);
+                bytes = session.readAsset(src); // it does not name the cell: copied as it is
+                renamed = false;
             }
+            copy(src, toFolder + newId + "_physics.nif", "physics", std::move(bytes), renamed);
         }
     }
     PrevisTranslation t = translatePrevis(session, out, e);

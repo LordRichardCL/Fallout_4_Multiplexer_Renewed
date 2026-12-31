@@ -2,6 +2,7 @@
 
 #include "assets/AssetIndex.hpp"
 #include "ba2/Ba2Archive.hpp"
+#include "diagnostics/GameFunctions.hpp"
 #include "engine/BuildHistory.hpp"
 #include "engine/CompilationEngine.hpp"
 #include "util/Platform.hpp"
@@ -274,6 +275,8 @@ struct Samples {
         sameDll.add(r, episode, static_cast<long long>(at * 1000));
         return loadmon::silenceVerdict(r);
     }
+    // The game's functions on the call stack of the thread the verdict speaks of; "" for none with a name.
+    std::string gameCode() const { return gameFunctionsIn(loadmon::judgeThreads(list).stack); }
 };
 
 std::string withSources(const std::string& plugin, const OutputSources* sources)
@@ -696,7 +699,20 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
         return nullptr;
     };
     double samplesAt = 0;
+    // Kept from an earlier sample of the same silence when the newest one's stack has no name.
+    auto nameGameCode = [&] {
+        if (!samples.fresh || !gameFunctionsKnown(r.game))
+            return;
+        std::string* target = inHang && !r.hangs.empty()         ? &r.hangs.back().gameCode
+                              : inSilence && !r.silences.empty() ? &r.silences.back().gameCode
+                                                                 : nullptr;
+        if (!target)
+            return;
+        if (std::string code = samples.gameCode(); !code.empty())
+            *target = std::move(code);
+    };
     auto settleSamples = [&] {
+        nameGameCode();
         if (auto* target = lastVerdictTarget(); target && samples.fresh)
             *target = samples.verdict(inHang ? -2 - static_cast<long long>(r.hangs.size())
                                              : static_cast<long long>(r.silences.size()),
@@ -858,6 +874,7 @@ LoadMonitorReading readLoadMonitorLog(std::string_view text)
                 if (const size_t cut = v.find(" (a guess"); cut != std::string::npos)
                     v.resize(cut);
                 *target = v;
+                nameGameCode();
             }
             samples.fresh = false;
         } else if (t.rfind("Committed memory ", 0) == 0) {
@@ -1259,6 +1276,8 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
                 o << "     Last plugin: " << withSources(s.lastPlugin, sources) << "\n";
             if (!s.verdict.empty())
                 o << "     Threads: " << s.verdict << "\n";
+            if (!s.gameCode.empty())
+                o << "     In the game: " << s.gameCode << "\n";
             if (!s.memory.empty())
                 o << "     Memory: " << s.memory << "\n";
             if (!s.reads.empty())
@@ -1326,8 +1345,14 @@ std::string formatLoadMonitorReading(const LoadMonitorReading& r, const OutputSo
               << ", stage " << h.stage << "; last observed: " << h.lastObserved << "\n";
             if (!h.verdict.empty())
                 o << "     Threads: " << h.verdict << "\n";
+            if (!h.gameCode.empty())
+                o << "     In the game: " << h.gameCode << "\n";
         }
     }
+    const auto coded = [](const auto& x) { return !x.gameCode.empty(); };
+    if (std::any_of(r.silences.begin(), r.silences.end(), coded) || std::any_of(r.hangs.begin(), r.hangs.end(), coded))
+        o << "\n\"In the game\" is what the game itself was doing then, the newest step first. " << kGameFunctionNote
+          << "\n";
     if (!r.failedLoads.empty()) {
         o << "\nSave loads the game refused:\n";
         for (const auto& f : r.failedLoads) {

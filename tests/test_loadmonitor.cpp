@@ -1482,6 +1482,51 @@ TEST(load_monitor_log_is_read_in_plain_words)
     CHECK_EQ(fo4mx::diagnostics::parseDuration("soon"), -1LL);
 }
 
+// What the game itself was doing in a silence or a hang: its functions on the judged thread's call stack, by name,
+// for 1.10.163 only.
+TEST(load_monitor_reading_names_the_games_functions)
+{
+    namespace dg = fo4mx::diagnostics;
+    namespace lm = fo4mx::loadmon;
+    auto make = [](const std::string& game) {
+        std::string log;
+        auto line = [&](double at, const std::string& text) {
+            char stamp[48];
+            std::snprintf(stamp, sizeof(stamp), "[14:10:05.123 +%4d.%03ds] ", int(at), int(at * 1000) % 1000);
+            log += stamp + text + "\r\n";
+        };
+        line(0, "Fallout 4 Multiplexer Load Monitor 0.10.0 loaded (F4SE 0.6.23, Fallout 4 " + game +
+                    ", thread 100). Observation only: nothing is changed.");
+        line(20, "Stage: Opening plugin files | First plugin file opened: Fallout4.esm");
+        lm::Snapshot s;
+        s.stage = "Opening plugin files";
+        s.stageSince = 20000;
+        s.current = "Opened plugin Big.esp";
+        s.lastPlugin = "Big.esp";
+        s.lastActivity = 30000;
+        const std::string threads = "Threads using CPU, measured over 1.0 s (80 threads; 100% = one core): thread 100 "
+                                    "(main) 97%; main thread 97%";
+        line(45, lm::quietLine(s, 45000));
+        line(46, threads);
+        line(46, "  thread 100 (main) is at: Fallout4.exe+0x359E28 <- Fallout4.exe+0x117075 <- KERNEL32.DLL+0x1");
+        line(75, lm::quietLine(s, 75000));
+        line(76, threads);
+        line(76, "  thread 100 (main) is at: ntdll.dll+0x1 <- KERNEL32.DLL+0x1"); // no name: the earlier one stays
+        line(90, "Activity observed again after 1 min 00 s: Reading Fallout4.esm");
+        return log;
+    };
+    const auto r = dg::readLoadMonitorLog(make("1.10.163"));
+    CHECK_EQ(r.silences.size(), size_t(1));
+    if (!r.silences.empty())
+        CHECK_EQ(r.silences[0].gameCode, std::string("TESLeveledList::HasObject <- TESDataHandler::CompileFiles"));
+    const auto text = dg::formatLoadMonitorReading(r, nullptr);
+    CHECK(text.find("In the game: TESLeveledList::HasObject <- TESDataHandler::CompileFiles") != std::string::npos);
+    CHECK(text.find("f4_decomp") != std::string::npos);
+    const auto newer = dg::readLoadMonitorLog(make("1.11.240"));
+    CHECK(!newer.silences.empty() && newer.silences[0].gameCode.empty());
+    CHECK(dg::formatLoadMonitorReading(newer, nullptr).find("f4_decomp") == std::string::npos);
+}
+
 TEST(load_monitor_install_status_package_and_load_times_per_build)
 {
     namespace dg = fo4mx::diagnostics;

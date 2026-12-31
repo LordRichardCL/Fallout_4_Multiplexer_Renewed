@@ -51,6 +51,8 @@ struct CrashReport {
     std::string logger;      // "Buffout 4 ...", "Addictol Crash Logger v1.9.0", ... (the log's header line)
     std::string crashModule; // where the exception happened: "MSVCR110.dll+003C3B9"
     std::vector<std::string> stack; // the call stack's frames with a module (and the function, when named)
+    std::string crashFunction; // 1.10.163: the game's function the crash happened in (GameFunctions.hpp)
+    bool gameNamesAdded = false; // `crashFunction` or a stack frame has a name the log did not give
     std::vector<CrashPrecombine> precombines; // precombined meshes the log names
     bool inPrecombineLoad = false; // the game's precombined-geometry loader is on the stack or among the objects
     std::string exception;   // Unhandled exception ... line

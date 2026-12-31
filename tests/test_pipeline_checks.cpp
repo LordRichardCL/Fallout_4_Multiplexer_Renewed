@@ -637,7 +637,7 @@ TEST(new_cells_with_precombines_are_assessed)
         const std::string plugin = p.session().pluginName(cell.origin);
         if (plugin == "ModN.esp") {
             n = a.movable && a.text.find("interior") != std::string::npos &&
-                a.text.find("1 of 1 meshes found (0 with a physics mesh), 1 of 1 read name the cell's FormID") !=
+                a.text.find("1 of 1 meshes found, 1 of 1 read name the cell's FormID") !=
                     std::string::npos;
             if (!n)
                 std::printf("ModN: %s\n", a.text.c_str());
@@ -689,6 +689,7 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     const auto dir = data / "Meshes" / "Precombined" / "ModN.esp";
     std::filesystem::create_directories(dir);
     writeBytes(dir / "00000801_1234ABCD_OC.nif", nifNaming({"00000801_1234ABCD_OC", "Materials\\Rock.bgsm"}));
+    writeBytes(dir / "00000801_Physics.nif", nifNaming({"00000801_Physics"})); // one per cell, not per mesh
     std::vector<uint8_t> uvd(0x150 + 4, 0);
     storeLE<uint32_t>(uvd.data(), 0xD6000012);
     storeLE<uint32_t>(uvd.data() + 0x08, uint32_t(uvd.size()));
@@ -713,8 +714,8 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     CHECK(!out->isCompiled(s.findPlugin("ModS.esp")->index));
     const auto checkedS = s.newCellChecks.find(FormKey{s.findPlugin("ModS.esp")->index, 0x801});
     CHECK(checkedS != s.newCellChecks.end() && !checkedS->second.movable);
-    CHECK_EQ(out->precombinedFiles.size(), size_t(2));
-    if (out->precombinedFiles.size() != 2)
+    CHECK_EQ(out->precombinedFiles.size(), size_t(3));
+    if (out->precombinedFiles.size() != 3)
         return;
     const auto cellIt = out->indexByKey.find(FormKey{s.findPlugin("ModN.esp")->index, 0x801});
     CHECK(cellIt != out->indexByKey.end());
@@ -732,7 +733,14 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     CHECK_EQ(uint64_t(meshBytes.size()), mesh.size);
     const auto info = preview::readNifInfo(meshBytes);
     CHECK(info && !info->strings.empty() && toLower(info->strings[0]) == std::string(id) + "_1234abcd_oc");
-    const auto& vis = out->precombinedFiles[1];
+    // The physics mesh, under the name the game asks for: <cell>_Physics.nif. Without it nothing combined in the
+    // cell has collision.
+    const auto& physics = out->precombinedFiles[1];
+    CHECK_EQ(physics.kind, std::string("physics"));
+    CHECK_EQ(physics.path, "meshes\\precombined\\" + outName + "\\" + std::string(id) + "_physics.nif");
+    const auto physicsInfo = preview::readNifInfo(fo4mx::precombinedCopyBytes(s, physics));
+    CHECK(physicsInfo && !physicsInfo->strings.empty() && toLower(physicsInfo->strings[0]) == std::string(id) + "_physics");
+    const auto& vis = out->precombinedFiles[2];
     CHECK_EQ(vis.kind, std::string("previs"));
     CHECK_EQ(vis.path, "vis\\" + outName + "\\" + std::string(id) + ".uvd");
     bool ok = true;
@@ -745,7 +753,7 @@ TEST(new_interior_cells_move_their_precombines_when_asked)
     CHECK(moved);
 
     auto result = p.exportOutputs();
-    CHECK_EQ(result.precombinedFiles, size_t(2));
+    CHECK_EQ(result.precombinedFiles, size_t(3));
     std::string relMesh = mesh.path;
     std::replace(relMesh.begin(), relMesh.end(), '\\', '/');
     CHECK(std::filesystem::exists(result.directory / relMesh));
@@ -1728,6 +1736,217 @@ TEST(load_tiers_put_esm_only_records_in_esm_flagged_outputs)
     for (const auto& is : c->issues)
         reported |= is.category == "Load Tiers" && is.message.find("ESM-flagged output") != std::string::npos;
     CHECK(reported);
+}
+
+// A mod's cell without a precombine date: the game drops the cell's precombined meshes, so that the mod's changes
+// show, only when the last plugin holding the cell is a plain ESP. With load tiers its references may go to an
+// ESM-flagged output, but the cell is written in a plain ESP output too, which loads last.
+TEST(load_tiers_keep_undated_cells_last_in_a_plain_esp_output)
+{
+    auto root = tempDir("loadtiers3");
+    auto data = root / "Game" / "Data";
+    std::filesystem::create_directories(data);
+    std::filesystem::create_directories(root / "ini");
+    std::vector<uint8_t> xcri(8 + 4, 0);
+    storeLE<uint32_t>(xcri.data(), 1);
+    storeLE<uint32_t>(xcri.data() + 8, 0x1234ABCD);
+    auto cell = [&](uint32_t id, const char* edid, bool combined, bool dated) {
+        std::vector<Subrecord> subs{zs("EDID", edid)};
+        if (combined)
+            subs.push_back(raw("XCRI", xcri));
+        if (dated)
+            subs.push_back(raw("PCMB", {0x21, 0x43, 0, 0}));
+        return record("CELL", id, subs);
+    };
+    writePlugin(data / "Fallout4.esm", {},
+                {record("STAT", 0x00000800, {zs("EDID", "BaseStatic")}),
+                 cell(0x0000E000, "UndatedRoom", true, true), cell(0x0000E100, "DatedRoom", true, true),
+                 cell(0x0000E200, "PlainRoom", false, false), cell(0x0000E300, "EsmRoom", true, true)},
+                ESM);
+    writePlugin(data / "ModT.esp", {"Fallout4.esm"},
+                {cell(0x0000E000, "UndatedRoom", false, false),
+                 record("REFR", 0x01000801, {zs("EDID", "InUndated"), u32("NAME", 0x00000800)}),
+                 cell(0x0000E100, "DatedRoom", true, true),
+                 record("REFR", 0x01000802, {zs("EDID", "InDated"), u32("NAME", 0x00000800)}),
+                 cell(0x0000E200, "PlainRoom", false, false),
+                 record("REFR", 0x01000803, {zs("EDID", "InPlain"), u32("NAME", 0x00000800)})});
+    // An ESM-flagged mod's version without a date: the game keeps the precombined meshes today.
+    writePlugin(data / "ModE.esp", {"Fallout4.esm"},
+                {cell(0x0000E300, "EsmRoom", false, false),
+                 record("REFR", 0x01000801, {zs("EDID", "InEsm"), u32("NAME", 0x00000800)})},
+                ESM);
+    writeFile(root / "plugins.txt", "*ModE.esp\n*ModT.esp\n");
+    auto build = [&](uint64_t esmOutputsAbove) {
+        auto cfg = configFor(root);
+        cfg.compile.esmOutputsAbove = esmOutputsAbove;
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        auto result = p.exportOutputs();
+        CHECK_EQ(p.validation()->errors, uint64_t(0));
+        std::map<std::string, std::vector<bool>> flags; // a cell's outputs in load order: ESM-flagged or not
+        for (const bool master : {true, false})
+            for (const auto& f : result.pluginFiles) {
+                const auto file = PluginFile::load(f);
+                if (file.header().isMasterFlagged() != master)
+                    continue;
+                OutputSet one({f});
+                for (const auto& r : one.records)
+                    if (r.record.signature() == sig::CELL)
+                        flags[r.record.editorId()].push_back(master);
+            }
+        std::string dates, tiers;
+        for (const auto& i : p.compiledOutput()->issues) {
+            if (i.category == "Precombine Dates")
+                dates = i.message;
+            if (i.category == "Load Tiers")
+                tiers = i.message;
+        }
+        return std::make_tuple(flags, dates, tiers);
+    };
+    const auto [flags, dates, tiers] = build(0);
+    CHECK(flags.at("UndatedRoom").back() == false); // the last output holding it: a plain ESP
+    CHECK(flags.at("DatedRoom") == std::vector<bool>{true});
+    CHECK(flags.at("PlainRoom") == std::vector<bool>{true});
+    CHECK(flags.at("EsmRoom") == std::vector<bool>{true});
+    CHECK(dates.empty());
+    CHECK(tiers.find("1 cell") != std::string::npos && tiers.find("precombined meshes") != std::string::npos);
+
+    // Without load tiers every output is a plain ESP: the ESM-flagged mod's cell loses its meshes, and is named.
+    const auto [plainFlags, plainDates, plainTiers] = build(100000000);
+    CHECK(plainFlags.at("EsmRoom") == std::vector<bool>{false});
+    CHECK(plainDates.find("ModE.esp (1)") != std::string::npos);
+    CHECK(plainDates.find("ModT.esp") == std::string::npos);
+    CHECK(plainTiers.empty());
+}
+
+namespace {
+
+// "BigList" of Lists.esm (100 entries), to which ListA, ListB and ListC add 90, 80 and 70: 340 in all.
+std::filesystem::path buildBigList(const std::string& name)
+{
+    auto root = buildInstall(name);
+    auto data = root / "Game" / "Data";
+    auto entries = [](uint8_t count) {
+        std::vector<Subrecord> subs{zs("EDID", "BigList"), raw("LLCT", {count})};
+        for (int i = 0; i < 100; ++i)
+            subs.push_back(lvlo(1, 0x1000, uint16_t(1 + i)));
+        return subs;
+    };
+    writePlugin(data / "Lists.esm", {"Fallout4.esm"}, {record("LVLI", 0x01000900, entries(100))}, ESM);
+    for (const auto& [plugin, own] : {std::pair<const char*, int>{"ListA.esp", 90}, {"ListB.esp", 80}, {"ListC.esp", 70}}) {
+        auto subs = entries(uint8_t(100 + own));
+        for (int i = 0; i < own; ++i)
+            subs.push_back(lvlo(9, 0x02000801, uint16_t(1 + i)));
+        writePlugin(data / plugin, {"Fallout4.esm", "Lists.esm"},
+                    {record("LVLI", 0x01000900, subs), record("KYWD", 0x02000801, {zs("EDID", std::string(plugin) + "Word")})});
+    }
+    writeFile(root / "plugins.txt", "*Lists.esm\n*ListA.esp\n*ListB.esp\n*ListC.esp\n");
+    return root;
+}
+
+} // namespace
+
+// Three mods together put more entries in a leveled list than the game can read: the build leaves one mod's
+// changes out, names it, and says the same from the build cache.
+TEST(leveled_list_over_the_games_limit_names_what_is_left_out)
+{
+    auto root = buildBigList("lvlimit");
+    for (const bool again : {false, true}) {
+        Pipeline p(configFor(root));
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        if (again)
+            CHECK_EQ(p.compiledOutput()->mergesComputed, size_t(0)); // from the build cache
+        std::string text;
+        for (const auto& i : p.compiledOutput()->issues)
+            if (i.category == "Leveled List Limit") {
+                CHECK(i.severity == Severity::Warning);
+                text = i.message;
+            }
+        // 100 + 70 + 80 = 250 fit; ListA's 90 do not.
+        CHECK(text.find("340 entries") != std::string::npos);
+        CHECK(text.find("the changes of ListA.esp") != std::string::npos);
+        CHECK(text.find("ListB.esp") == std::string::npos);
+        auto result = p.exportOutputs();
+        CHECK_EQ(p.validation()->errors, uint64_t(0));
+        OutputSet out(result.pluginFiles);
+        const auto* list = out.byEditorId("BigList");
+        CHECK(list != nullptr);
+        if (list) {
+            CHECK_EQ(list->record.findAll(Signature("LVLO")).size(), size_t(250));
+            CHECK_EQ(int(list->record.find(Signature("LLCT"))->data[0]), 250);
+        }
+    }
+}
+
+// The same list with every change planned for the compatibility patch: too long, so it is written without the plan
+// (compiled mods: as merged above; mods that stay, with a conflict resolution patch: as that patch merges it).
+TEST(planned_changes_keep_a_leveled_list_within_the_games_limit)
+{
+    for (const bool compiled : {true, false}) {
+        auto root = buildBigList(compiled ? "lvplanc" : "lvplan");
+        auto cfg = configFor(root);
+        cfg.compile.applyPatchPlan = true;
+        cfg.compile.buildPatch = true;
+        cfg.analysis.excludedPlugins = {"Lists.esm"};
+        if (!compiled)
+            cfg.analysis.excludedPlugins = {"Lists.esm", "ListA.esp", "ListB.esp", "ListC.esp"};
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        bool told = false, named = false;
+        for (const auto& i : p.compiledOutput()->issues) {
+            told |= i.category == "Compatibility Patch" && i.severity == Severity::Warning &&
+                    i.message.find("255") != std::string::npos;
+            named |= i.category == "Leveled List Limit" && i.message.find("ListA.esp") != std::string::npos;
+        }
+        CHECK(told);
+        CHECK(named);
+        auto result = p.exportOutputs();
+        CHECK_EQ(p.validation()->errors, uint64_t(0));
+        OutputSet out(result.pluginFiles);
+        const auto* list = out.byEditorId("BigList");
+        CHECK(list != nullptr);
+        if (list)
+            CHECK_EQ(list->record.findAll(Signature("LVLO")).size(), size_t(250));
+    }
+}
+
+// The game names a cell's precombine and previs files by its FormID in the running game, which holds the light
+// slot for a light plugin: found only for the first one. Check Cells says so instead of looking for the files.
+TEST(check_cells_names_light_plugins_with_precombined_cells)
+{
+    auto root = buildInstall("lightcells");
+    auto data = root / "Game" / "Data";
+    std::vector<uint8_t> xcri(8 + 4, 0);
+    storeLE<uint32_t>(xcri.data(), 1);
+    storeLE<uint32_t>(xcri.data() + 8, 0x1234ABCD);
+    for (const char* name : {"LightA.esp", "LightB.esp"}) {
+        writePlugin(data / name, {"Fallout4.esm"},
+                    {record("CELL", 0x01000801, {zs("EDID", std::string(name).substr(0, 6)), raw("XCRI", xcri)})},
+                    RecordFlags::Light);
+        std::filesystem::create_directories(data / "Meshes" / "Precombined" / name);
+        writeFile(data / "Meshes" / "Precombined" / name / "00000801_1234ABCD_OC.nif", "nif");
+    }
+    writeFile(root / "plugins.txt", "*LightA.esp\n*LightB.esp\n");
+    Pipeline p(configFor(root));
+    p.scan();
+    const auto r = checkWorld(p.session());
+    CHECK_EQ(r.findings.size(), size_t(1)); // LightA.esp has slot 0: its files are found
+    if (r.findings.size() == 1) {
+        const auto& f = r.findings.front();
+        CHECK(f.kind == WorldFinding::Kind::LightPluginCell);
+        CHECK(f.risk == WorldFinding::Risk::Visual);
+        CHECK_EQ(f.plugin, std::string("LightB.esp"));
+        CHECK(f.problem.find("light slot") != std::string::npos);
+    }
+    CHECK_EQ(r.byPlugin.size(), size_t(1));
+    if (!r.byPlugin.empty())
+        CHECK(r.byPlugin.front().action.find("not ESL-flagged") != std::string::npos);
 }
 
 // Load tiers stay faithful to conflicts: a record a plain ESP that stays also changes is written in a plain

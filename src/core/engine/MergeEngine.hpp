@@ -26,6 +26,10 @@ struct FieldAnalysis {
     size_t source = 0;            // chain index that supplies the merged value
     bool fromNonWinner = false;   // merged value differs from the last plugin's value
     std::vector<CellStatus> cells; // per chain entry
+    // A leveled list that would hold more entries than the game can read (kMaxLeveledEntries): how many it
+    // would hold with every plugin's changes, and the chain entries whose additions are left out for it.
+    size_t leveledEntries = 0;
+    std::vector<size_t> leveledLeftOut;
 };
 
 struct ChainAnalysis {

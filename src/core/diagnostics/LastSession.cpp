@@ -362,7 +362,8 @@ std::string lastSessionSummary(const LastSessionFiles& files, const ScriptOwner&
         crashModule = report.crashModule;
         ending = "It crashed at " + stampText(crashTime) + " (" + pathToUtf8(crash.filename()) + ")";
         if (!report.crashModule.empty())
-            ending += ", in " + report.crashModule;
+            ending += ", in " + report.crashModule +
+                      (report.crashFunction.empty() ? "" : " (the game's " + report.crashFunction + ")");
         ending += ".";
         if (report.loadingSave)
             ending += " A save was loading" + (report.saveName.empty() ? std::string() : " (" + report.saveName + ")") + ".";

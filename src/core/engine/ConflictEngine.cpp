@@ -314,6 +314,12 @@ ConflictEntry ConflictEngine::analyseGroup(Session& session, uint32_t groupIndex
                     std::to_string(a.changers.size()) + " plugin" + (a.changers.size() == 1 ? "" : "s");
         if (hardFields)
             e.summary += "; " + std::to_string(hardFields) + " contested (" + hardNames + ")";
+        for (const auto& f : a.fields)
+            if (f.leveledEntries)
+                e.summary += "; merged, the list would hold " + std::to_string(f.leveledEntries) + " entries (the game reads " +
+                             std::to_string(kMaxLeveledEntries) + "): the changes of " +
+                             std::to_string(f.leveledLeftOut.size()) + " plugin" +
+                             (f.leveledLeftOut.size() == 1 ? "" : "s") + " are left out";
         if (a.winnerLosesChanges)
             e.summary += "; last-plugin-wins loses edits";
         if (e.lostChanges)

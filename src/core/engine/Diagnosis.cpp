@@ -97,6 +97,10 @@ std::string forCategory(const std::string& category, const std::string& message)
     if (category == "Archive Loaders")
         return "Compiled plugins with archives are replaced by empty ESL plugins of the same name in the output mod, "
                "so their archives keep loading at the same priority. The output mod must override the originals.";
+    if (category == "Leveled List Limit")
+        return "The game counts a leveled list's entries in one byte, so it can read 255 at most; the count starts "
+               "again from zero after that and the list loads empty or nearly so. The last plugin's list is kept, then "
+               "the changes of as many other plugins as fit, the later ones first.";
     if (category == "Orphaned Records")
         return "Nothing in the compiled output refers to the record. Usually it is used by a script, a quest or the "
                "game engine directly, which is fine.";

@@ -34,7 +34,7 @@ What has been confirmed, and how. **Fallout 4 Multiplexer Renewed is alpha softw
 | Redundant plugins, Switch Off and Switch Back On | Tested | Automated tests, including the load order put back byte for byte; not yet used on a real load order |
 | Folders of Cell Offset Generator (`Data\CellOffsetCache`) ignored | Tested | Its cache, made again at start-up when needed; the plugins this frees are not yet built on a real load order |
 | Merge NPCs and other whole records (NPC_, LVSP, LCTN, ECZN, CLAS, CSTY) | Experimental | NPC appearance taken as one piece; QUST, RACE, PACK and CELL not included |
-| New cells with precombine or previs data | Interior cells: experimental, opt-in. Exterior: not supported | With *Move precombined new cells* on, an interior cell whose files can move compiles and its meshes and previs file are copied under the output's name (stage PC2; not yet confirmed in game). The rest stay in the load order; Precombined Cell Check says why |
+| New cells with precombine or previs data | Interior cells: experimental, opt-in. Exterior: not supported | With *Move precombined new cells* on, an interior cell whose files can move compiles and its meshes, physics mesh and previs file are copied under the output's name (stage PC2; not yet confirmed in game). The rest stay in the load order; Precombined Cell Check says why |
 | "Clean" precombines (`- Geometry.csg`, `.cdx`) | Not supported | Kept in the load order |
 | Plugins named by F4SE DLLs, Transfer Settlements blueprints, LooksMenu overlays | Not supported | Kept in the load order |
 

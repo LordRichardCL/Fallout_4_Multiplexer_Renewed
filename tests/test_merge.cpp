@@ -1,5 +1,7 @@
 #include "Test.hpp"
 
+#include <algorithm>
+
 #include "engine/MergeEngine.hpp"
 
 using namespace fo4mx;
@@ -138,6 +140,134 @@ TEST(merge_leveled_list_multiset)
     for (const auto& s : joined)
         if (s.sig == Signature("LLCT"))
             CHECK_EQ(int(s.bytes[0]), 4);
+}
+
+namespace {
+
+using Entries = std::vector<std::pair<FormKey, uint16_t>>;
+
+FieldSet leveledList(const Entries& entries)
+{
+    NormRecord r;
+    r.key = K(0, 0x2000);
+    r.sig = Signature("LVLI");
+    r.subs.push_back(scalar("EDID", {'L', 0}));
+    r.subs.push_back(scalar("LLCT", {static_cast<uint8_t>(entries.size())}));
+    for (const auto& [k, level] : entries) {
+        NormSub s = scalar("LVLO", std::vector<uint8_t>(12, 0));
+        s.bytes[0] = uint8_t(level & 0xFF);
+        s.bytes[1] = uint8_t(level >> 8);
+        s.bytes[8] = 1;
+        s.refs.emplace_back(4, k);
+        r.subs.push_back(s);
+    }
+    return splitFields(r, RecordDefinitions::get());
+}
+
+// `list` with `count` entries of plugin `origin` at `level` after it.
+Entries plus(Entries list, uint32_t origin, int count, uint16_t level)
+{
+    for (int i = 0; i < count; ++i)
+        list.push_back({K(origin, 0x800 + uint32_t(i)), level});
+    return list;
+}
+
+// The entries of the merged list by the plugin their item comes from, in order.
+Entries entriesOf(const FieldSet& fields)
+{
+    Entries out;
+    if (const Field* list = fields.find("list:LVLO"))
+        for (const auto& it : list->items)
+            out.push_back({it.subs[0].refs[0].second, uint16_t(it.subs[0].bytes[0] | it.subs[0].bytes[1] << 8)});
+    return out;
+}
+
+size_t countFrom(const Entries& list, uint32_t origin)
+{
+    return size_t(std::count_if(list.begin(), list.end(), [&](const auto& e) { return e.first.origin == origin; }));
+}
+
+} // namespace
+
+// The game reads at most 255 entries of a leveled list: a longer one loads empty or nearly so. The last plugin's
+// list is kept, then the others' changes, later plugins first, each whole or not at all.
+TEST(merge_leveled_list_keeps_to_the_games_255_entries)
+{
+    const auto base = plus({}, 0, 150, 1);
+    // Exactly 255: everything fits.
+    auto fits = MergeEngine::merge(
+        {leveledList(base), leveledList(plus(base, 1, 50, 5)), leveledList(plus(base, 2, 55, 9))});
+    CHECK_EQ(entriesOf(fits.fields).size(), size_t(255));
+    CHECK(!fits.analysis.hard);
+
+    // 256: the last plugin's 56 stay, the first one's 50 are left out, and the analysis says so.
+    auto over = MergeEngine::merge(
+        {leveledList(base), leveledList(plus(base, 1, 50, 5)), leveledList(plus(base, 2, 56, 9))});
+    auto list = entriesOf(over.fields);
+    CHECK_EQ(list.size(), size_t(206));
+    CHECK_EQ(countFrom(list, 1), size_t(0));
+    CHECK_EQ(countFrom(list, 2), size_t(56));
+    CHECK(over.analysis.hard);
+    bool told = false;
+    for (const auto& f : over.analysis.fields)
+        if (f.leveledEntries) {
+            told = true;
+            CHECK_EQ(f.leveledEntries, size_t(256));
+            CHECK(f.leveledLeftOut == std::vector<size_t>{1});
+        }
+    CHECK(told);
+    for (const auto& s : joinFields(over.fields))
+        if (s.sig == Signature("LLCT"))
+            CHECK_EQ(int(s.bytes[0]), 206);
+
+    // A mod that does not fit does not keep a smaller one out.
+    auto small = MergeEngine::merge({leveledList(base), leveledList(plus(base, 1, 10, 5)),
+                                     leveledList(plus(base, 2, 90, 5)), leveledList(plus(base, 3, 60, 9))});
+    list = entriesOf(small.fields);
+    CHECK_EQ(countFrom(list, 1), size_t(10));
+    CHECK_EQ(countFrom(list, 2), size_t(0));
+    CHECK_EQ(countFrom(list, 3), size_t(60));
+
+    // A mod left out takes nothing with it: the entry it replaced stays.
+    auto swapped = plus(base, 1, 80, 5);
+    swapped.erase(swapped.begin());
+    auto kept = MergeEngine::merge({leveledList(base), leveledList(swapped), leveledList(plus(base, 2, 60, 9))});
+    list = entriesOf(kept.fields);
+    CHECK_EQ(countFrom(list, 0), size_t(150));
+    CHECK_EQ(countFrom(list, 1), size_t(0));
+
+    // A patch made on a mod's list brings that mod with it.
+    MergeOptions mo;
+    mo.parents = {0, 0, 0, 1};
+    const auto one = plus(base, 1, 50, 5);
+    auto patched = MergeEngine::merge(
+        {leveledList(base), leveledList(one), leveledList(plus(base, 2, 60, 5)), leveledList(plus(one, 3, 1, 9))}, mo);
+    list = entriesOf(patched.fields);
+    CHECK_EQ(countFrom(list, 1), size_t(50));
+    CHECK_EQ(countFrom(list, 2), size_t(0));
+    CHECK_EQ(countFrom(list, 3), size_t(1));
+}
+
+// An entry after a higher-level one costs the game an entry of the 255 too, so a merged list is in level order;
+// a list only one plugin changes is written as that plugin has it.
+TEST(merge_leveled_list_is_written_in_level_order)
+{
+    Entries base;
+    for (int i = 0; i < 80; ++i)
+        base.push_back({K(0, 0x100 + uint32_t(i)), uint16_t(1 + i / 2)});
+    auto r = MergeEngine::merge(
+        {leveledList(base), leveledList(plus(base, 1, 45, 1)), leveledList(plus(base, 2, 45, 1))});
+    const auto list = entriesOf(r.fields);
+    CHECK_EQ(list.size(), size_t(170));
+    CHECK(std::is_sorted(list.begin(), list.end(), [](const auto& a, const auto& b) { return a.second < b.second; }));
+    const Field* field = r.fields.find("list:LVLO");
+    CHECK(field && leveledListSlots(*field) == 170);
+    CHECK(!r.analysis.hard);
+
+    const auto unordered = plus(base, 1, 3, 1);
+    auto single = MergeEngine::merge({leveledList(base), leveledList(unordered)});
+    CHECK(!single.merged);
+    CHECK(entriesOf(single.fields) == unordered);
 }
 
 TEST(merge_forced_winner_and_no_merge_mode)

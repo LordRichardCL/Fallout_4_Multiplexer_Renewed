@@ -46,6 +46,8 @@ struct CachedMerge {
     std::vector<uint32_t> contributors;            // chain indices
     std::vector<uint8_t> equalsInstance;           // result identical to chain[i]
     std::vector<std::vector<DecodeIssue>> issues;  // per chain entry
+    uint32_t leveledEntries = 0;                   // FieldAnalysis::leveledEntries, 0 = the list fits
+    std::vector<uint32_t> leveledLeftOut;          // chain indices
 };
 
 // A plugin's record index, encoded for the cache (nullopt when the bytes cannot be read).

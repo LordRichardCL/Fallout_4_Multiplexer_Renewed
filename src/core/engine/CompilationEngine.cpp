@@ -186,6 +186,29 @@ bool cellInheritanceNeedsRecord(Session& session, std::span<const RecordInstance
     return false;
 }
 
+// Whether this version of a cell carries no precombine date (PCMB) while an earlier one has precombined
+// meshes. The game clears the date with every later version it reads, then looks at the last plugin that
+// holds the cell: with no date there, a plain ESP makes it drop the cell's precombined data (every object is
+// drawn on its own, so the plugin's changes show; bAllowPluginPreCalcDataWipe, on by default) and an
+// ESM-flagged plugin does not. Read in the decompiled game (1.10.163, the cell's temporary data loading).
+bool undatedOverPrecombines(Session& session, std::span<const RecordInstance> inst, PluginIndex version)
+{
+    size_t i = inst.size();
+    while (i > 0 && inst[i - 1].plugin != version)
+        --i;
+    if (i < 2 || (inst[i - 1].flags & (kCellPartialFlag | RecordFlags::Deleted)))
+        return false; // the defining version, one the game adds to the earlier ones, or a deleted cell
+    auto dated = [](const Record& r) {
+        const auto* s = r.find(Signature("PCMB"));
+        return s && s->data.size() >= 2 && loadLE<uint16_t>(s->data.data()) != 0;
+    };
+    if (dated(session.loadRecord(inst[--i])))
+        return false;
+    while (i-- > 0)
+        if (cellListNonEmpty(session.loadRecord(inst[i]).find(Signature("XCRI")), 1))
+            return true;
+    return false;
+}
 
 // A cell's previs (XPRI) and combined (XCRI) reference lists are sorted by FormID (xEdit keeps them
 // sorted, as the Creation Kit writes them). Rewriting their FormIDs into an output's master numbering
@@ -467,6 +490,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         bool patch;
         bool combine = false; // the navmesh info map: the compiled plugins' versions combined
         bool planned = false; // the compatibility patch plan carries changes into it
+        bool onlyPlanned = false; // ... and without the plan it would not be in the patch
     };
     std::vector<Candidate> candidates;
     for (uint32_t gi = 0; gi < session.groups.size(); ++gi) {
@@ -483,24 +507,22 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
 
         const bool planned = options.applyPatchPlan && options.plannedChanges.count(key.packed());
         if (!inCompiled) {
-            if (planned) {
-                const auto* entry = session.defs.catalogueEntry(inst[0].signature);
-                if (entry && entry->placement == RecordPlacement::Top && !options.skipPatchRecords.count(key.packed())) {
-                    Candidate c{gi, false, true, -1, true};
-                    c.planned = true;
-                    candidates.push_back(c);
-                    continue;
-                }
-            }
             // Only retained plugins: last-plugin-wins already applies unless the patch
             // merges the chain. Only types whose fields merge are patched (a winner-only type would just
             // repeat the winner), unless the user chose another plugin's version.
             const auto* entry = session.defs.catalogueEntry(inst[0].signature);
-            if (options.buildPatch && inst.size() > 1 && session.defs.isCompilable(inst[0].signature) &&
-                entry && entry->placement == RecordPlacement::Top && // the patch holds no cells
-                (session.fieldsMerge(inst[0].signature) || forced >= 0) &&
-                (options.mergeCompatible || forced >= 0) && !options.skipPatchRecords.count(key.packed()))
-                candidates.push_back({gi, false, true, forced, true});
+            const bool fits = entry && entry->placement == RecordPlacement::Top && // the patch holds no cells
+                              !options.skipPatchRecords.count(key.packed());
+            const bool patched = fits && options.buildPatch && inst.size() > 1 &&
+                                 session.defs.isCompilable(inst[0].signature) &&
+                                 (session.fieldsMerge(inst[0].signature) || forced >= 0) &&
+                                 (options.mergeCompatible || forced >= 0);
+            if (patched || (planned && fits)) {
+                Candidate c{gi, false, true, patched ? forced : -1, true};
+                c.planned = planned;
+                c.onlyPlanned = !patched;
+                candidates.push_back(c);
+            }
             continue;
         }
         out.sourceRecords += inCompiled;
@@ -641,6 +663,12 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     for (size_t idx : mr.contributors)
                         m.contributors.push_back(static_cast<uint32_t>(idx));
                     m.merged = mr.merged;
+                    for (const auto& fa : mr.analysis.fields)
+                        if (fa.leveledEntries) {
+                            m.leveledEntries = static_cast<uint32_t>(fa.leveledEntries);
+                            for (size_t idx : fa.leveledLeftOut)
+                                m.leveledLeftOut.push_back(static_cast<uint32_t>(idx));
+                        }
                     m.fields = std::move(mr.fields);
                     merges[ci] = std::move(m);
                     computed[ci] = 1;
@@ -670,7 +698,21 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                             carry.push_back(&ev);
                     FieldSet result = chain.back();
                     const auto missing = applyChanges(result, chain, carry);
-                    if (carry.size() == ids.size() && missing.empty()) {
+                    const bool tooLong = std::any_of(result.fields.begin(), result.fields.end(), [](const Field& f) {
+                        return isLeveledList(f) && f.items.size() > kMaxLeveledEntries;
+                    });
+                    if (tooLong) {
+                        mergeIssues[ci].push_back(
+                            {Severity::Warning, "Compatibility Patch",
+                             session.formLabel(inst[0].key) +
+                                 ": with the planned changes this leveled list would hold more than the " +
+                                 std::to_string(kMaxLeveledEntries) +
+                                 " entries the game can read (it would load empty or nearly so); written as it would "
+                                 "be without the plan",
+                             inst[0].key, session.pluginName(inst.back().plugin)});
+                        if (c.onlyPlanned)
+                            return; // only the plan put it in the patch
+                    } else if (carry.size() == ids.size() && missing.empty()) {
                         planned = std::move(result);
                         for (const auto* ev : carry)
                             carriedText.push_back(ev->label + (ev->item.empty() ? "" : " " + renderFormTokens(session, ev->item)) +
@@ -684,9 +726,31 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                                  " planned change(s) not found or not held); written as it would be without the plan. "
                                  "Analyse again and review the plan",
                              inst[0].key, session.pluginName(inst.back().plugin)});
-                        if (c.patch)
+                        if (c.onlyPlanned)
                             return; // only the plan put it in the patch
                     }
+                }
+
+                if (m.leveledEntries && !planned) {
+                    const std::string name = session.formLabel(inst[0].key);
+                    std::string text;
+                    if (m.leveledLeftOut.empty()) {
+                        text = name + ": this leveled list holds " + std::to_string(m.leveledEntries) + " entries in " +
+                               session.pluginName(inst.back().plugin) + " itself, more than the " +
+                               std::to_string(kMaxLeveledEntries) +
+                               " the game can read: it loads empty or nearly so, with or without this app";
+                    } else {
+                        std::vector<std::string> names;
+                        for (uint32_t idx : m.leveledLeftOut)
+                            names.push_back(session.pluginName(inst[idx].plugin));
+                        text = name + ": with every mod's changes this leveled list would hold " +
+                               std::to_string(m.leveledEntries) + " entries, and the game can read " +
+                               std::to_string(kMaxLeveledEntries) +
+                               " (a longer list loads empty or nearly so). Left out, so that the rest works: the "
+                               "changes of " + join(names, ", ");
+                    }
+                    mergeIssues[ci].push_back({Severity::Warning, "Leveled List Limit", std::move(text), inst[0].key,
+                                               session.pluginName(inst.back().plugin)});
                 }
 
                 // Once compiled plugins are disabled, the last retained instance is what the game
@@ -723,7 +787,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 e.merged = m.merged;
                 // The plugin whose version is written: the user's forced choice, else the last. Its
                 // placement and Version Control Info are written with it.
-                const auto& source = inst[c.forced >= 0 ? static_cast<size_t>(c.forced) : inst.size() - 1];
+                const auto& source = inst[c.forced >= 0 && !planned ? static_cast<size_t>(c.forced) : inst.size() - 1];
                 e.winner = source.plugin;
                 for (const auto& r : inst)
                     e.chain.push_back(r.plugin);
@@ -1860,7 +1924,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // - it references a record that needs one, or it is placed in one (a new cell, a topic, a quest:
     //   written with everything in it), or, for such a parent, something placed in it needs one;
     // - it is a temporary reference in an exterior cell that another record refers to (an ESM's
-    //   temporary references are not loaded until their cell is; an interior one is made persistent).
+    //   temporary references are not loaded until their cell is; an interior one is made persistent);
+    // - it is a plain ESP's version of a cell for which the game drops the precombined meshes: it only does
+    //   so when the last plugin holding the cell is a plain ESP (undatedOverPrecombines).
     // A cell or worldspace override that references no new record and no plain ESP can be copied into
     // more than one output (the copies are identical; the one in the output loading last is the winner),
     // so its references may sit in either tier.
@@ -1868,6 +1934,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     std::vector<uint8_t> copyable(out.records.size(), 0);
     std::vector<int64_t> parentOf(out.records.size(), -1);
     bool anyEsmTier = false, anyEspTier = false;
+    size_t undatedCells = 0;
     auto placedRef = [](const EmittedRecord& e) {
         static const std::set<std::string> kPlaced = {"REFR", "ACHR", "PGRE", "PMIS", "PHZD",
                                                       "PARW", "PBAR", "PBEA", "PCON", "PFLA"};
@@ -1949,6 +2016,12 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 if (plainEsp(p))
                     contested = true;
             espTier[v] = viaRefs || contested;
+            if (!espTier[v] && e.sig == sig::CELL && !e.isNew && !session.plugins[e.winner].isMaster())
+                if (const auto* g = session.findGroup(e.key))
+                    if (undatedOverPrecombines(session, session.instances(*g), e.winner)) {
+                        espTier[v] = 1;
+                        ++undatedCells;
+                    }
         }
         // Copyable: an override (or copy) of a cell or worldspace with no new record and no plain ESP in
         // it, whose own worldspace is copyable too.
@@ -2874,6 +2947,36 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     if (lastTried != N || !lastFits)
         tryCount(N);
 
+    // The other way round: an ESM-flagged plugin's version of a cell, without a precombine date, that ends in
+    // a plain ESP output. The game then drops the precombined meshes it uses today.
+    {
+        std::map<std::string, size_t> byPlugin;
+        size_t cells = 0;
+        FormKey first;
+        for (const auto& e : out.records) {
+            if (e.sig != sig::CELL || e.isNew || e.output < 0 || !session.plugins[e.winner].isMaster() ||
+                out.outputs[static_cast<size_t>(e.output)].master)
+                continue;
+            const auto* g = session.findGroup(e.key);
+            if (!g || e.fields.find("PCMB") || !undatedOverPrecombines(session, session.instances(*g), e.winner))
+                continue;
+            if (!cells++)
+                first = e.key;
+            ++byPlugin[session.pluginName(e.winner)];
+        }
+        if (cells) {
+            std::vector<std::string> names;
+            for (const auto& [name, count] : byPlugin)
+                names.push_back(name + " (" + std::to_string(count) + ")");
+            addIssue(Severity::Warning, "Precombine Dates",
+                     std::to_string(cells) + " cell(s) changed by ESM-flagged plugins without a precombine date are "
+                     "written in a plain ESP output: the game stops using their precombined meshes and draws each "
+                     "object on its own. Nothing is missing there, but these cells can run slower. To keep them as "
+                     "they are, leave these plugins out of the build: " + join(names, ", "),
+                     first);
+        }
+    }
+
     // Placed references the game creates at start-up with this build, and the load tiers used.
     out.startupReferences = startupReferences(true);
     {
@@ -2885,7 +2988,12 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                      std::to_string(out.esmTierRecords) + " records in " + std::to_string(esmOutputs) +
                          " ESM-flagged output(s), which load before every plain ESP; the game now creates about " +
                          std::to_string(out.startupReferences) + " placed references at start-up instead of about " +
-                         std::to_string(startupAsEsp));
+                         std::to_string(startupAsEsp) +
+                         (undatedCells ? ". " + std::to_string(undatedCells) +
+                                             " cell(s) are also written in a plain ESP output, so that the game "
+                                             "drops their precombined meshes for the mod that changed them, as it "
+                                             "does today"
+                                       : std::string()));
         else if (useTiers)
             addIssue(Severity::Warning, "Load Tiers",
                      "Load tiers were not used (one output plugin, or no record that needs no plain ESP): every "

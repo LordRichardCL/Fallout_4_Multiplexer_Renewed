@@ -23,7 +23,7 @@ it looks under the output's name and the new FormID, where nothing exists.
 | File | Path | Holds FormIDs? | Source |
 |---|---|---|---|
 | Precombined mesh | `meshes\precombined\<cell's plugin>\<cell FormID>_<mesh hash>_OC.nif` | No. Geometry, materials, texture paths; its root node is named after the file | C2, P1 |
-| Precombined physics | `...\<cell FormID>_<mesh hash>_Physics.nif` | Assumed as above; to be confirmed with one sample | — |
+| Precombined physics | `...\<cell FormID>_Physics.nif`: **one per cell**, not one per mesh | Assumed as above; a copy that names the cell has it renamed, one that does not is copied as it is | The decompiled game (1.10.163) asks for this name with the cell's meshes |
 | Previs | `vis\<cell's plugin>\<cell FormID>.uvd` | Yes: an ID table of reference FormIDs in the numbering of the plugin whose cell record wins; translation exists (P2b) | P1, P2b |
 | "Clean" precombine geometry | `<plugin> - Geometry.csg`, `<plugin>.cdx` in Data | Unknown; loaded only while the plugin is active, and stores a hash of its name | Filename references |
 | Cell record | `XCRI` (meshes and their references), `XPRI` (previs references), `PCMB`, `VISI`, `RVIS` | Yes; already translated and sorted | W2, P2a |
@@ -34,7 +34,7 @@ The mesh hash in the file name is the value `XCRI` lists for the mesh. Compiling
 
 For a new cell C of plugin P, compiled into output O with the new FormID C′:
 
-1. **Precombined meshes.** Copy each `meshes\precombined\<P>\<C>_<hash>_OC.nif` (and `_Physics.nif`) to
+1. **Precombined meshes.** Copy each `meshes\precombined\<P>\<C>_<hash>_OC.nif` and the cell's `<C>_Physics.nif` to
    `meshes\precombined\<O>\<C′>_<hash>_...nif` in the output folder. The root node's name holds the
    8-digit FormID. Change it to C′ as a same-size substitution in the NIF string table, and read it back
    before use, as previs copies are. The mesh hash stays.
@@ -58,8 +58,10 @@ The originals stay installed with their mod. The game no longer reads them once 
 - **Exterior cells whose previs cluster (`RVIS`) is another plugin's cell**, or a cell of P that does not
   compile into the same output: the cluster's file is read in that cell's numbering. Version 1 can
   start with **interior cells** only, then add exterior clusters that compile whole into one output.
-- **ESL-flagged outputs:** new cells are never written to one today. How a light plugin's cell FormID
-  appears in these paths is not established.
+- **ESL-flagged outputs:** new cells are never written to one. The game builds these paths from the lower 24
+  bits of the cell's FormID in the running game (decompiled 1.10.163). For a light plugin these hold its light
+  slot, which changes with the load order, so its files are found only in the first light slot. Check Cells
+  reports light plugins with such cells (*Precombines or previs in a light plugin*).
 - Any mesh or previs file named by `XCRI` or `RVIS` that cannot be found, read, or rewritten exactly. The
   plugin then stays out, with the cell named (as today).
 
@@ -72,7 +74,7 @@ These need one sample each, from the load order where the keep-outs occur, befor
    cell that lists meshes had all of them there (P2a, "Precombined meshes").
 2. **The root node name.** Does it always hold the same 8 digits as the file name? Does the game read it at
    all? Renaming is safe either way, but a mismatch must not be silently "fixed".
-3. **Physics meshes.** One `_Physics.nif`: confirm it holds no FormIDs.
+3. **Physics meshes.** One `<cell>_Physics.nif`: confirm it holds no FormIDs.
 4. **Which keep-outs this frees: built.** Every compile now writes a **Precombined Cell Check** row (Info) per
    new cell that keeps its plugin out. Each row says:
    - whether the cell is interior;

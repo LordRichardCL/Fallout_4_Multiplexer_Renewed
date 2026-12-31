@@ -56,6 +56,17 @@ bool fieldEquivalent(const Field* a, const Field* b); // null = field absent
 // Key used by MergeMode::Keyed lists (the first FormID of the item).
 FormKey itemKey(const ListItem& item);
 
+// Leveled lists (LVLI, LVLN, LVSP: the LVLO entries). The game counts their entries in one byte. Loading one,
+// it makes as many slots as the record says (LLCT) and puts each entry in level order; an entry with a lower
+// level than one read before it takes no slot but makes the list one longer. Past 255 the count starts again
+// from 0 and what was read so far is lost: 256 entries give an empty list.
+inline constexpr size_t kMaxLeveledEntries = 255;
+bool isLeveledList(const Field& f);
+// How long the game's list gets while it loads: the entries, plus those out of level order.
+size_t leveledListSlots(const Field& f);
+// Into the order the game puts them in: by level, entries of one level as they were.
+void sortLeveledList(Field& f);
+
 // Human readable value, using `label` to describe referenced forms.
 std::string describeField(const Field* f, const std::function<std::string(FormKey)>& label, size_t maxLength = 240);
 

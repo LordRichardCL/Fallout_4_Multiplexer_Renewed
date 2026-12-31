@@ -1,5 +1,6 @@
 #include "util/Zip.hpp"
 #include "diagnostics/CrashLog.hpp"
+#include "diagnostics/GameFunctions.hpp"
 #include "diagnostics/MemoryCheck.hpp"
 #include "engine/ChangeDetector.hpp"
 #include "engine/DiskSpace.hpp"
@@ -1096,6 +1097,55 @@ TEST(dds_bc7_and_bc6h_decode)
     }
     CHECK(preview::readDdsInfo(ddsRow(99, modeBlocks(8, true)))->decodable);
     CHECK(preview::readDdsInfo(ddsRow(96, modeBlocks(14, false)))->decodable);
+}
+
+// The game's own functions (1.10.163): named by a place inside them, nothing for a place in none; a call that
+// returns to the first byte after a function is that function's; other game versions get no names.
+TEST(game_functions_are_named_for_1_10_163_only)
+{
+    using namespace diagnostics;
+    CHECK_EQ(std::string(gameFunctionAt(0xCED6F0)), std::string("BGSSaveLoadManager::DoLoadGame")); // its first byte
+    CHECK_EQ(std::string(gameFunctionAt(0xCEDA7D)), std::string("BGSSaveLoadManager::DoLoadGame"));
+    CHECK(gameFunctionAt(0xCEDF0B).empty()); // just after its last byte
+    CHECK_EQ(std::string(gameFunctionAt(0xCEDF0B, true)), std::string("BGSSaveLoadManager::DoLoadGame"));
+    CHECK(gameFunctionAt(0).empty());
+    CHECK(gameFunctionAt(0xFFFFFFFF).empty());
+    CHECK(gameFunctionsKnown("F4SE 0.6.23, Fallout 4 1.10.163"));
+    CHECK(gameFunctionsKnown("Fallout 4 v1.10.163.0"));
+    CHECK(!gameFunctionsKnown("F4SE 0.7.9, Fallout 4 1.11.240"));
+    CHECK(!gameFunctionsKnown("Fallout 4 v11.10.1630"));
+    CHECK(!gameFunctionsKnown(""));
+    // A stack: innermost first, only the game's, each once, no more than asked for.
+    const std::string stack = "ntdll.dll+0xCED6F0 <- Fallout4.exe+0x359E28 <- Fallout4.exe+0x359E10 <- SomeMod.dll+0x10 <- "
+                              "Fallout4.exe+0x1376E6E <- 0x2 (no module) <- Fallout4.exe+0xCEDA7D";
+    CHECK_EQ(gameFunctionsIn(stack),
+             std::string("TESLeveledList::HasObject <- GameVM::LoadGameImpl <- BGSSaveLoadManager::DoLoadGame"));
+    CHECK_EQ(gameFunctionsIn(stack, 1), std::string("TESLeveledList::HasObject"));
+    CHECK(gameFunctionsIn("").empty());
+    CHECK(gameFunctionsIn("Fallout4.exe+0x <- Fallout4.exe+0x99999999999999 <- Fallout4.exe").empty());
+
+    auto log = [](const std::string& version) {
+        return "Fallout 4 v" + version +
+               "\nBuffout 4 v1.28.6\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at 0x7FF6A1B2C3D4 "
+               "Fallout4.exe+0359E28\n\nPROBABLE CALL STACK:\n\t[0] 0x7FF6A1B2C3D4 Fallout4.exe+0359E28\n"
+               "\t[1] 0x7FF6A1B2C3D4 SomeMod.dll+0359E28\n\t[2] 0x7FF6A1B2C3D4 Fallout4.exe+0CEDA7D\n\n"
+               "PLUGINS:\n\t[00]     Fallout4.esm\n";
+    };
+    const auto r = translateCrashLog(log("1.10.163"), {}, {}, {});
+    CHECK_EQ(r.crashModule, std::string("Fallout4.exe+0359E28")); // as the log gives it: other checks read it
+    CHECK_EQ(r.crashFunction, std::string("TESLeveledList::HasObject"));
+    CHECK_EQ(r.stack.size(), size_t(3));
+    if (r.stack.size() == 3) {
+        CHECK_EQ(r.stack[0], std::string("Fallout4.exe+0359E28  TESLeveledList::HasObject"));
+        CHECK_EQ(r.stack[1], std::string("SomeMod.dll+0359E28"));
+        CHECK_EQ(r.stack[2], std::string("Fallout4.exe+0CEDA7D  BGSSaveLoadManager::DoLoadGame"));
+    }
+    const auto text = formatCrashReport(r);
+    CHECK(text.find("Crashed in: Fallout4.exe+0359E28  TESLeveledList::HasObject\n") != std::string::npos);
+    CHECK(text.find("f4_decomp") != std::string::npos);
+    const auto newer = translateCrashLog(log("1.11.240"), {}, {}, {});
+    CHECK(newer.crashFunction.empty());
+    CHECK(formatCrashReport(newer).find("f4_decomp") == std::string::npos);
 }
 
 // A Buffout 4 crash log read against a build: FormIDs in an output are translated to the original mod through

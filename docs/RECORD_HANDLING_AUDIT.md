@@ -717,7 +717,7 @@ Build 74: 1,877 plugins compiled, 0 errors (as build 73). Uploaded samples: `x-c
 
 - **"0x<FormID>:Plugin.esp"** (X-Cell's `[facegen_exception]`, and any config written that way) is a FormID pair like "Plugin.esp|FormID": Rewritable, the name and the FormID rewritten together.
 - **Transfer Settlements blueprints** (JSON): each item has `plugin_name`, `FormID` (6 hex digits) and `FormID_dec` (the same number in decimal). An item naming a compiled plugin is Rewritable: its plugin name, hex FormID and decimal FormID are rewritten together. An entry of `header.plugins_required` is Rewritable (it can name the output plugin, which is installed). The settlement itself (`workshop.plugin`, `worldspace_plugin`) stays Unsafe: the workshop's base object is stored as a decimal number without a plugin, so it cannot be rewritten with certainty.
-- **Precombined meshes and previs** are named `meshes\precombined\<cell's plugin>\<cell FormID>_<hash>_OC.nif` (and `_Physics.nif`) and `vis\<cell's plugin>\<cell FormID>.uvd`. Renaming them for a compiled new cell is possible only if the files themselves do not hold the references' FormIDs, which compiling changes; that needs one .uvd and one precombined mesh examined (next stage).
+- **Precombined meshes and previs** are named `meshes\precombined\<cell's plugin>\<cell FormID>_<hash>_OC.nif` (and one `<cell FormID>_Physics.nif` per cell) and `vis\<cell's plugin>\<cell FormID>.uvd`. Renaming them for a compiled new cell is possible only if the files themselves do not hold the references' FormIDs, which compiling changes; that needs one .uvd and one precombined mesh examined (next stage).
 
 ## Precombines and previs examined; workbenches; fixes (C2)
 

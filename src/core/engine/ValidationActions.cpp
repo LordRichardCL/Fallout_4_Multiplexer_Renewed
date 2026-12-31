@@ -48,6 +48,11 @@ std::string validationActionHint(const std::string& severity, const std::string&
         return "Load your newest save and check what it had (quests, items, settlements); a new game avoids it.";
     if (has("Archive") || has("archive"))
         return "Look at the mods using those archives: missing or purple textures and invisible items are this.";
+    if (has("Precombine Dates"))
+        return "Visit the cells of the plugins named: they look right but can run slower.";
+    if (has("Leveled List Limit"))
+        return "Too many mods add to one list: items or enemies of the mods left out turn up less often, or not at all. "
+               "Switching off one of the mods named, or making it load last, changes which ones are kept.";
     if (has("Compatibility Patch"))
         return "Check the patched records behave as both mods mean them to.";
     if (has("Load Order") || has("Load Tiers") || has("Returning") || has("Kept Out") || has("Redirection") ||

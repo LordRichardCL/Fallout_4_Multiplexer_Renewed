@@ -152,6 +152,7 @@ const char* worldFindingKindName(WorldFinding::Kind k)
     case WorldFinding::Kind::PrevisClusterChanged: return "Previs cluster link changed";
     case WorldFinding::Kind::PrecombineMeshOverwritten: return "Precombined mesh from another mod";
     case WorldFinding::Kind::PrecombineListMismatch: return "Precombine list differs from its meshes";
+    case WorldFinding::Kind::LightPluginCell: return "Precombines or previs in a light plugin";
     }
     return "";
 }
@@ -251,6 +252,15 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
     std::map<std::string, std::vector<std::string>> missingClusterFiles; // previs file -> cells needing it
     std::vector<ClusterFile> clusterOrder;
     std::set<FormKey> overwrittenCells; // reported as PrecombineMeshOverwritten
+    // The game names a cell's files by the lower 24 bits of its FormID in the running game. For a light plugin
+    // these hold its light slot, so the files the Creation Kit made (00000801...) are found only in slot 0.
+    std::set<PluginIndex> lightMoved;
+    {
+        size_t slot = 0;
+        for (const auto& p : session.plugins)
+            if (p.active && p.isLight() && slot++)
+                lightMoved.insert(p.index);
+    }
     progress.stage("Checking cells' precombined meshes and previs files");
     size_t done = 0;
     for (uint32_t gi : cellGroups) {
@@ -277,9 +287,29 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                 inPrecombineOf[k] = "previs";
         const std::string cellLabel = session.formLabel(w.key);
         const std::string winner = session.pluginName(w.plugin);
+        const bool lightCell = lightMoved.count(w.key.origin) != 0;
+        const bool ownPrevis = l.hasPrevis && l.visCell == w.key;
+        if (lightCell && (!l.meshes.empty() || ownPrevis)) {
+            const std::string origin = session.pluginName(w.key.origin);
+            const std::string what = l.meshes.empty() ? "previs file" : ownPrevis ? "precombined meshes and previs file"
+                                                                                  : "precombined meshes";
+            WorldFinding f;
+            f.kind = WorldFinding::Kind::LightPluginCell;
+            f.risk = WorldFinding::Risk::Visual;
+            f.cell = f.record = w.key;
+            f.cellLabel = f.recordLabel = cellLabel;
+            f.plugin = origin;
+            f.problem = "the cell belongs to " + origin + ", a light plugin, and has " + what +
+                        ". The game looks for them under a name holding the plugin's light slot, so it does not find "
+                        "them (only the first light plugin's are found): objects can be missing or show through walls, "
+                        "and the cell runs slower";
+            f.fix = "Use a version of the mod that is not ESL-flagged, or compile it with Move precombined new cells "
+                    "on (interior cells): the output then holds the files under the name the game looks for";
+            r.findings.push_back(std::move(f));
+        }
         if (!l.meshes.empty()) {
             ++r.precombinedCells;
-            if (r.assetsChecked) {
+            if (r.assetsChecked && !lightCell) {
                 // Found by the cell's own plugin (no folder for Fallout4.esm) and its FormID.
                 const std::string origin = session.pluginName(w.key.origin);
                 const std::string folder = iequals(origin, "Fallout4.esm") ? std::string() : origin + "\\";
@@ -342,9 +372,9 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
                 }
             }
         }
-        if (l.hasPrevis && l.visCell == w.key) {
+        if (ownPrevis) {
             ++r.previsCells;
-            if (r.assetsChecked) {
+            if (r.assetsChecked && !lightCell) {
                 const std::string path = normalizeAssetPath("vis\\" + session.pluginName(w.key.origin) + "\\" +
                                                             hex8(w.key.objectId) + ".uvd");
                 if (!assetExists(session, path)) {
@@ -882,6 +912,9 @@ WorldCheckResult checkWorld(Session& session, ProgressSink& progress)
         else if (has(WorldFinding::Kind::MissingPrecombinedMesh) || has(WorldFinding::Kind::MissingPrevisFile))
             act.push_back("likely nothing to do: the files it does not ship are for test cells or previs blocks it "
                           "made that way");
+        if (has(WorldFinding::Kind::LightPluginCell))
+            act.push_back("use a version of it that is not ESL-flagged, or compile it with Move precombined new cells "
+                          "on: the game cannot find a light plugin's precombines and previs");
         if (has(WorldFinding::Kind::PrecombineMeshOverwritten))
             act.push_back("in the mod manager, let its mod's precombined meshes win over the other mod's copies "
                           "(each finding names it), or use a previs patch made for both");

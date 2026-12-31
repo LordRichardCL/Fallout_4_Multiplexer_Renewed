@@ -10,7 +10,7 @@ Author: Romewolf · Target runtime: **Fallout 4 1.10.163 (Old Gen)** · Windows 
 
 ![Dashboard](docs/images/01-dashboard.png)
 
-Fallout 4 Multiplexer Renewed is a compiler for large modded installations. It reads every plugin, BA2 archive and loose file the game would load, works out the final winning state of every record and asset, merges compatible edits, and compiles the result into a small set of generated output plugins (`Dummy_Plugin_01.esp` …). The outputs contain real Bethesda records with real FormIDs and open in xEdit, FO4Edit and the Creation Kit like any other plugin.
+Fallout 4 Multiplexer Renewed is a compiler for large modded installations. It reads every plugin, BA2 archive and loose file the game would load, works out the final winning state of every record and asset, merges compatible edits, and compiles the result into a small set of generated output plugins (`Dummy_Plugin_01.esp` …). The outputs contain real Bethesda records with real FormIDs and open in xEdit (FO4Edit) like any other plugin.
 
 The outputs are **record containers only**. Your mods' files are never changed, moved or repacked: compiled records keep their original asset paths, and Fallout 4 keeps loading each asset from the mod, loose file or BA2 archive that provides it today. The export adds copies only where the game would otherwise lose a file: those it finds by plugin name and FormID (voice lines, faces, previs), and files whose winning archive would change.
 

@@ -62,6 +62,14 @@ Read Crash Log uses the same reading for the precombined mesh a crash log names:
 - **Deleted references are grouped**: one finding per plugin and cell, with the count and examples (one mod's 5,592 rows became 15).
 - **Precombined meshes rebuilt by a previs pack** under the same names (PRP's) count as made by the pack's plugin: the maker is the last version from the mod providing the mesh files with the winner's mesh list, when the mods can be told apart (Mod Organizer 2, Vortex), else the first version with the winner's mesh list. Without this, PRP's own fixes to vanilla references were reported as stale.
 
+## Light plugins
+
+| Finding | Risk | What it means |
+|---|---|---|
+| **Precombines or previs in a light plugin** | Visual | The cell belongs to a light plugin (ESL-flagged) and has precombine or previs data. The game looks for its files under a name that holds the plugin's light slot, so it does not find the ones the mod ships, except for the first light plugin in the load order. Objects can be missing or show through walls, and the cell runs slower. Fix: a version of the mod that is not ESL-flagged, or compile it with *Move precombined new cells* on (interior cells), which gives the files the name the game looks for. |
+
+Such a cell gets this finding instead of *Missing precombined mesh* or *Missing previs file*. Read in the decompiled game (1.10.163); not tried in game.
+
 ## Not yet
 
 - References a later plugin adds to a precombined cell (not baked in, so no stale mesh; they are drawn on their own).

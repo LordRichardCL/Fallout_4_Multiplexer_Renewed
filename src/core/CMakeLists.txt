@@ -8,6 +8,9 @@ if(FO4MX_EMBED_REFERENCE)
     fo4mx_embed_binary(${PROJECT_SOURCE_DIR}/resources/Fallout4_reference_editorids.bin
                        ${CMAKE_CURRENT_BINARY_DIR}/generated/FormIdReferenceData.cpp kFormIdReference)
 endif()
+# The names of the game's own functions (tools/build_game_functions.py), for reading logs.
+fo4mx_embed_binary(${PROJECT_SOURCE_DIR}/resources/Fallout4_1_10_163_functions.bin
+                   ${CMAKE_CURRENT_BINARY_DIR}/generated/GameFunctionsData.cpp kGameFunctions)
 
 # Code fingerprints of the build cache's components (cmake/CacheComponents.cmake): run at every build that
 # changes a core file, and written only when a fingerprint changes.
@@ -99,6 +102,8 @@ add_library(fo4mx_core STATIC
     engine/DiskSpace.cpp
     engine/SlotUsage.cpp
     diagnostics/CrashLog.cpp
+    diagnostics/GameFunctions.cpp
+    ${CMAKE_CURRENT_BINARY_DIR}/generated/GameFunctionsData.cpp
     diagnostics/PapyrusLog.cpp
     diagnostics/SaveGame.cpp
     diagnostics/StartupCheck.cpp

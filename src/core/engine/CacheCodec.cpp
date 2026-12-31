@@ -562,6 +562,10 @@ std::vector<uint8_t> serializeMerge(const Session& session, const CachedMerge& m
     w.write<uint32_t>(static_cast<uint32_t>(m.issues.size()));
     for (const auto& is : m.issues)
         writeIssues(w, is);
+    w.write(m.leveledEntries);
+    w.write<uint32_t>(static_cast<uint32_t>(m.leveledLeftOut.size()));
+    for (auto c : m.leveledLeftOut)
+        w.write(c);
     return names.finish(w);
 }
 
@@ -607,6 +611,10 @@ std::optional<CachedMerge> deserializeMerge(const Session& session, std::span<co
         m.issues.resize(r.read<uint32_t>());
         for (auto& is : m.issues)
             is = readIssues(r);
+        m.leveledEntries = r.read<uint32_t>();
+        m.leveledLeftOut.resize(r.read<uint32_t>());
+        for (auto& c : m.leveledLeftOut)
+            c = r.read<uint32_t>();
         return m;
     } catch (const std::exception&) {
         return std::nullopt;

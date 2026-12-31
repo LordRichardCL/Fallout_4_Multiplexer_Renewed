@@ -1,5 +1,6 @@
 #include "diagnostics/CrashLog.hpp"
 
+#include "diagnostics/GameFunctions.hpp"
 #include "engine/CompilationEngine.hpp"
 #include "util/Platform.hpp"
 #include "util/Text.hpp"
@@ -241,6 +242,26 @@ CrashReport translateCrashLog(std::string_view text, const std::vector<FormMappi
     }
     r.recognised = r.recognised || !r.exception.empty();
 
+    // Places in the game's own program: named, for the version whose functions are known.
+    if (gameFunctionsKnown(r.game)) {
+        auto nameOf = [](const std::string& frame, bool returnAddress) -> std::string {
+            const std::string_view program = "Fallout4.exe+";
+            if (frame.size() <= program.size() || !iequals(std::string_view(frame).substr(0, program.size()), program) ||
+                frame.size() > program.size() + 8 || !isHex(std::string_view(frame).substr(program.size())))
+                return {}; // another module, or named by the log
+            return std::string(gameFunctionAt(
+                static_cast<uint32_t>(std::stoul(frame.substr(program.size()), nullptr, 16)), returnAddress));
+        };
+        r.crashFunction = nameOf(r.crashModule, false);
+        r.gameNamesAdded = !r.crashFunction.empty();
+        for (size_t i = 0; i < r.stack.size(); ++i)
+            // The crash's own place is where it stopped; the others are where a call returns to.
+            if (const std::string name = nameOf(r.stack[i], r.stack[i] != r.crashModule); !name.empty()) {
+                r.stack[i] += "  " + name;
+                r.gameNamesAdded = true;
+            }
+    }
+
     // Each FormID with what the log says around it (its block: the lines indented under one register or slot).
     std::set<std::string> seen;
     std::string where;
@@ -337,12 +358,14 @@ std::string formatCrashReport(const CrashReport& r)
     if (!r.exception.empty())
         out += r.exception + "\n";
     if (!r.crashModule.empty())
-        out += "Crashed in: " + r.crashModule + "\n";
+        out += "Crashed in: " + r.crashModule + (r.crashFunction.empty() ? "" : "  " + r.crashFunction) + "\n";
     if (!r.stack.empty()) {
         out += "Call stack (innermost first):\n";
         for (size_t i = 0; i < r.stack.size() && i < 8; ++i)
             out += "  " + r.stack[i] + "\n";
     }
+    if (r.gameNamesAdded)
+        out += std::string(kGameFunctionNote) + "\n";
     out += std::to_string(r.pluginsListed) + " plugins in the log's load order; " +
            std::to_string(r.outputsLoaded.size()) + " Multiplexer output plugin(s) among them" +
            (r.outputsLoaded.empty() ? std::string() : " (" + join(r.outputsLoaded, ", ") + ")") + ".\n";

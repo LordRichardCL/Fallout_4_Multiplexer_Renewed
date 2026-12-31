@@ -12,6 +12,10 @@ The record definitions (the layouts of Fallout 4's record types and their subrec
 
 The MPL 2.0 allows these files to be part of a larger work under the GPL (section 3.3). xEdit's source is at <https://github.com/TES5Edit/TES5Edit>.
 
+## f4_decomp (CC0 1.0)
+
+`resources/Fallout4_1_10_163_functions.bin` holds the addresses, sizes and names of the game's functions as listed by the f4_decomp project (<https://github.com/momusdigital/f4_decomp>), whose contributors gave their work to the public domain (CC0 1.0). It is used to name places in the game's program when a log is read. None of the project's code is included. `tools/build_game_functions.py` makes the file.
+
 ## Libraries in the Windows package
 
 The programs link these statically; their licences allow that in a GPL program:

@@ -56,6 +56,7 @@ struct WorldFinding {
         PrevisClusterChanged, // an exterior cell's link to its 3x3 block's previs file (RVIS) changed or removed
         PrecombineMeshOverwritten, // the cell's own mod ships its precombined meshes, but another mod's copies win
         PrecombineListMismatch,    // the winner pairs a mesh with other references than the version it was made for
+        LightPluginCell, // a light plugin's own cell has precombine or previs data: the game cannot find its files
     };
     enum class Risk { Crash, Visual, Note };
     Kind kind = Kind::DeletedReference;

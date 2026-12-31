@@ -82,6 +82,7 @@ struct LoadMonitorReading {
         bool ended = false;     // activity seen again
         std::string stage, lastObserved, lastPlugin, lastArchive;
         std::string verdict;    // the plain reading of the thread samples
+        std::string gameCode;   // 1.10.163: the game's functions on that thread's call stack (GameFunctions.hpp)
         std::string memory;     // what committed memory did
         std::string reads;      // 0.9.8: what was read by any route meanwhile
         // When the last thing opened was a loose precombined mesh or previs file: the cell it belongs to.
@@ -134,7 +135,7 @@ struct LoadMonitorReading {
         long long ms = 0;
         long long notedMs = 0; // as for a silence
         bool ended = false;
-        std::string stage, lastObserved, verdict;
+        std::string stage, lastObserved, verdict, gameCode;
     };
     std::vector<Hang> hangs;
     // Save loads the game refused (F4SE PostLoadGame reporting failure), and whether the same save then loaded.
