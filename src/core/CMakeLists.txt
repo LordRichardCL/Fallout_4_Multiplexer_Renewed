@@ -114,6 +114,7 @@ add_library(fo4mx_core STATIC
     diagnostics/LoadMonitorLog.cpp
     assets/BcDecode.cpp
     engine/FieldModel.cpp
+    engine/LeveledLists.cpp
     engine/MergeEngine.cpp
     engine/WholeTypeMerge.cpp
     engine/Mo2Support.cpp

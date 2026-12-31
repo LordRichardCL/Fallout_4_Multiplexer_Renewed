@@ -183,9 +183,10 @@ ValidationReport ValidationEngine::validate(const Session& session, const Compil
     for (const auto& op : c.outputs) {
         for (size_t ri = 0; ri < op.records.size(); ++ri) {
             const auto& e = c.records[op.records[ri]];
-            v.context = e.key;
+            v.context = e.madeFor.valid() ? e.madeFor : e.key; // a sub-list made here: the list it is for
             const std::string fid = formatFormId(e.rawFormId);
-            const std::string label = session.formLabel(e.key);
+            const std::string label = e.madeFor.valid() ? e.editorId + " (a sub-list of " + session.formLabel(e.madeFor) + ")"
+                                                        : session.formLabel(e.key);
             if ((++n & 0xFFF) == 0)
                 progress.progress(n, c.records.size(), "validating records");
 
@@ -240,7 +241,7 @@ ValidationReport ValidationEngine::validate(const Session& session, const Compil
                                 v.pass();
                             continue;
                         }
-                        bool exists = session.exists(k);
+                        bool exists = session.exists(k) || c.indexByKey.count(k); // the latter: a sub-list made here
                         if (exists)
                             stat.first++;
                         bool ok = true;

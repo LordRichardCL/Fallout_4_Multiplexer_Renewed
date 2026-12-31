@@ -1,8 +1,10 @@
 #include "engine/MergeEngine.hpp"
 
+#include "engine/LeveledLists.hpp"
 #include "esp/RecordDefinitions.hpp"
 
 #include <algorithm>
+#include <functional>
 #include <iterator>
 #include <map>
 #include <set>
@@ -124,7 +126,7 @@ bool sameEntries(const Field& a, const Field& b)
 // Merges list fields: start with the base items and replay every changer's
 // additions and removals (against the version it was made against) in load order.
 Field mergeList(const std::vector<const Field*>& values, const std::vector<size_t>& changers, const Field& shape,
-                const Lineage& lineage, bool& hard, FieldAnalysis& fa)
+                const Lineage& lineage, bool& hard, FieldAnalysis& fa, const std::function<bool(const Field&)>& splits)
 {
     Field result = shape;
     result.items.clear();
@@ -227,11 +229,13 @@ Field mergeList(const std::vector<const Field*>& values, const std::vector<size_
     if (!isLeveledList(result))
         return result;
 
-    // A leveled list has to stay one the game can read (see kMaxLeveledEntries). With too many entries, the
-    // last plugin's list is kept, then the others' changes, the later plugins first: each one's whole or not
-    // at all, so an entry a plugin replaced does not go without its replacement.
-    if (result.items.size() > kMaxLeveledEntries) {
+    // A leveled list has to stay one the game can read (see kMaxLeveledEntries). One with too many entries is
+    // split when it is written; where it cannot be, the last plugin's list is kept, then the others' changes,
+    // the later plugins first: each one's whole or not at all, so an entry a plugin replaced does not go
+    // without its replacement.
+    if (result.items.size() > kMaxLeveledEntries)
         fa.leveledEntries = result.items.size();
+    if (fa.leveledEntries && !splits(result)) {
         const std::vector<ListItem> baseItems = base ? base->items : std::vector<ListItem>{};
         std::vector<bool> in(values.size(), false);
         auto with = [&](std::vector<bool> set, size_t c) { // c and the versions it was made from
@@ -370,7 +374,9 @@ MergeResult MergeEngine::merge(const std::vector<FieldSet>& chain, const MergeOp
             fa.source = options.mergeCompatible ? 0 : winner;
         } else if (fa.listField) {
             bool listHard = false;
-            merged = mergeList(values, fa.changers, *shape, lineage, listHard, fa);
+            merged = mergeList(values, fa.changers, *shape, lineage, listHard, fa, [&](const Field& list) {
+                return options.splitLeveledLists && canSplitLeveledList(out.sig, list);
+            });
             fa.hard = fa.hard || listHard || !fa.leveledLeftOut.empty();
             fa.source = fa.changers.back();
             present = !merged.items.empty() || values[winner] != nullptr;

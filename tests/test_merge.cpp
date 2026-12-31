@@ -1,7 +1,11 @@
 #include "Test.hpp"
 
 #include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
 
+#include "engine/LeveledLists.hpp"
 #include "engine/MergeEngine.hpp"
 
 using namespace fo4mx;
@@ -194,15 +198,17 @@ size_t countFrom(const Entries& list, uint32_t origin)
 TEST(merge_leveled_list_keeps_to_the_games_255_entries)
 {
     const auto base = plus({}, 0, 150, 1);
+    MergeOptions keep; // for a list that cannot be split (or no output to hold the sub-lists)
+    keep.splitLeveledLists = false;
     // Exactly 255: everything fits.
     auto fits = MergeEngine::merge(
-        {leveledList(base), leveledList(plus(base, 1, 50, 5)), leveledList(plus(base, 2, 55, 9))});
+        {leveledList(base), leveledList(plus(base, 1, 50, 5)), leveledList(plus(base, 2, 55, 9))}, keep);
     CHECK_EQ(entriesOf(fits.fields).size(), size_t(255));
     CHECK(!fits.analysis.hard);
 
     // 256: the last plugin's 56 stay, the first one's 50 are left out, and the analysis says so.
     auto over = MergeEngine::merge(
-        {leveledList(base), leveledList(plus(base, 1, 50, 5)), leveledList(plus(base, 2, 56, 9))});
+        {leveledList(base), leveledList(plus(base, 1, 50, 5)), leveledList(plus(base, 2, 56, 9))}, keep);
     auto list = entriesOf(over.fields);
     CHECK_EQ(list.size(), size_t(206));
     CHECK_EQ(countFrom(list, 1), size_t(0));
@@ -222,7 +228,7 @@ TEST(merge_leveled_list_keeps_to_the_games_255_entries)
 
     // A mod that does not fit does not keep a smaller one out.
     auto small = MergeEngine::merge({leveledList(base), leveledList(plus(base, 1, 10, 5)),
-                                     leveledList(plus(base, 2, 90, 5)), leveledList(plus(base, 3, 60, 9))});
+                                     leveledList(plus(base, 2, 90, 5)), leveledList(plus(base, 3, 60, 9))}, keep);
     list = entriesOf(small.fields);
     CHECK_EQ(countFrom(list, 1), size_t(10));
     CHECK_EQ(countFrom(list, 2), size_t(0));
@@ -231,13 +237,13 @@ TEST(merge_leveled_list_keeps_to_the_games_255_entries)
     // A mod left out takes nothing with it: the entry it replaced stays.
     auto swapped = plus(base, 1, 80, 5);
     swapped.erase(swapped.begin());
-    auto kept = MergeEngine::merge({leveledList(base), leveledList(swapped), leveledList(plus(base, 2, 60, 9))});
+    auto kept = MergeEngine::merge({leveledList(base), leveledList(swapped), leveledList(plus(base, 2, 60, 9))}, keep);
     list = entriesOf(kept.fields);
     CHECK_EQ(countFrom(list, 0), size_t(150));
     CHECK_EQ(countFrom(list, 1), size_t(0));
 
     // A patch made on a mod's list brings that mod with it.
-    MergeOptions mo;
+    MergeOptions mo = keep;
     mo.parents = {0, 0, 0, 1};
     const auto one = plus(base, 1, 50, 5);
     auto patched = MergeEngine::merge(
@@ -246,6 +252,224 @@ TEST(merge_leveled_list_keeps_to_the_games_255_entries)
     CHECK_EQ(countFrom(list, 1), size_t(50));
     CHECK_EQ(countFrom(list, 2), size_t(0));
     CHECK_EQ(countFrom(list, 3), size_t(1));
+}
+
+
+namespace {
+
+// What the game does with a leveled list (TESLeveledList::CalculateCurrentForm and CalculateCurrentFormList in
+// the decompiled 1.10.163), as the exact chance of each item, or, for a "Use All" list, how often it is given.
+struct GameList {
+    bool allLevels = false, useAll = false;
+    std::vector<std::pair<uint16_t, FormKey>> entries; // as stored: in level order
+};
+
+void odds(const std::map<FormKey, GameList>& lists, const FormKey& which, uint16_t level, double chance,
+          std::map<FormKey, double>& out)
+{
+    const auto& list = lists.at(which);
+    std::vector<FormKey> choices;
+    uint16_t last = 0;
+    for (const auto& [l, k] : list.entries) {
+        if (l > level)
+            break;
+        if (l > last && !list.useAll && !list.allLevels)
+            choices.clear(); // only the highest level reached
+        last = std::max(last, l);
+        choices.push_back(k);
+    }
+    for (const auto& k : choices) {
+        const double each = list.useAll ? chance : chance / double(choices.size());
+        if (lists.count(k))
+            odds(lists, k, level, each, out);
+        else
+            out[k] += each;
+    }
+}
+
+GameList gameList(const FieldSet& fields)
+{
+    GameList g;
+    for (const auto& f : fields.fields)
+        if (f.sig == Signature("LVLF")) {
+            g.allLevels = f.subs[0].bytes[0] & 1;
+            g.useAll = f.subs[0].bytes[0] & 4;
+        }
+    for (const auto& [k, l] : entriesOf(fields))
+        g.entries.push_back({l, k});
+    return g;
+}
+
+// `entries` as a list with `flags`, split; the largest difference of an item's chance at any player level, as a
+// part of what it was. Checks what the game needs of every list written.
+double worstShift(const Entries& entries, uint8_t flags, size_t* made = nullptr)
+{
+    FieldSet record = leveledList(entries);
+    Field lvlf;
+    lvlf.key = "LVLF#0";
+    lvlf.sig = Signature("LVLF");
+    lvlf.subs.push_back(scalar("LVLF", {flags}));
+    record.fields.insert(record.fields.begin() + 2, lvlf);
+    const Field* list = record.find("list:LVLO");
+    CHECK(canSplitLeveledList(record.sig, *list));
+    const auto split = splitLeveledList(record);
+    if (made)
+        *made = split.subLists.size();
+    const FormKey main = record.key;
+    std::map<FormKey, GameList> before, after;
+    FieldSet sorted = record;
+    sortLeveledList(*sorted.find("list:LVLO"));
+    before[main] = gameList(sorted);
+    std::vector<FormKey> keys;
+    size_t inSubs = 0;
+    for (size_t i = 0; i < split.subLists.size(); ++i) {
+        keys.push_back(K(9, 0x900 + uint32_t(i)));
+        const auto sub = subListRecord(record, split, i, keys.back());
+        CHECK(sub.sig == record.sig);
+        after[keys.back()] = gameList(sub);
+        CHECK(after[keys.back()].entries.size() <= kMaxLeveledEntries && !after[keys.back()].entries.empty());
+        inSubs += after[keys.back()].entries.size();
+    }
+    FieldSet shortened = record;
+    useSplit(shortened, split, keys);
+    after[main] = gameList(shortened);
+    CHECK(after[main].entries.size() <= 215); // room for what scripts and RobCo Patcher add
+    CHECK(std::is_sorted(after[main].entries.begin(), after[main].entries.end(),
+                         [](const auto& a, const auto& b) { return a.first < b.first; }));
+    double worst = 0;
+    std::set<uint16_t> levels{1, 2, 7, 300};
+    for (const auto& [k, l] : entries)
+        levels.insert(l);
+    for (uint16_t level : levels) {
+        std::map<FormKey, double> was, is;
+        odds(before, main, level, 1.0, was);
+        odds(after, main, level, 1.0, is);
+        CHECK_EQ(was.size(), is.size()); // nothing lost, nothing given too early
+        for (const auto& [k, chance] : was)
+            worst = std::max(worst, std::abs(is[k] - chance) / chance);
+    }
+    return worst;
+}
+
+} // namespace
+
+// A list too long for the game is split into sub-lists: every item stays, and stays as likely as it was.
+TEST(leveled_list_split_keeps_every_item_and_its_chance)
+{
+    size_t made = 0;
+    // One level: 340 entries, as two sub-lists of 170.
+    CHECK(worstShift(plus(plus(plus({}, 1, 100, 1), 2, 120, 1), 3, 120, 1), 0, &made) < 1e-9);
+    CHECK_EQ(made, size_t(2));
+    CHECK(worstShift(plus({}, 1, 256, 1), 0, &made) < 1e-9); // 2 x 128
+    CHECK(worstShift(plus({}, 1, 257, 1), 0) < 0.01);        // a prime number of them: as near as it gets
+    CHECK(worstShift(plus({}, 1, 1000, 1), 1) < 0.01);
+
+    // Several levels, only the highest reached counting: exact, as each level is on its own.
+    Entries levels;
+    for (uint16_t l = 1; l <= 60; ++l)
+        levels = plus(levels, l, 5, l);
+    CHECK(worstShift(levels, 0, &made) < 1e-9);
+    CHECK_EQ(made, size_t(60));
+    // ... and every level counting ("Calculate from all levels"): the levels keep their shares too.
+    CHECK(worstShift(levels, 1) < 1e-9); // 60 x 3 of 60 x 5
+    Entries uneven = plus(plus(plus({}, 1, 200, 1), 2, 101, 10), 3, 39, 25);
+    CHECK(worstShift(uneven, 0) < 1e-9);
+    CHECK(worstShift(uneven, 1) < 0.02);
+    CHECK(worstShift(uneven, 3) < 0.02);
+    // An item alone at its level still takes one whole entry of the shorter list: likelier than it was, by a half.
+    CHECK(worstShift(plus(plus({}, 1, 300, 1), 2, 1, 10), 1) < 0.55);
+    // Out of level order in the plugin: the game puts them in order either way.
+    CHECK(worstShift(plus(plus({}, 1, 150, 9), 2, 150, 3), 1) < 0.02);
+
+    // "Use All": every item is given once, from its own level on.
+    CHECK(worstShift(uneven, 4, &made) < 1e-9);
+    CHECK_EQ(made, size_t(1));
+    CHECK(worstShift(levels, 4, &made) < 1e-9);
+    CHECK(worstShift(plus({}, 1, 2000, 1), 4, &made) < 1e-9);
+    CHECK(made >= size_t(8));
+}
+
+// What the sub-lists carry over: conditions, counts and chances with their entries; not the list's own chance,
+// limit or model.
+TEST(leveled_sub_lists_hold_only_their_entries)
+{
+    NormRecord r;
+    r.key = K(0, 0x2000);
+    r.sig = Signature("LVLN");
+    r.flags = 0x400;
+    r.subs = {scalar("EDID", {'L', 'C', 0}), scalar("OBND", std::vector<uint8_t>(12, 7)), scalar("LVLD", {30}),
+              scalar("LVLM", {4}), scalar("LVLF", {3}), scalar("LLCT", {44})};
+    NormSub special = scalar("LVLG", std::vector<uint8_t>(4, 0));
+    special.refs.emplace_back(0, K(0, 0x99));
+    r.subs.push_back(special);
+    for (uint32_t i = 0; i < 300; ++i) {
+        NormSub s = scalar("LVLO", {5, 0, 0, 0, 0, 0, 0, 0, uint8_t(1 + i % 3), 0, uint8_t(i % 50), 0});
+        s.refs.emplace_back(4, K(1, 0x800 + i));
+        r.subs.push_back(s);
+        if (i % 2)
+            r.subs.push_back(scalar("COED", std::vector<uint8_t>(12, uint8_t(i))));
+    }
+    r.subs.push_back(scalar("MODL", {'m', 0}));
+    const FieldSet list = splitFields(r, RecordDefinitions::get());
+    CHECK(longLeveledList(list) != nullptr);
+    const auto split = splitLeveledList(list);
+    CHECK_EQ(split.subLists.size(), size_t(2));
+    size_t entries = 0, owners = 0;
+    for (size_t i = 0; i < split.subLists.size(); ++i) {
+        const auto sub = subListRecord(list, split, i, K(1, 0x5000 + uint32_t(i)));
+        CHECK_EQ(sub.flags(), uint32_t(0));
+        std::vector<std::string> sigs;
+        for (const auto& s : joinFields(sub)) {
+            if (s.sig != Signature("LVLO") && s.sig != Signature("COED"))
+                sigs.push_back(s.sig.str());
+            if (s.sig == Signature("EDID"))
+                CHECK(std::string(s.bytes.begin(), s.bytes.end() - 1) == subListEditorId("LC", split, i));
+            if (s.sig == Signature("LLCT"))
+                CHECK_EQ(size_t(s.bytes[0]), split.subLists[i].items.size());
+            if (s.sig == Signature("LVLD") || s.sig == Signature("LVLM") || s.sig == Signature("LVLF"))
+                CHECK_EQ(int(s.bytes[0]), 0);
+            if (s.sig == Signature("LVLO")) {
+                const uint32_t n = s.refs[0].second.objectId - 0x800;
+                CHECK(s.bytes[8] == 1 + n % 3 && s.bytes[10] == n % 50);
+                ++entries;
+            }
+            owners += s.sig == Signature("COED");
+        }
+        CHECK(sigs == std::vector<std::string>({"EDID", "OBND", "LVLD", "LVLM", "LVLF", "LLCT"}));
+    }
+    CHECK_EQ(entries, size_t(300));
+    CHECK_EQ(owners, size_t(150));
+    CHECK(subListEditorId("LC", split, 0) == "LC_MXSub_L5_1" && subListEditorId("LC", split, 1) == "LC_MXSub_L5_2");
+    // The list itself keeps everything but its entries.
+    FieldSet main = list;
+    useSplit(main, split, {K(1, 0x5000), K(1, 0x5001)});
+    bool special2 = false, model = false;
+    for (const auto& s : joinFields(main)) {
+        special2 |= s.sig == Signature("LVLG");
+        model |= s.sig == Signature("MODL");
+        if (s.sig == Signature("LVLD"))
+            CHECK_EQ(int(s.bytes[0]), 30);
+        if (s.sig == Signature("LLCT"))
+            CHECK_EQ(int(s.bytes[0]), 200);
+    }
+    CHECK(special2 && model);
+    CHECK_EQ(main.flags(), uint32_t(0x400));
+
+    // Not split: spell lists, and lists with more levels than fit.
+    FieldSet spells = list;
+    spells.sig = Signature("LVSP");
+    CHECK(!canSplitLeveledList(spells.sig, *longLeveledList(spells)));
+    Entries many;
+    for (uint16_t l = 1; l <= 260; ++l)
+        many = plus(many, l, 1, l);
+    const auto each = leveledList(many);
+    CHECK(!canSplitLeveledList(each.sig, *longLeveledList(each)));
+    // The merge leaves nothing out of a list that can be split.
+    const auto base = plus({}, 0, 150, 1);
+    auto merged = MergeEngine::merge(
+        {leveledList(base), leveledList(plus(base, 1, 90, 5)), leveledList(plus(base, 2, 90, 9))});
+    CHECK_EQ(entriesOf(merged.fields).size(), size_t(330));
+    CHECK(!merged.analysis.hard);
 }
 
 // An entry after a higher-level one costs the game an entry of the 255 too, so a merged list is in level order;

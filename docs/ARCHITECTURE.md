@@ -207,6 +207,7 @@ The chain (all instances, retained and compiled, in load order) goes through `Me
 
 - scalar and region fields: the last plugin that changed the field wins;
 - lists: start from the base items, then replay every changer's additions and removals in load order (sets ignore duplicates; multisets keep them for leveled lists; keyed lists merge per key and report contested keys);
+- leveled item and NPC lists past the game's 255 entries: split into sub-lists when written (`LeveledLists.hpp`; see *Long leveled lists* in `RECORD_HANDLING_AUDIT.md`);
 - user resolutions (the Conflict Centre "Force" option) replace the merge with one plugin's record verbatim;
 - *Merge compatible edits* off: last plugin wins.
 

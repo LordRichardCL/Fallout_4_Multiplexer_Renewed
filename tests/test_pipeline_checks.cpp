@@ -1823,96 +1823,249 @@ TEST(load_tiers_keep_undated_cells_last_in_a_plain_esp_output)
 
 namespace {
 
-// "BigList" of Lists.esm (100 entries), to which ListA, ListB and ListC add 90, 80 and 70: 340 in all.
-std::filesystem::path buildBigList(const std::string& name)
+// "BigList" of Lists.esm (100 entries), to which ListA, ListB and ListC add 90, 80 and 70: 340 in all. Other.esp
+// has nothing to do with it.
+std::filesystem::path buildBigList(const std::string& name, const char* type = "LVLI")
 {
     auto root = buildInstall(name);
     auto data = root / "Game" / "Data";
     auto entries = [](uint8_t count) {
-        std::vector<Subrecord> subs{zs("EDID", "BigList"), raw("LLCT", {count})};
+        std::vector<Subrecord> subs{zs("EDID", "BigList"), raw("LVLF", {1}), raw("LLCT", {count})};
         for (int i = 0; i < 100; ++i)
             subs.push_back(lvlo(1, 0x1000, uint16_t(1 + i)));
         return subs;
     };
-    writePlugin(data / "Lists.esm", {"Fallout4.esm"}, {record("LVLI", 0x01000900, entries(100))}, ESM);
+    writePlugin(data / "Lists.esm", {"Fallout4.esm"}, {record(type, 0x01000900, entries(100))}, ESM);
     for (const auto& [plugin, own] : {std::pair<const char*, int>{"ListA.esp", 90}, {"ListB.esp", 80}, {"ListC.esp", 70}}) {
         auto subs = entries(uint8_t(100 + own));
         for (int i = 0; i < own; ++i)
             subs.push_back(lvlo(9, 0x02000801, uint16_t(1 + i)));
         writePlugin(data / plugin, {"Fallout4.esm", "Lists.esm"},
-                    {record("LVLI", 0x01000900, subs), record("KYWD", 0x02000801, {zs("EDID", std::string(plugin) + "Word")})});
+                    {record(type, 0x01000900, subs), record("KYWD", 0x02000801, {zs("EDID", std::string(plugin) + "Word")})});
     }
-    writeFile(root / "plugins.txt", "*Lists.esm\n*ListA.esp\n*ListB.esp\n*ListC.esp\n");
+    writePlugin(data / "Other.esp", {"Fallout4.esm"}, {record("KYWD", 0x01000801, {zs("EDID", "OtherWord")})});
+    writeFile(root / "plugins.txt", "*Lists.esm\n*ListA.esp\n*ListB.esp\n*ListC.esp\n*Other.esp\n");
     return root;
+}
+
+// The entries the game finds in the written "BigList", looking through its sub-lists: (level in the main list,
+// the item's plugin and object ID, count).
+struct WrittenList {
+    std::multiset<std::tuple<int, std::string, uint32_t, int>> entries;
+    size_t slots = 0;
+    std::set<std::string> subLists; // Editor IDs
+    std::string plugin;
+};
+
+WrittenList readBigList(const OutputSet& out)
+{
+    WrittenList w;
+    const auto* list = out.byEditorId("BigList");
+    CHECK(list != nullptr);
+    if (!list)
+        return w;
+    w.plugin = list->plugin;
+    const auto own = list->record.findAll(Signature("LVLO"));
+    w.slots = own.size();
+    CHECK_EQ(size_t(list->record.find(Signature("LLCT"))->data[0]), own.size());
+    std::set<std::string> seen;
+    for (const auto* e : own) {
+        const auto target = out.resolve(*list, loadLE<uint32_t>(e->data.data() + 4));
+        const int level = loadLE<uint16_t>(e->data.data());
+        const OutputSet::Rec* sub = nullptr;
+        for (const auto& r : out.records)
+            if (r.record.signature() == list->record.signature() && out.identity(r) == target)
+                sub = &r;
+        if (!sub) {
+            w.entries.insert({level, target.first, target.second, loadLE<uint16_t>(e->data.data() + 8)});
+            continue;
+        }
+        if (!w.subLists.insert(sub->record.editorId()).second)
+            continue;
+        const auto inner = sub->record.findAll(Signature("LVLO"));
+        CHECK_EQ(size_t(sub->record.find(Signature("LLCT"))->data[0]), inner.size());
+        for (const auto* s : inner) {
+            const auto item = out.resolve(*sub, loadLE<uint32_t>(s->data.data() + 4));
+            w.entries.insert({level, item.first, item.second, loadLE<uint16_t>(s->data.data() + 8)});
+        }
+    }
+    return w;
+}
+
+std::string issueText(const Pipeline& p, const std::string& category)
+{
+    for (const auto& i : p.compiledOutput()->issues)
+        if (i.category == category)
+            return i.message;
+    return {};
 }
 
 } // namespace
 
-// Three mods together put more entries in a leveled list than the game can read: the build leaves one mod's
-// changes out, names it, and says the same from the build cache.
-TEST(leveled_list_over_the_games_limit_names_what_is_left_out)
+// Three mods together put more entries in a leveled list than the game can read: the build splits it into
+// sub-lists, with every mod's entries in, and does the same from the build cache. The sub-lists are records of no
+// plugin: the FormID map does not list them, and the records it lists keep their FormIDs.
+TEST(leveled_list_over_the_games_limit_is_split)
 {
-    auto root = buildBigList("lvlimit");
-    for (const bool again : {false, true}) {
-        Pipeline p(configFor(root));
-        p.scan();
-        p.analyse();
-        CHECK(p.compile());
-        if (again)
-            CHECK_EQ(p.compiledOutput()->mergesComputed, size_t(0)); // from the build cache
-        std::string text;
-        for (const auto& i : p.compiledOutput()->issues)
-            if (i.category == "Leveled List Limit") {
-                CHECK(i.severity == Severity::Warning);
-                text = i.message;
+    for (const char* type : {"LVLI", "LVLN"}) {
+        auto root = buildBigList(std::string("lvsplit") + type, type);
+        std::map<std::string, std::pair<std::string, uint32_t>> words;
+        for (const bool again : {false, true}) {
+            Pipeline p(configFor(root));
+            p.scan();
+            p.analyse();
+            CHECK(p.compile());
+            if (again)
+                CHECK_EQ(p.compiledOutput()->mergesComputed, size_t(0)); // from the build cache
+            CHECK(issueText(p, "Leveled List Limit").empty());
+            const auto text = issueText(p, "Leveled Sub-lists");
+            CHECK(text.find("340 entries") != std::string::npos && text.find("2 sub-lists") != std::string::npos);
+            CHECK(issueText(p, "FormID Stability").empty());
+            CHECK_EQ(p.compiledOutput()->subLists, size_t(2));
+            CHECK(p.compiledOutput()->lostFromPrevious.empty());
+            auto result = p.exportOutputs();
+            CHECK_EQ(p.validation()->errors, uint64_t(0));
+            CHECK_EQ(p.validation()->warnings, uint64_t(0));
+            OutputSet out(result.pluginFiles);
+            const auto list = readBigList(out);
+            CHECK(list.slots <= size_t(200));
+            CHECK(list.subLists == std::set<std::string>({"BigList_MXSub_L1", "BigList_MXSub_L9"}));
+            CHECK_EQ(list.entries.size(), size_t(340));
+            CHECK_EQ(size_t(std::count_if(list.entries.begin(), list.entries.end(),
+                                          [](const auto& e) { return std::get<0>(e) == 9; })), size_t(240));
+            for (const char* word : {"ListA.espWord", "ListB.espWord", "ListC.espWord"}) {
+                const auto id = out.identity(*out.byEditorId(word));
+                if (again)
+                    CHECK(words[word] == id);
+                words[word] = id;
+                CHECK(std::any_of(list.entries.begin(), list.entries.end(), [&](const auto& e) {
+                    return std::get<1>(e) == id.first && std::get<2>(e) == id.second;
+                }));
             }
-        // 100 + 70 + 80 = 250 fit; ListA's 90 do not.
-        CHECK(text.find("340 entries") != std::string::npos);
-        CHECK(text.find("the changes of ListA.esp") != std::string::npos);
-        CHECK(text.find("ListB.esp") == std::string::npos);
-        auto result = p.exportOutputs();
-        CHECK_EQ(p.validation()->errors, uint64_t(0));
-        OutputSet out(result.pluginFiles);
-        const auto* list = out.byEditorId("BigList");
-        CHECK(list != nullptr);
-        if (list) {
-            CHECK_EQ(list->record.findAll(Signature("LVLO")).size(), size_t(250));
-            CHECK_EQ(int(list->record.find(Signature("LLCT"))->data[0]), 250);
+            size_t rows = 0;
+            for (const auto& m : CompilationEngine::readFormMap(result.formMap)) {
+                ++rows;
+                CHECK(m.editorId.find("_MXSub") == std::string::npos);
+            }
+            CHECK(rows >= size_t(4));
         }
     }
 }
 
-// The same list with every change planned for the compatibility patch: too long, so it is written without the plan
-// (compiled mods: as merged above; mods that stay, with a conflict resolution patch: as that patch merges it).
+// A mod whose entry names a record that does not exist is kept out for it, whether the entry is in the list or in a
+// sub-list, and the finding names the list; without that mod the list fits.
+TEST(broken_entry_in_a_split_leveled_list_keeps_only_its_mod_out)
+{
+    auto root = buildBigList("lvsplitbroken");
+    auto data = root / "Game" / "Data";
+    auto own = record("LVLI", 0x01000900, {zs("EDID", "BigList"), raw("LVLF", {1}), raw("LLCT", {190})});
+    for (int i = 0; i < 100; ++i)
+        own.subrecords.push_back(lvlo(1, 0x1000, uint16_t(1 + i)));
+    for (int i = 0; i < 90; ++i)
+        own.subrecords.push_back(lvlo(9, i == 40 ? 0x02000999u : 0x02000801u, uint16_t(1 + i)));
+    writePlugin(data / "ListA.esp", {"Fallout4.esm", "Lists.esm"}, {own, record("KYWD", 0x02000801, {zs("EDID", "ListA.espWord")})});
+    Pipeline p(configFor(root));
+    p.scan();
+    p.analyse();
+    CHECK(p.compile());
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    std::string kept;
+    for (const auto& i : p.validation()->issues) {
+        CHECK(i.message.find("????") == std::string::npos);
+        if (i.category == "Kept Out Automatically")
+            kept += i.message + "\n";
+    }
+    CHECK(kept.find("ListA.esp stays in the load order") != std::string::npos);
+    CHECK(kept.find("BigList [LVLI:") != std::string::npos);
+    CHECK_EQ(p.compiledOutput()->isCompiled(p.session().findPlugin("ListB.esp")->index), true);
+}
+
+// Mods that stay, merged by the conflict resolution patch: the patch holds the list and the sub-lists are in an
+// output, which it has as a master.
+TEST(conflict_patch_splits_a_long_leveled_list_into_an_output)
+{
+    auto root = buildBigList("lvsplitpatch");
+    auto cfg = configFor(root);
+    cfg.compile.buildPatch = true;
+    cfg.analysis.excludedPlugins = {"Lists.esm", "ListA.esp", "ListB.esp", "ListC.esp"};
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK(p.compile());
+    CHECK(issueText(p, "Leveled List Limit").empty());
+    auto result = p.exportOutputs();
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    OutputSet out(result.pluginFiles);
+    const auto list = readBigList(out);
+    CHECK(list.plugin == "Multiplexer_Patch.esp");
+    CHECK_EQ(list.entries.size(), size_t(340));
+    CHECK_EQ(list.subLists.size(), size_t(2));
+    const auto* sub = out.byEditorId("BigList_MXSub_L9");
+    CHECK(sub && sub->plugin != "Multiplexer_Patch.esp");
+}
+
+// Where the list cannot be split (spell lists; a build of nothing but the patch, which adds no records), one mod's
+// changes are left out, and it is named.
+TEST(leveled_list_over_the_games_limit_names_what_is_left_out)
+{
+    for (const bool patchOnly : {false, true}) {
+        auto root = buildBigList(patchOnly ? "lvlimitpatch" : "lvlimit", patchOnly ? "LVLI" : "LVSP");
+        auto cfg = configFor(root);
+        cfg.compile.mergeWholeRecordTypes = true; // spell lists merge only with this on
+        if (patchOnly) {
+            cfg.compile.buildPatch = true;
+            cfg.analysis.excludedPlugins = {"Lists.esm", "ListA.esp", "ListB.esp", "ListC.esp", "Other.esp"};
+        }
+        for (const bool again : {false, true}) {
+            Pipeline p(cfg);
+            p.scan();
+            p.analyse();
+            CHECK(p.compile());
+            if (again)
+                CHECK_EQ(p.compiledOutput()->mergesComputed, size_t(0)); // from the build cache
+            CHECK(issueText(p, "Leveled Sub-lists").empty());
+            // 100 + 70 + 80 = 250 fit; ListA's 90 do not.
+            const auto text = issueText(p, "Leveled List Limit");
+            CHECK(text.find("340 entries") != std::string::npos);
+            CHECK(text.find("the changes of ListA.esp") != std::string::npos);
+            CHECK(text.find("ListB.esp") == std::string::npos);
+            auto result = p.exportOutputs();
+            CHECK_EQ(p.validation()->errors, uint64_t(0));
+            const auto list = readBigList(OutputSet(result.pluginFiles));
+            CHECK_EQ(list.slots, size_t(250));
+            CHECK_EQ(list.entries.size(), size_t(250));
+        }
+    }
+}
+
+// The same list with every change planned for the compatibility patch: written with them all as sub-lists, or,
+// where it cannot be split, without the plan.
 TEST(planned_changes_keep_a_leveled_list_within_the_games_limit)
 {
-    for (const bool compiled : {true, false}) {
-        auto root = buildBigList(compiled ? "lvplanc" : "lvplan");
+    for (const bool split : {true, false}) {
+        auto root = buildBigList(split ? "lvplans" : "lvplan");
         auto cfg = configFor(root);
         cfg.compile.applyPatchPlan = true;
         cfg.compile.buildPatch = true;
-        cfg.analysis.excludedPlugins = {"Lists.esm"};
-        if (!compiled)
-            cfg.analysis.excludedPlugins = {"Lists.esm", "ListA.esp", "ListB.esp", "ListC.esp"};
+        cfg.analysis.excludedPlugins = {"Lists.esm", "ListA.esp", "ListB.esp", "ListC.esp"};
+        if (!split)
+            cfg.analysis.excludedPlugins.push_back("Other.esp");
         Pipeline p(cfg);
         p.scan();
         p.analyse();
         CHECK(p.compile());
-        bool told = false, named = false;
-        for (const auto& i : p.compiledOutput()->issues) {
-            told |= i.category == "Compatibility Patch" && i.severity == Severity::Warning &&
-                    i.message.find("255") != std::string::npos;
-            named |= i.category == "Leveled List Limit" && i.message.find("ListA.esp") != std::string::npos;
-        }
-        CHECK(told);
-        CHECK(named);
+        bool told = false, planned = false;
+        for (const auto& i : p.compiledOutput()->issues)
+            if (i.category == "Compatibility Patch") {
+                told |= i.severity == Severity::Warning && i.message.find("255") != std::string::npos;
+                planned |= i.severity == Severity::Info && i.message.find("with the planned changes") != std::string::npos;
+            }
+        CHECK_EQ(told, !split);
+        CHECK_EQ(planned, split);
+        CHECK_EQ(issueText(p, "Leveled List Limit").find("ListA.esp") != std::string::npos, !split);
         auto result = p.exportOutputs();
         CHECK_EQ(p.validation()->errors, uint64_t(0));
-        OutputSet out(result.pluginFiles);
-        const auto* list = out.byEditorId("BigList");
-        CHECK(list != nullptr);
-        if (list)
-            CHECK_EQ(list->record.findAll(Signature("LVLO")).size(), size_t(250));
+        CHECK_EQ(readBigList(OutputSet(result.pluginFiles)).entries.size(), size_t(split ? 340 : 250));
     }
 }
 

@@ -62,6 +62,7 @@ set(FO4MX_CACHE_CONFLICTS
     engine/ConflictEngine.cpp engine/ConflictEngine.hpp
     engine/Normalizer.cpp engine/Normalizer.hpp
     engine/FieldModel.cpp engine/FieldModel.hpp
+    engine/LeveledLists.cpp engine/LeveledLists.hpp
     engine/MergeEngine.cpp engine/MergeEngine.hpp
     engine/WholeTypeMerge.cpp engine/WholeTypeMerge.hpp
     engine/Compatibility.cpp engine/Compatibility.hpp
@@ -74,6 +75,7 @@ set(FO4MX_CACHE_MERGES
     engine/CompilationEngine.cpp engine/CompilationEngine.hpp
     engine/Normalizer.cpp engine/Normalizer.hpp
     engine/FieldModel.cpp engine/FieldModel.hpp
+    engine/LeveledLists.cpp engine/LeveledLists.hpp
     engine/MergeEngine.cpp engine/MergeEngine.hpp
     engine/WholeTypeMerge.cpp engine/WholeTypeMerge.hpp)
 set(FO4MX_CACHE_MERGES_BOUNDARIES

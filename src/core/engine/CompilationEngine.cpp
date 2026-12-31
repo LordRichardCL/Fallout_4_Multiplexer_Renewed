@@ -8,6 +8,7 @@
 #include "engine/BuildCache.hpp"
 #include "engine/ConflictEngine.hpp"
 #include "engine/Diagnosis.hpp"
+#include "engine/LeveledLists.hpp"
 #include "engine/MergeEngine.hpp"
 #include "engine/Normalizer.hpp"
 #include "engine/ParallelFor.hpp"
@@ -563,6 +564,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // so unchanged chains reuse the previous result (incremental recompilation).
     std::vector<std::optional<CachedMerge>> merges(candidates.size());
     std::vector<uint64_t> keys(candidates.size(), 0);
+    // A leveled list too long for the game is split into sub-lists, new records that need an output to be in
+    // (a conflict resolution patch adds none).
+    const bool splitLists = !out.compiledPlugins.empty();
+    auto splits = [&](const FieldSet& f) {
+        const Field* list = longLeveledList(f);
+        return list && splitLists && canSplitLeveledList(f.sig, *list);
+    };
     BuildCache* cache = session.cache;
     const auto restoreStart = std::chrono::steady_clock::now();
     const uint64_t hitsBefore = cache ? cache->merges.hits.load() : 0;
@@ -574,7 +582,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             const auto& c = candidates[ci];
             if (c.combine)
                 continue; // built from the compiled plugins' versions every time (key 0: not looked up)
-            uint64_t opts = (options.mergeCompatible ? 1ull : 0ull) | (static_cast<uint64_t>(c.forced + 1) << 8);
+            uint64_t opts = (options.mergeCompatible ? 1ull : 0ull) | (splitLists ? 2ull : 0ull) |
+                            (static_cast<uint64_t>(c.forced + 1) << 8);
             // A whole-record type merged on request (its units are part of how it merges).
             if (session.mergedWholeTypes.count(session.instances(session.groups[c.group])[0].signature))
                 opts |= 0x5754ull << 32; // "WT", version 1
@@ -653,6 +662,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     MergeOptions mo;
                     mo.mergeCompatible = options.mergeCompatible;
                     mo.forcedWinner = c.forced;
+                    mo.splitLeveledLists = splitLists;
                     mo.parents = session.overrideParents(inst);
                     if (session.mergedWholeTypes.count(inst[0].signature))
                         if (const auto* w = wholeTypeMerge(inst[0].signature); w && !w->units.empty())
@@ -698,9 +708,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                             carry.push_back(&ev);
                     FieldSet result = chain.back();
                     const auto missing = applyChanges(result, chain, carry);
-                    const bool tooLong = std::any_of(result.fields.begin(), result.fields.end(), [](const Field& f) {
-                        return isLeveledList(f) && f.items.size() > kMaxLeveledEntries;
-                    });
+                    const bool tooLong = longLeveledList(result) && !splits(result);
                     if (tooLong) {
                         mergeIssues[ci].push_back(
                             {Severity::Warning, "Compatibility Patch",
@@ -731,7 +739,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     }
                 }
 
-                if (m.leveledEntries && !planned) {
+                if (m.leveledEntries && !planned && !splits(m.fields)) {
                     const std::string name = session.formLabel(inst[0].key);
                     std::string text;
                     if (m.leveledLeftOut.empty()) {
@@ -745,9 +753,11 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                             names.push_back(session.pluginName(inst[idx].plugin));
                         text = name + ": with every mod's changes this leveled list would hold " +
                                std::to_string(m.leveledEntries) + " entries, and the game can read " +
-                               std::to_string(kMaxLeveledEntries) +
-                               " (a longer list loads empty or nearly so). Left out, so that the rest works: the "
-                               "changes of " + join(names, ", ");
+                               std::to_string(kMaxLeveledEntries) + " (a longer list loads empty or nearly so). " +
+                               (!splitLists ? "No plugin is compiled, so no output could hold sub-lists for it"
+                                : inst[0].signature == Signature("LVSP") ? "Spell lists cannot be split into sub-lists"
+                                                                         : "It has too many levels to split into sub-lists") +
+                               ". Left out, so that the rest works: the changes of " + join(names, ", ");
                     }
                     mergeIssues[ci].push_back({Severity::Warning, "Leveled List Limit", std::move(text), inst[0].key,
                                                session.pluginName(inst.back().plugin)});
@@ -856,6 +866,51 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     merges.clear();
     spdlog::info("Merge: {} chains reused from the build cache, {} recomputed", out.mergesReused, out.mergesComputed);
 
+    // A leveled list too long for the game: its sub-lists are new records of the outputs, whatever plugins it
+    // merges (the compiled plugin named in their keys is one that has the list, or the first; it says which
+    // plugins the records belong to, nothing more).
+    auto splitLeveled = [&](size_t index) {
+        const EmittedRecord list = out.records[index];
+        const LeveledSplit split = splitLeveledList(list.fields);
+        PluginIndex owner = out.compiledPlugins.front();
+        for (auto p : list.chain)
+            if (out.compiledFlag_[p]) {
+                owner = p;
+                break;
+            }
+        std::vector<FormKey> keys;
+        std::vector<std::string> names;
+        for (size_t i = 0; i < split.subLists.size(); ++i) {
+            EmittedRecord e;
+            e.key = FormKey{owner, kMadeUpObjectId + static_cast<uint32_t>(out.subLists++)};
+            e.madeFor = list.key;
+            e.sig = list.sig;
+            e.editorId = subListEditorId(list.editorId, split, i);
+            e.isNew = true;
+            e.winner = list.winner;
+            e.chain = list.chain;
+            e.contributors = list.contributors;
+            e.fields = subListRecord(list.fields, split, i, e.key);
+            e.size = estimateSize(e.fields);
+            keys.push_back(e.key);
+            if (names.size() < 3)
+                names.push_back(e.editorId);
+            out.indexByKey[e.key] = static_cast<uint32_t>(out.records.size());
+            out.records.push_back(std::move(e));
+        }
+        auto& main = out.records[index];
+        useSplit(main.fields, split, keys);
+        main.size = estimateSize(main.fields);
+        addIssue(Severity::Info, "Leveled Sub-lists",
+                 session.formLabel(list.key) + ": this leveled list has " +
+                     std::to_string(longLeveledList(list.fields)->items.size()) + " entries with every mod's changes, and "
+                     "the game can read " + std::to_string(kMaxLeveledEntries) + ". Nothing is left out: it is written "
+                     "with " + std::to_string(split.subLists.size()) + " sub-list" +
+                     (split.subLists.size() == 1 ? "" : "s") + " (" + join(names, ", ") +
+                     (split.subLists.size() > names.size() ? ", ..." : "") + ")",
+                 list.key, session.pluginName(list.winner));
+    };
+
     for (size_t ci = 0; ci < candidates.size(); ++ci) {
         for (auto& is : mergeIssues[ci]) {
             if (is.category == "Identical") {
@@ -871,6 +926,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             if (emitted[ci]->merged)
                 out.mergedRecords++;
             out.records.push_back(std::move(*emitted[ci]));
+            if (splits(out.records.back().fields))
+                splitLeveled(out.records.size() - 1);
         }
     }
     emitted.clear();
@@ -1844,7 +1901,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // compiled plugin does not contain. Nothing is guessed. By default the plugin that stores such a
     // reference is kept out (fail closed: it stays in the load order and the game reads its own bytes);
     // with brokenReferencesAsNull (opt-in, lossy) they are written as null and reported.
+    // A finding about a sub-list made here is about the list it is for.
     for (auto& e : out.records) {
+        const FormKey named = e.madeFor.valid() ? e.madeFor : e.key;
         auto nullBroken = [&](NormSub& s) {
             for (auto& [off, k] : s.refs) {
                 // What the source plugin stored here, before resolution: shown so the report says
@@ -1859,7 +1918,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 if (!badMaster && !missing)
                     continue;
                 const std::string what =
-                    session.formLabel(e.key) + " (" + s.sig.str() + ") refers to " +
+                    session.formLabel(named) + " (" + s.sig.str() + ") refers to " +
                     (badMaster ? "FormID " + formatFormId(k.objectId) + " whose master is missing"
                                : formatFormId(k.objectId) + " in " + session.pluginName(k.origin)) +
                     evidence + ", which does not exist";
@@ -1867,13 +1926,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     // Fail closed: the value is left as it is (it is never written), and the plugin that
                     // stores it stays in the load order.
                     PluginIndex holder = stored && stored->plugin < session.plugins.size() ? stored->plugin : e.winner;
-                    out.brokenReferences.push_back({e.key, holder, what});
+                    out.brokenReferences.push_back({named, holder, what});
                     continue;
                 }
                 addIssue(Severity::Warning, "Broken in Source",
                          what + "; written as null because \"Write broken references as null\" is on (the "
                                 "game's own reading of it is not verified)",
-                         e.key, session.pluginName(e.winner));
+                         named, session.pluginName(e.winner));
                 out.issues.back().cause = diagnosis::missingReference(session, e.winner, badMaster ? FormKey{} : k,
                                                                       badMaster ? k.objectId : 0);
                 k = FormKey{kInvalidPlugin, 0};
@@ -1889,13 +1948,14 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     }
     for (uint32_t i = 0; i < out.records.size(); ++i) {
         auto& e = out.records[i];
+        const FormKey named = e.madeFor.valid() ? e.madeFor : e.key;
         std::set<uint32_t> deps;
         for (const auto& [k, via] : collectRefs(e.fields)) {
             if (!k.valid()) {
                 addIssue(Severity::Error, "Broken FormID",
-                         session.formLabel(e.key) + " (" + via.str() + ") contains FormID " + formatFormId(k.objectId) +
+                         session.formLabel(named) + " (" + via.str() + ") contains FormID " + formatFormId(k.objectId) +
                              " whose master is missing",
-                         e.key, session.pluginName(e.winner));
+                         named, session.pluginName(e.winner));
                 continue;
             }
             if (!out.compiledFlag_[k.origin] || k == e.key)
@@ -1903,9 +1963,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             auto it = out.indexByKey.find(k);
             if (it == out.indexByKey.end()) {
                 addIssue(Severity::Error, "Missing Reference",
-                         session.formLabel(e.key) + " (" + via.str() + ") references " + session.formLabel(k) +
+                         session.formLabel(named) + " (" + via.str() + ") references " + session.formLabel(k) +
                              ", which is not part of the compiled output",
-                         e.key, session.pluginName(e.winner));
+                         named, session.pluginName(e.winner));
                 continue;
             }
             deps.insert(it->second);
@@ -3086,11 +3146,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 for (const auto& [off, k] : ns.refs) {
                     bool refOk = true;
                     uint32_t raw = out.translate(session, k, op.index, &refOk);
-                    if (!refOk)
+                    if (!refOk) {
+                        const FormKey named = e.madeFor.valid() ? e.madeFor : e.key;
                         addIssue(Severity::Error, "Missing Reference",
-                                 session.formLabel(e.key) + " (" + ns.sig.str() + ") cannot reference " +
+                                 session.formLabel(named) + " (" + ns.sig.str() + ") cannot reference " +
                                      session.formLabel(k) + " from " + op.name,
-                                 e.key, op.name);
+                                 named, op.name);
+                    }
                     storeLE<uint32_t>(sr.data.data() + off, raw);
                 }
                 if (e.sig == sig::CELL)
@@ -3341,7 +3403,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
 
     // ---- Mappings and archives ------------------------------------------------
     for (const auto& e : out.records) {
-        if (!e.isNew)
+        if (!e.isNew || e.madeFor.valid()) // a sub-list made here was in no plugin
             continue;
         FormMapping m;
         m.source = e.key;
@@ -3401,7 +3463,8 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     size_t used = std::count_if(out.outputs.begin(), out.outputs.end(),
                                 [](const OutputPlugin& o) { return !o.patch && !o.records.empty(); });
     spdlog::info("Compiled {} records ({} new, {} overrides, {} merged) from {} plugins into {} of {} output plugins",
-                 out.records.size(), out.mappings.size(), out.records.size() - out.mappings.size(), out.mergedRecords,
+                 out.records.size(), out.mappings.size() + out.subLists,
+                 out.records.size() - out.mappings.size() - out.subLists, out.mergedRecords,
                  out.compiledPlugins.size(), used, N);
     if (options.buildPatch)
         spdlog::info("Conflict resolution patch: {} records in {}", out.patchedRecords, options.patchName);

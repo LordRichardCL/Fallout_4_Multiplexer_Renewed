@@ -360,16 +360,12 @@ FormKey itemKey(const ListItem& item)
     return FormKey{};
 }
 
-namespace {
-
-uint16_t entryLevel(const ListItem& item)
+uint16_t leveledEntryLevel(const ListItem& item)
 {
     if (item.subs.empty() || item.subs[0].bytes.size() < 2)
         return 0;
     return loadLE<uint16_t>(item.subs[0].bytes.data());
 }
-
-} // namespace
 
 bool isLeveledList(const Field& f)
 {
@@ -381,7 +377,7 @@ size_t leveledListSlots(const Field& f)
     size_t slots = f.items.size();
     uint16_t highest = 0;
     for (const auto& item : f.items) {
-        const uint16_t level = entryLevel(item);
+        const uint16_t level = leveledEntryLevel(item);
         if (level < highest)
             ++slots;
         highest = std::max(highest, level);
@@ -392,7 +388,7 @@ size_t leveledListSlots(const Field& f)
 void sortLeveledList(Field& f)
 {
     std::stable_sort(f.items.begin(), f.items.end(),
-                     [](const ListItem& a, const ListItem& b) { return entryLevel(a) < entryLevel(b); });
+                     [](const ListItem& a, const ListItem& b) { return leveledEntryLevel(a) < leveledEntryLevel(b); });
 }
 
 bool fieldEquivalent(const Field* a, const Field* b)

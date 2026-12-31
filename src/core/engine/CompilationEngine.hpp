@@ -148,11 +148,17 @@ struct CompileOptions {
     bool operator==(const CompileOptions&) const = default;
 };
 
+// Object IDs of records the build makes itself start here, past every ID a plugin can have.
+inline constexpr uint32_t kMadeUpObjectId = 0x01000000;
+
 struct EmittedRecord {
     FormKey key;
     Signature sig;
     std::string editorId;
     bool isNew = false; // defined by a compiled plugin: receives a new FormID
+    // A sub-list the build made for a leveled list too long for the game: that list. Its own key is made up
+    // (an object ID no plugin can have), so no plugin record, FormID map row or report stands behind it.
+    FormKey madeFor;
     bool patch = false; // conflict resolution between retained plugins (goes to the patch)
     bool merged = false;
     PluginIndex winner = kInvalidPlugin;
@@ -322,6 +328,7 @@ struct CompiledOutput {
     size_t retainedWins = 0;       // overrides left to retained plugins
     size_t identicalToRetained = 0;
     size_t mergedRecords = 0;
+    size_t subLists = 0; // records with madeFor
     size_t droppedDeleted = 0;
     size_t patchedRecords = 0; // records in the conflict resolution patch
     size_t mergesReused = 0;   // override chains restored from the build cache

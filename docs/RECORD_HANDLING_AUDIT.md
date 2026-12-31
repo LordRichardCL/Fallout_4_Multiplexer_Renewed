@@ -1423,3 +1423,21 @@ A summary row counts the cells and plugins stage PC2 would free. The file-name q
 ## Cell offset cache folders
 
 `Data\CellOffsetCache\<plugin>\` counted as an *Unknown* folder named after the plugin, and kept it out. In a real report of December, 292 of the 746 plugins kept out had such a folder, and for 140 it was the only reason. The F4SE plugin Cell Offset Generator makes them while the game runs, for every plugin loaded: its DLL's messages name the steps (cell offsets created per plugin file, saved to a file, checked with a file hash), and all 292 folders lay loose in `Data`, in no mod. They are now **Safe**. The owner, who uses it, confirmed it: the DLL scans the current load order at each start-up and makes the files again when needed, so the folders say nothing about whether a plugin can be compiled. Any other tool's folder named after a plugin still counts as Unknown.
+
+## Long leveled lists
+
+The game keeps a leveled list's length in one byte. Ten functions of 1.10.163 read or write it, and F4SE plugins that edit lists do too, so 255 entries is a limit of the game's data, not a setting. (Decompiled game: `TESLeveledList::CalculateCurrentForm`, `CalculateCurrentFormList`, `InsertLeveledEntry`, `HasObject`.)
+
+**How it picks.** Normally one entry: all entries of the highest level reached are equally likely, or, with *Calculate from all levels*, all entries up to the player's level. An entry that is a leveled list is then asked in turn. *Use All* lists give every entry up to the player's level, in order.
+
+**What is written** (`splitLeveledList`):
+- One-entry lists: the entries of a level go into a sub-list, and the main list names it as many times as keeps that level's share. More than 255 in one level: several sub-lists of equal size. Entries in a sub-list have level 1; the main list's entry holds the real level.
+- *Use All* lists: the last entries go into *Use All* sub-lists, each named once.
+- The main list has about 200 entries. Adding to a list in game (scripts, RobCo Patcher) needs free places: the game does not check for 255.
+- The sub-lists are new records of an output. They are in no plugin, so the FormID map does not list them; every other record keeps its FormID. For lists the conflict resolution patch merges, they are in an output that the patch has as a master.
+
+**What differs from one long list:** in lists that use all levels, the levels' shares are whole entries of about 200, so an item's chance moves by 1 to 8% on average (measured on made-up lists of 280 to 340 entries), and one that is alone at its level can come up about half as often again. What a script adds counts for a little more (the main list is shorter), and something that removes an item by name does not find it in a sub-list.
+
+**RobCo Patcher instead?** Its leveled list INIs (source read December 2026) cannot replace the merge: it keeps to 255 entries too and skips the rest; it edits item lists only, not NPC lists; what it adds has no owner or condition (`COED`); and every player would need F4SE and RobCo Patcher for their version of the game. It works on top of a build: it adds to the merged list at start-up.
+
+**An F4SE plugin instead?** It would have to replace those functions for each version of the game, and other plugins would still read one byte.

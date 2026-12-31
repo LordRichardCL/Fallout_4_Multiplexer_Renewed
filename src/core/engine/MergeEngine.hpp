@@ -26,8 +26,9 @@ struct FieldAnalysis {
     size_t source = 0;            // chain index that supplies the merged value
     bool fromNonWinner = false;   // merged value differs from the last plugin's value
     std::vector<CellStatus> cells; // per chain entry
-    // A leveled list that would hold more entries than the game can read (kMaxLeveledEntries): how many it
-    // would hold with every plugin's changes, and the chain entries whose additions are left out for it.
+    // A leveled list that holds more entries than the game can read (kMaxLeveledEntries) with every plugin's
+    // changes: how many. The result has them all, to be split into sub-lists (LeveledLists.hpp), or, where it
+    // cannot be split, as many as fit: then the chain entries whose changes are left out.
     size_t leveledEntries = 0;
     std::vector<size_t> leveledLeftOut;
 };
@@ -49,6 +50,9 @@ struct MergeOptions {
     // Groups of subrecords that come whole from one version: the last plugin that changed any of them
     // (WholeTypeMerge units, such as an NPC's appearance). Null: none.
     const std::vector<std::vector<Signature>>* units = nullptr;
+    // Whether the caller splits a leveled list too long for the game (canSplitLeveledList). False: the merged
+    // list is kept to what the game can read, leaving plugins' changes out.
+    bool splitLeveledLists = true;
 };
 
 struct MergeResult {

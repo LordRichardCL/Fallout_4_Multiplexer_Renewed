@@ -62,6 +62,7 @@ FormKey itemKey(const ListItem& item);
 // from 0 and what was read so far is lost: 256 entries give an empty list.
 inline constexpr size_t kMaxLeveledEntries = 255;
 bool isLeveledList(const Field& f);
+uint16_t leveledEntryLevel(const ListItem& item);
 // How long the game's list gets while it loads: the entries, plus those out of level order.
 size_t leveledListSlots(const Field& f);
 // Into the order the game puts them in: by level, entries of one level as they were.
