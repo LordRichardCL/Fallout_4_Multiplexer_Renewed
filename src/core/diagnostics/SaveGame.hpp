@@ -26,7 +26,8 @@ struct SaveGameInfo {
     std::string gameVersion;
     int64_t savedAt = 0;                   // when it was saved (Unix seconds, from the header; 0: unknown)
     std::vector<std::string> plugins;      // full plugins, in load order
-    std::vector<std::string> lightPlugins; // light (ESL) plugins, in load order
+    std::vector<std::string> lightPlugins; // light (ESL) plugins, in load order; medium ones after them
+    bool mediumPlugins = false;            // made with medium plugins (<save>.fos.mm of MediumMasters.dll is beside it)
 };
 
 // Throws std::runtime_error when the file is not a Fallout 4 save or is damaged.

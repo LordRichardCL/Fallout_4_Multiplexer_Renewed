@@ -2,6 +2,7 @@
 
 #include "util/Text.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cmath>
 #include <cstring>
@@ -407,6 +408,20 @@ bool fieldEquivalent(const Field* a, const Field* b)
         if (!itemEquivalent(a->items[i], b->items[i]))
             return false;
     return true;
+}
+
+std::string voiceFileOverride(const FieldSet& response)
+{
+    const Signature kName("IOVR");
+    for (const auto& f : response.fields) {
+        if (f.sig != kName || f.subs.empty())
+            continue;
+        const auto& b = f.subs.front().bytes;
+        std::string name(b.begin(), std::find(b.begin(), b.end(), uint8_t(0)));
+        std::replace(name.begin(), name.end(), '/', '\\');
+        return toLower(name);
+    }
+    return {};
 }
 
 std::string describeField(const Field* f, const std::function<std::string(FormKey)>& label, size_t maxLength)

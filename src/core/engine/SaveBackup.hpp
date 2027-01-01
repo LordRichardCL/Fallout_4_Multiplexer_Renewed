@@ -15,7 +15,7 @@ struct ResolvedInstall;
 // by FormID; a save made after switching and loaded under the old load order (or the reverse) can lose what the
 // compiled plugins added, and the game overwrites saves in place (autosaves, quicksaves). This keeps a way back.
 //
-// The newest kSaves .fos files and their F4SE co-saves (<name>.f4se) are copied, with their dates, into
+// The newest kSaves .fos files and their F4SE co-saves (<name>.f4se; <name>.fos.mm with medium plugins) are copied, with their dates, into
 // "<My Games\Fallout4>\Multiplexer Save Backups\Before Apply <date time>" (Switch Back makes "Before Switch Back
 // <date time>" the same way). Only the newest kKept such folders are kept; nothing else in the backup folder is ever removed. When the newest saves are already in the latest
 // backup unchanged (Apply pressed twice, as Vortex's two steps do), nothing is copied.

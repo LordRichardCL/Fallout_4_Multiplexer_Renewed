@@ -19,6 +19,8 @@ const char* pluginKindName(PluginKind k)
     case PluginKind::ESL: return "ESL";
     case PluginKind::LightESP: return "ESL Flagged ESP";
     case PluginKind::LightESM: return "ESL Flagged ESM";
+    case PluginKind::MediumESP: return "Medium ESP";
+    case PluginKind::MediumESM: return "Medium ESM";
     }
     return "ESP";
 }
@@ -277,6 +279,10 @@ std::string Session::loadOrderFormId(FormKey key) const
         unsigned light = 0;
         std::sscanf(p.loadOrderHex.c_str() + 3, "%x", &light);
         std::snprintf(buf, sizeof(buf), "FE%03X%03X", light & 0xFFF, key.objectId & 0xFFF);
+    } else if (p.medium) {
+        unsigned medium = 0;
+        std::sscanf(p.loadOrderHex.c_str() + 3, "%x", &medium);
+        std::snprintf(buf, sizeof(buf), "FD%02X%04X", medium & 0xFF, key.objectId & 0xFFFF);
     } else {
         unsigned idx = 0;
         std::sscanf(p.loadOrderHex.c_str(), "%x", &idx);

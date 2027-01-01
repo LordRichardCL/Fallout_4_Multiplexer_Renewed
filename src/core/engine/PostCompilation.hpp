@@ -1,6 +1,7 @@
 #pragma once
 
 #include "engine/CompilationResult.hpp"
+#include "engine/SlotUsage.hpp"
 
 #include <filesystem>
 #include <functional>
@@ -62,6 +63,8 @@ struct DeploymentCheck {
     bool outputsOutOfOrder = false;
     size_t fullPluginsAfter = 0;  // active full plugins once compiled plugins are off and outputs on
     size_t lightPluginsAfter = 0; // active light plugins (ESL, ESL-flagged) at the same point
+    size_t mediumPluginsAfter = 0; // active medium plugins (MediumMasters.dll): together they take one full slot
+    size_t fullLimit() const { return mediumPluginsAfter ? SlotUsage::kFullLimit - 1 : SlotUsage::kFullLimit; }
     ArchiveLimitStatus archiveLimits;  // with the F4SE archive loader: the list against the game's archive limit
     std::vector<std::string> blockers; // reasons nothing may be switched over
     std::vector<std::string> warnings;
@@ -107,7 +110,6 @@ struct ApplyPlan {
 // FileTransaction so it is shown before it happens and applied all or nothing.
 class PostCompilation {
 public:
-    static constexpr size_t kMaxFullPlugins = 254;   // load-order slots 00-FD
     static constexpr size_t kMaxLightPlugins = 4096; // FE:000-FE:FFF
     static constexpr const char* kInstructionsFile = "Multiplexer_Instructions.txt";
 

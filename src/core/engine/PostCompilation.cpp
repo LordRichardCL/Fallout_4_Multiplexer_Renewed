@@ -238,15 +238,16 @@ DeploymentCheck PostCompilation::check(const Session& session, const CompiledOut
                 ++d.lightPluginsAfter; // replaced by an empty ESL of the same name
             continue;
         }
-        ++(isLight(p) ? d.lightPluginsAfter : d.fullPluginsAfter);
+        ++(isLight(p) ? d.lightPluginsAfter : p.medium ? d.mediumPluginsAfter : d.fullPluginsAfter);
     }
     for (const auto& op : c.outputs)
         if (op.hasRecords())
             ++(op.light ? d.lightPluginsAfter : d.fullPluginsAfter);
-    if (d.fullPluginsAfter > kMaxFullPlugins)
+    if (d.fullPluginsAfter > d.fullLimit())
         d.blockers.push_back(std::to_string(d.fullPluginsAfter) + " full plugins would be active; Fallout 4 has " +
-                             std::to_string(kMaxFullPlugins) +
-                             " slots, and plugins past them take another plugin's index (crashes, wrong records)");
+                             std::to_string(d.fullLimit()) +
+                             (d.mediumPluginsAfter ? " slots beside medium plugins" : " slots") +
+                             ", and plugins past them take another plugin's index (crashes, wrong records)");
     if (d.lightPluginsAfter > kMaxLightPlugins)
         d.blockers.push_back(std::to_string(d.lightPluginsAfter) + " light plugins would be active; Fallout 4 has " +
                              std::to_string(kMaxLightPlugins) + " light slots");
@@ -441,7 +442,9 @@ std::string PostCompilation::instructions(const Session& session, const Compilat
     t += "Output plugins: " + std::to_string(r.outputPlugins.size()) + "\n";
     t += "Kept in the load order: " + std::to_string(r.excluded.size() + r.failed.size()) + "\n";
     t += "Active plugins after switching: " + std::to_string(d.fullPluginsAfter) + " full (limit " +
-         std::to_string(kMaxFullPlugins) + "), " + std::to_string(d.lightPluginsAfter) + " light\n\n";
+         std::to_string(d.fullLimit()) + "), " +
+         (d.mediumPluginsAfter ? std::to_string(d.mediumPluginsAfter) + " medium, " : std::string()) +
+         std::to_string(d.lightPluginsAfter) + " light\n\n";
 
     if (!d.blockers.empty()) {
         t += "DO NOT SWITCH OVER YET\n";

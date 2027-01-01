@@ -315,6 +315,7 @@ void scanRows(const Session& session, Rows& out, ProgressSink& progress, unsigne
     const auto now = slotsNow(session);
     out.meta("slots_full_now", std::to_string(now.full));
     out.meta("slots_light_now", std::to_string(now.light));
+    out.meta("slots_medium_now", std::to_string(now.medium));
     out.meta("install_kind", installKindName(session.install.config.kind));
     out.meta("game_version", session.install.gameVersion);
     out.meta("runtime_profile", session.defs.profileName());
@@ -610,6 +611,7 @@ void DatabaseWriter::writeScan(const Session& session, ProgressSink& progress, u
     out.writeMeta();
     setMeta("slots_full_after", ""); // until the next compile
     setMeta("slots_light_after", "");
+    setMeta("slots_medium_after", "");
     db_.exec("PRAGMA cache_size=-2000");
 }
 
@@ -771,6 +773,7 @@ void DatabaseWriter::writeCompilation(const Session& session, const CompiledOutp
     const auto after = slotsAfter(session, compiled);
     setMeta("slots_full_after", std::to_string(after.full));
     setMeta("slots_light_after", std::to_string(after.light));
+    setMeta("slots_medium_after", std::to_string(after.medium));
 }
 
 void DatabaseWriter::writeValidation(const std::string& stage, const ValidationReport& report, bool clearPrevious)

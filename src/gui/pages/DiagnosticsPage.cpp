@@ -568,7 +568,8 @@ bool DiagnosticsPage::crashReading(const QString& file, QString* text) const
                 buildNote += "\n" + warn;
             break;
         }
-    const auto report = dg::translateCrashLog(std::string_view(bytes.constData(), size_t(bytes.size())), map, {}, redirected);
+    const auto report = dg::translateCrashLog(std::string_view(bytes.constData(), size_t(bytes.size())), map, {}, redirected,
+                                              dg::mediumPluginsBeside(toPath(file)));
     // The build made last before the crash, from the build history: what it changed.
     {
         std::error_code ec;
@@ -722,6 +723,7 @@ QString DiagnosticsPage::startupReading(const QString& papyrusFile) const
     // The load order the game had in that session: F4SE writes it to f4se.log with every save.
     const auto f4seLog = dg::defaultF4seLog();
     in.loadOrder = dg::loadOrderFromF4seLog(slurp(f4seLog));
+    dg::addMediumPlugins(in.loadOrder, f4seLog);
     QString source = "the load order in " + toQString(f4seLog);
     if (in.loadOrder.full.empty()) {
         auto* p = app_->pipeline();

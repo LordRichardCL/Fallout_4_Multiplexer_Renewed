@@ -18,7 +18,9 @@ void PluginTypeCounts::add(std::string_view type)
     else if (type == pluginKindName(PluginKind::LightESM)) {
         ++esm;
         ++eslFlaggedEsm;
-    } else
+    } else if (type == pluginKindName(PluginKind::MediumESP) || type == pluginKindName(PluginKind::MediumESM))
+        ++medium;
+    else
         ++other;
 }
 

@@ -883,7 +883,7 @@ TEST(standalone_apply_switches_plugins_txt_and_ghosts_on_request)
         CHECK(plan.check.missingOutputs.empty());
         CHECK(plan.writesLoadOrder);
         CHECK_EQ(plan.ghosted, compiled.size());
-        CHECK(plan.check.fullPluginsAfter <= PostCompilation::kMaxFullPlugins);
+        CHECK(plan.check.fullPluginsAfter <= SlotUsage::kFullLimit);
         p.session().releaseFiles(); // as Apply to Game does: Windows cannot rename an open file
         tx.apply();
 
@@ -1024,7 +1024,7 @@ TEST(too_many_full_plugins_block_switching_over)
     const std::string before = slurp(b.root / "plugins.txt");
     FileTransaction tx("Apply to Game");
     auto plan = PostCompilation::planApply(tx, p.session(), *p.compiledOutput(), r, p.exportResult()->directory, false);
-    CHECK(plan.check.fullPluginsAfter > PostCompilation::kMaxFullPlugins);
+    CHECK(plan.check.fullPluginsAfter > SlotUsage::kFullLimit);
     CHECK(!plan.check.blockers.empty());
     CHECK(tx.empty());
     CHECK_EQ(slurp(b.root / "plugins.txt"), before);

@@ -15,10 +15,12 @@ class Session;
 
 namespace fo4mx::diagnostics {
 
-// A load order as the game numbers it: full plugins 00..FD by position, light plugins FE xxx.
+// A load order as the game numbers it: full plugins 00..FD by position, light plugins FE xxx, and medium ones FD xx
+// with MediumMasters.dll (engine/MediumPlugins.hpp).
 struct RuntimeLoadOrder {
     std::vector<std::string> full;
     std::vector<std::string> light;
+    std::vector<std::string> medium;
     // The plugin and object ID of a runtime FormID; plugin "" when its index is not in the lists,
     // "(created in game)" for FF.
     std::pair<std::string, uint32_t> resolve(uint32_t formId) const;
@@ -102,6 +104,12 @@ std::string formatPapyrusReport(const PapyrusReport& report, size_t limit = 100)
 
 // The session's active load order, numbered as the game numbers it.
 RuntimeLoadOrder runtimeLoadOrder(const Session& session);
+
+// The medium plugins the game had in its last session, in order: MediumMasters.dll lists them in MediumMasters.log
+// ("medium 00: Name.esp (form IDs FD000001-FD00FFFF)") in the F4SE folder, where f4se.log and the crash logs are.
+std::vector<std::string> mediumPluginsIn(std::string_view mediumMastersLog);
+// The same from the MediumMasters.log beside a log in that folder; empty when there is none.
+std::vector<std::string> mediumPluginsBeside(const std::filesystem::path& log);
 
 // A build's FormID map and redirected copies from its export (its Data folder or root). False when the
 // export holds no Multiplexer_FormMap.tsv.

@@ -1,6 +1,9 @@
 // Pipeline tests: provenance, conflict reports, patch plans, cell checks, decisions and load tiers.
 
 #include "PipelineFixtures.hpp"
+
+#include "diagnostics/PapyrusLog.hpp"
+#include "engine/MediumPlugins.hpp"
 #include "Test.hpp"
 #include <algorithm>
 #include "assets/AssetPreview.hpp"
@@ -474,6 +477,145 @@ TEST(slot_usage_now_and_after_the_build)
     const auto after = slotsAfter(s, c);
     CHECK_EQ(after.full, now.full - compiledFull + outFull);
     CHECK_EQ(after.light, now.light - compiledLight + outLight + c.archiveLoaders.size());
+}
+
+// Medium plugins (MediumMasters.dll, an optional mod for 1.10.163): they share the last full slot, so a load order
+// of more than 254 full and medium plugins fits, and the full plugins after them get lower numbers.
+TEST(medium_plugins_are_counted_and_numbered_as_the_game_does)
+{
+    auto root = buildInstall("mediumslots");
+    auto data = root / "Game" / "Data";
+    auto cfg = configFor(root);
+    std::string list = "*ModA.esp\n*ModB.esp\n*ModC.esp\n";
+    auto add = [&](const std::string& name, uint32_t flags, uint32_t id = 0x01000800) {
+        writePlugin(data / name, {"Fallout4.esm"}, {record("KYWD", id, {zs("EDID", name + "W")})}, flags);
+        list += "*" + name + "\n";
+        cfg.analysis.excludedPlugins.push_back(name);
+    };
+    add("Med00.esp", 0x400, 0x0100ABCD);
+    add("Med01.esp", 0x400);
+    add("LightMed.esp", 0x600); // both flags: light
+    for (int i = 0; i < 245; ++i)
+        add("Full" + std::to_string(i) + ".esp", 0);
+    for (int i = 2; i < 12; ++i)
+        add("Med" + std::string(i < 10 ? "0" : "") + std::to_string(i) + ".esp", 0x400);
+    add("Last.esp", 0);
+    writeFile(root / "plugins.txt", list);
+    const auto dll = data / "F4SE" / "Plugins" / "MediumMasters.dll";
+    auto loadOrderIssue = [](const Pipeline& p) -> std::string {
+        std::string all;
+        for (const auto& i : p.validation()->issues)
+            if (i.category == "Load Order")
+                all += (i.severity == Severity::Error ? "E:" : "W:") + i.message + "\n";
+        return all;
+    };
+    { // Without the DLL they are ordinary full plugins, as before, and the app says so.
+        Pipeline p(cfg);
+        p.scan();
+        const auto& s = p.session();
+        CHECK(!s.medium.installed && s.mediumAsFull.size() == 12);
+        CHECK_EQ(s.findPlugin("Med00.esp")->kind, PluginKind::ESP);
+        CHECK_EQ(slotsNow(s).medium, size_t(0));
+        p.analyse();
+        p.compile();
+        const auto issue = loadOrderIssue(p);
+        CHECK(issue.find("E:") != std::string::npos && issue.find("at most 254") != std::string::npos);
+        CHECK(issue.find("12 plugins are marked medium but load as full plugins: MediumMasters.dll is not installed") !=
+              std::string::npos);
+    }
+    writeFile(dll, "MZ");
+    Pipeline p(cfg);
+    p.scan();
+    const auto& s = p.session();
+    CHECK(s.medium.installed && s.medium.works && s.mediumAsFull.empty());
+    CHECK_EQ(s.findPlugin("Med00.esp")->loadOrderHex, std::string("FD 00"));
+    CHECK_EQ(s.findPlugin("Med11.esp")->loadOrderHex, std::string("FD 0B"));
+    CHECK_EQ(s.findPlugin("Med01.esp")->kind, PluginKind::MediumESP);
+    CHECK_EQ(s.findPlugin("LightMed.esp")->kind, PluginKind::LightESP);
+    CHECK_EQ(s.loadOrderFormId({s.findPlugin("Med00.esp")->index, 0xABCD}), std::string("FD00ABCD"));
+    const auto now = slotsNow(s);
+    CHECK_EQ(now.medium, size_t(12));
+    CHECK_EQ(now.full + now.light + now.medium, s.loadOrder.size());
+    CHECK_EQ(now.fullLimit(), size_t(253));
+    // The plugin after the medium ones: its number leaves them out.
+    const auto lo = diagnostics::runtimeLoadOrder(s);
+    const auto& last = *s.findPlugin("Last.esp");
+    CHECK(lo.medium.size() == 12 && lo.full.size() == now.full && lo.full.back() == "Last.esp");
+    CHECK_EQ(s.loadOrderFormId({last.index, 0x800}).substr(0, 2), last.loadOrderHex);
+    CHECK_EQ(lo.resolve(0xFD0B0800).first, std::string("Med11.esp"));
+    CHECK_EQ(lo.resolve(0xFD00ABCD).second, 0xABCDu);
+    CHECK(lo.resolve(0xFD0C0800).first.empty());
+    CHECK_EQ(lo.resolve(static_cast<uint32_t>((now.full - 1) << 24) | 0x800).first, std::string("Last.esp"));
+    const auto sum = summarisePlugins(s);
+    CHECK(sum.ineligible.medium + sum.eligible.medium == 12 && sum.ineligible.other == 0);
+    p.analyse();
+    CHECK(p.compile());
+    const auto after = slotsAfter(s, *p.compiledOutput());
+    CHECK(after.medium == 12 && after.full <= 253 && !after.overLimit());
+    CHECK(loadOrderIssue(p).find("E:") == std::string::npos); // 261 full and medium together: fits
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    const auto result = p.exportOutputs();
+    CHECK(!result.pluginFiles.empty());
+    const auto d = PostCompilation::check(
+        s, *p.compiledOutput(),
+        makeCompilationResult(s, p.compiledOutput(), p.exportResult() ? &*p.exportResult() : nullptr, p.validation()));
+    CHECK(d.mediumPluginsAfter == 12 && d.fullPluginsAfter == after.full && d.fullLimit() == 253);
+    // For another game version the DLL does nothing, and a plugin whose records go past FFFF is not medium.
+    Session other(s.defs);
+    other.install = s.install;
+    other.vfs = s.vfs;
+    other.plugins = s.plugins;
+    other.loadOrder = s.loadOrder;
+    other.plugins[s.findPlugin("Med01.esp")->index].header.nextObjectId = 0x10001;
+    markMediumPlugins(other);
+    CHECK_EQ(other.mediumAsFull.size(), size_t(1));
+    CHECK(mediumWarning(other).find("next object ID is above 010000") != std::string::npos);
+    other.install.gameVersion = "1.11.240.0";
+    markMediumPlugins(other);
+    CHECK(other.medium.installed && !other.medium.works && other.mediumAsFull.size() == 12);
+    CHECK(mediumWarning(other).find("1.10.163 only, and the game is 1.11.240.0") != std::string::npos);
+}
+
+// A medium plugin compiles like any other: its records get new FormIDs, also those below 0800, which the mod's
+// script makes possible; a plugin that stays and is medium is named by its own FormIDs.
+TEST(medium_plugins_compile_and_serve_as_masters)
+{
+    auto root = buildInstall("mediumcompile");
+    auto data = root / "Game" / "Data";
+    writeFile(data / "F4SE" / "Plugins" / "MediumMasters.dll", "MZ");
+    writePlugin(data / "MedStays.esm", {"Fallout4.esm"}, {record("KYWD", 0x0100FFFE, {zs("EDID", "StaysWord")})}, ESM | 0x400);
+    writePlugin(data / "Med.esp", {"Fallout4.esm", "MedStays.esm"},
+                {record("KYWD", 0x02000005, {zs("EDID", "LowWord")}),
+                 record("FLST", 0x0200FFFF, {zs("EDID", "MedList"), u32("LNAM", 0x02000005), u32("LNAM", 0x0100FFFE)})}, 0x400);
+    writeFile(root / "plugins.txt", "*MedStays.esm\n*ModA.esp\n*ModB.esp\n*ModC.esp\n*Med.esp\n");
+    auto cfg = configFor(root);
+    cfg.analysis.excludedPlugins = {"MedStays.esm"};
+    Pipeline p(cfg);
+    p.scan();
+    CHECK_EQ(p.session().findPlugin("MedStays.esm")->kind, PluginKind::MediumESM);
+    p.analyse();
+    CHECK_EQ(p.session().findPlugin("Med.esp")->eligibility, Eligibility::Eligible);
+    CHECK(p.compile());
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    const auto result = p.exportOutputs();
+    OutputSet out(result.pluginFiles);
+    const OutputSet::Rec* listRec = nullptr;
+    for (const auto& r : out.records)
+        if (r.record.editorId() == "MedList")
+            listRec = &r;
+    CHECK(listRec != nullptr);
+    if (listRec) {
+        std::vector<std::pair<std::string, uint32_t>> named;
+        for (const auto& sr : listRec->record.subrecords)
+            if (sr.signature == Signature("LNAM"))
+                named.push_back(out.resolve(*listRec, *sr.as<uint32_t>()));
+        CHECK_EQ(named.size(), size_t(2));
+        CHECK_EQ(named[0].first, listRec->plugin); // the low word, in the output under a new FormID
+        CHECK(named[0].second >= 0x800);
+        CHECK(named[1] == std::make_pair(std::string("MedStays.esm"), 0xFFFEu));
+    }
+    for (const auto& f : result.pluginFiles) // the outputs are ordinary plugins
+        CHECK(!PluginFile::load(f).header().isMediumFlagged());
 }
 
 // A save made before compiling: the build compiles plugins it holds, so it would lose them.
@@ -1492,18 +1634,21 @@ TEST(apply_backs_up_the_newest_saves)
             co.replace_extension(".f4se");
             writeFile(co, "co");
         }
+        if (i == 6) // made with medium plugins: their list is beside it
+            writeFile(saves / "Save6_Player.fos.mm", "MediumMasters 2");
     }
     writeFile(saves / "notes.txt", "not a save");
 
     auto plan = sb::plan(saves, backups);
     CHECK_EQ(plan.saves, size_t(5)); // the newest five: 7..3
-    CHECK_EQ(plan.files.size(), size_t(8)); // and the co-saves of 7, 5, 3
+    CHECK_EQ(plan.files.size(), size_t(9)); // and the co-saves of 7, 5, 3, and the medium plugins of 6
     CHECK(plan.files.front().filename() == "Save7_Player.fos");
     CHECK(plan.summary().find("5 newest save(s)") != std::string::npos);
     auto r = sb::run(plan, backups, sb::kKept, 1700000000);
     CHECK(std::filesystem::is_directory(r.folder));
     CHECK(pathToUtf8(r.folder.filename()).rfind(sb::kPrefix, 0) == 0);
     CHECK(std::filesystem::is_regular_file(r.folder / "Save7_Player.f4se"));
+    CHECK(std::filesystem::is_regular_file(r.folder / "Save6_Player.fos.mm"));
     CHECK(!std::filesystem::exists(r.folder / "Save2_Player.fos"));
     CHECK(std::filesystem::last_write_time(r.folder / "Save7_Player.fos") ==
           std::filesystem::last_write_time(saves / "Save7_Player.fos"));

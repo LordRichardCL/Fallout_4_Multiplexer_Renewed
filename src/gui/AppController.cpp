@@ -1841,9 +1841,10 @@ bool AppController::previewApply(ApplyPreview* preview, QString* message)
         }
         text << QString("Mod manager: %1").arg(fo4mx::installKindName(s.install.config.kind));
         text << QString("Compiled plugins: %1    Output plugins: %2").arg(result.included.size()).arg(result.outputPlugins.size());
-        text << QString("Active after switching: %1 full plugins (limit %2), %3 light")
+        text << QString("Active after switching: %1 full plugins (limit %2), %3%4 light")
                     .arg(d.fullPluginsAfter)
-                    .arg(fo4mx::PostCompilation::kMaxFullPlugins)
+                    .arg(d.fullLimit())
+                    .arg(d.mediumPluginsAfter ? QString("%1 medium, ").arg(d.mediumPluginsAfter) : QString())
                     .arg(d.lightPluginsAfter);
         if (!d.blockers.empty())
             text << "" << "Your load order will not be switched over until this is fixed:" << bullet(d.blockers);

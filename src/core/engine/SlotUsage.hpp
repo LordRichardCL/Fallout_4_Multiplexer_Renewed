@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <string>
 
 namespace fo4mx {
 
@@ -13,6 +14,11 @@ struct SlotUsage {
     static constexpr size_t kFullLimit = 254;
     static constexpr size_t kLightLimit = 4096;
     size_t full = 0, light = 0;
+    size_t medium = 0; // with MediumMasters.dll: up to 256 (kMediumLimit) share the last full slot, FD
+    size_t fullLimit() const { return medium ? kFullLimit - 1 : kFullLimit; }
+    bool overLimit() const { return full > fullLimit() || light > kLightLimit; }
+    // "210 of 254 full plugins and 730 of 4,096 light plugins", with the medium ones when there are any.
+    std::string text() const;
 };
 
 // The load order as the game has it now (active plugins, this app's earlier outputs included).

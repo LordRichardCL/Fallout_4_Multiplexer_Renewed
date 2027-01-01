@@ -1229,6 +1229,86 @@ TEST(dialogue_compiles_in_its_quest_and_topic)
         CHECK(checkLayout(PluginFile::load(f), true).problems.empty());
 }
 
+// A response may name its voice file itself (IOVR): the game then looks for that name only, never for the FormID
+// (read in the decompiled game, 1.10.163). The export copies those files under the responses' new FormIDs and the
+// outputs leave the name out. An override of a plugin that stays keeps its name: its folder does not change.
+TEST(voice_files_named_by_the_response_follow_it)
+{
+    auto root = buildInstall("voicenames");
+    auto data = root / "Game" / "Data";
+    writePlugin(data / "QBase.esm", {"Fallout4.esm"},
+                {record("QUST", 0x01000800, {zs("EDID", "BaseQuest")}), record("DIAL", 0x01000801, {zs("EDID", "BaseTopic")}),
+                 record("INFO", 0x01000802, {zs("NAM1", "Base.")})},
+                ESM);
+    writePlugin(data / "ModV.esp", {"Fallout4.esm", "QBase.esm"},
+                {record("QUST", 0x01000800, {zs("EDID", "BaseQuest")}), record("DIAL", 0x01000801, {zs("EDID", "BaseTopic")}),
+                 record("INFO", 0x01000802, {zs("IOVR", "0000ABCD"), zs("NAM1", "Base, changed.")}),
+                 record("QUST", 0x02000800, {zs("EDID", "VoicedQuest")}), record("DIAL", 0x02000801, {zs("EDID", "VoicedTopic")}),
+                 // Its name is another response's FormID, as renumbering a plugin leaves it.
+                 record("INFO", 0x02000802, {zs("IOVR", "00000803"), zs("NAM1", "One.")}),
+                 record("INFO", 0x02000803, {zs("NAM1", "Two.")}),
+                 record("INFO", 0x02000804, {zs("IOVR", "My_Line"), zs("NAM1", "Three.")}),
+                 record("INFO", 0x02000805, {zs("IOVR", "my_line"), zs("NAM1", "Four.")}),
+                 record("INFO", 0x02000806, {zs("IOVR", "00FFFFFF"), zs("NAM1", "No file.")})});
+    const auto voices = data / "Sound" / "Voice" / "ModV.esp" / "MaleEvenToned";
+    writeFile(voices / "00000802_1.fuz", "never played"); // the game looks for 00000803_1 for this response
+    writeFile(voices / "00000803_1.fuz", "first");
+    writeFile(voices / "00000803_2.fuz", "second");
+    writeFile(voices / "My_Line_1.fuz", "shared");
+    writeFile(data / "Sound" / "Voice" / "QBase.esm" / "MaleEvenToned" / "0000ABCD_1.fuz", "base");
+    writeFile(root / "plugins.txt", "*QBase.esm\n*ModA.esp\n*ModB.esp\n*ModC.esp\n*ModV.esp\n");
+    auto cfg = configFor(root);
+    cfg.analysis.excludedPlugins = {"QBase.esm"};
+    Pipeline p(cfg);
+    p.scan();
+    p.analyse();
+    CHECK_EQ(p.session().findPlugin("ModV.esp")->eligibility, Eligibility::Eligible);
+    CHECK(p.compile());
+    CHECK_EQ(p.validation()->errors, uint64_t(0));
+    size_t told = 0;
+    for (const auto& i : p.compiledOutput()->issues)
+        told += i.category == "Voice File Names" && i.message.find("ModV.esp: 4 dialogue lines") == 0;
+    CHECK_EQ(told, size_t(1));
+    const auto result = p.exportOutputs();
+    CHECK_EQ(p.validation()->errors, uint64_t(0)); // the written files hold what was planned
+    OutputSet out(result.pluginFiles);
+    auto line = [&](const std::string& said) -> const OutputSet::Rec* {
+        for (const auto& r : out.records)
+            if (const auto* t = r.record.find(Signature("NAM1")); t && text(t) == said && r.record.signature() == Signature("INFO"))
+                return &r;
+        return nullptr;
+    };
+    auto plays = [&](const std::string& said, int response) -> std::string { // what the game finds for it
+        const auto* r = line(said);
+        if (!r)
+            return "no record";
+        const auto [plugin, id] = out.identity(*r);
+        char name[32];
+        std::snprintf(name, sizeof(name), "%08x", id);
+        const auto* own = r->record.find(Signature("IOVR"));
+        const auto file = "sound/voice/" + toLower(plugin) + "/maleeventoned/" + (own ? toLower(text(own)) : std::string(name)) +
+                          "_" + std::to_string(response) + ".fuz";
+        for (const auto& f : {result.directory / file, data / "Sound" / "Voice" / plugin / "MaleEvenToned" /
+                                                           ((own ? text(own) : std::string(name)) + "_" + std::to_string(response) + ".fuz")})
+            if (std::ifstream in{f, std::ios::binary})
+                return std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+        return "silent";
+    };
+    CHECK_EQ(plays("One.", 1), std::string("first"));
+    CHECK_EQ(plays("One.", 2), std::string("second"));
+    CHECK_EQ(plays("Two.", 1), std::string("first")); // its FormID's file, which the first one names too
+    CHECK_EQ(plays("Three.", 1), std::string("shared"));
+    CHECK_EQ(plays("Four.", 1), std::string("shared"));
+    CHECK_EQ(plays("No file.", 1), std::string("silent"));
+    CHECK_EQ(plays("Base, changed.", 1), std::string("base")); // an override of QBase.esm, which stays
+    CHECK(line("Base, changed.")->record.find(Signature("IOVR")) != nullptr);
+    CHECK_EQ(result.voiceFiles, size_t(6));
+    // The copies are followed like any other: an updated recording asks for an Update Build.
+    CHECK(Pipeline(cfg).checkForChanges().status == BuildStatus::UpToDate);
+    writeFile(voices / "My_Line_1.fuz", "recorded again");
+    CHECK(Pipeline(cfg).checkForChanges().status == BuildStatus::RequiresRebuild);
+}
+
 // A topic's TIFC counts the responses written under it in each plugin. The sources count all three
 // of their responses; the output writes only the two new ones (the base responses are unchanged), so
 // the copied TIFC is wrong for the output; the plan sets it, so

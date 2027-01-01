@@ -40,6 +40,7 @@ struct ExportResult {
     std::vector<std::filesystem::path> archiveLoaderFiles; // the F4SE archive loader and its list, when used
     std::vector<std::filesystem::path> seqFiles;       // seq\<output>.seq for start-game-enabled quests
     // Voice files of compiled new responses, copied as sound\voice\<output>\<voice type>\<new FormID>_<n>.*
+    // (found by the response's FormID, or by the name it gives its file: FieldModel's voiceFileOverride)
     // (Multiplexer_Voices.tsv lists them; copies a later build no longer needs are removed).
     size_t voiceFiles = 0;
     size_t voiceFilesUnchanged = 0;

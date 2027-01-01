@@ -413,11 +413,13 @@ void DashboardPage::fillAttention(bool have)
         const QString after = meta("slots_full_after");
         const int fullNow = meta("slots_full_now").toInt();
         const int fullAfter = after.toInt();
-        if (!after.isEmpty() && fullAfter > 254)
+        const int limitNow = fullLimit("slots_medium_now"), limitAfter = fullLimit("slots_medium_after");
+        if (!after.isEmpty() && fullAfter > limitAfter)
             add("warning", theme::kRed, QString("Still %1 full plugins after the build").arg(fullAfter),
-                "The game loads at most 254. See what keeps plugins in the load order.", "Holding Back", "Plugins");
-        else if (after.isEmpty() && fullNow > 254)
-            add("warning", theme::kRed, QString("%1 full plugins: over the game's 254").arg(fullNow),
+                QString("The game loads at most %1. See what keeps plugins in the load order.").arg(limitAfter),
+                "Holding Back", "Plugins");
+        else if (after.isEmpty() && fullNow > limitNow)
+            add("warning", theme::kRed, QString("%1 full plugins: over the game's %2").arg(fullNow).arg(limitNow),
                 "Compile to free slots; the game cannot load this load order as it is.", "Compile", "Compilation");
     }
     const int missing = scalar("SELECT COUNT(*) FROM Plugins WHERE active = 1 AND status = 'Missing Masters'").toInt();
@@ -589,7 +591,7 @@ void DashboardPage::refresh()
                             : QString("Load order compiler for Fallout 4 (Old Gen 1.10.163; Next Gen experimental)"));
     subtitle_->setToolTip(game);
 
-    qint64 esm = 0, esp = 0, esl = 0, total = 0;
+    qint64 esm = 0, esp = 0, esl = 0, medium = 0, total = 0;
     QMap<QString, qint64> eligibility;
     if (have) {
         QSqlQuery q(db);
@@ -602,6 +604,8 @@ void DashboardPage::refresh()
                 esm += n;
             else if (t == "ESP")
                 esp += n;
+            else if (t.startsWith("Medium"))
+                medium += n;
             else
                 esl += n;
         }
@@ -674,18 +678,26 @@ void DashboardPage::refresh()
         // Plugin slots: the game loads at most 254 full plugins; light ones have 4,096 of their own.
         const QString fullNow = meta("slots_full_now"), fullAfter = meta("slots_full_after");
         const QString lightNow = meta("slots_light_now"), lightAfter = meta("slots_light_after");
+        const int mediumNow = meta("slots_medium_now").toInt();
+        const QString mediumNote =
+            mediumNow ? QString("\n\nMedium plugins (MediumMasters.dll): %1 of 256 now. Together they take one full "
+                                "slot, which leaves 253.")
+                            .arg(mediumNow)
+                      : QString();
         if (fullNow.isEmpty())
             tiles_["slots"]->setValue("—", "plugin slots · after Scan");
         else if (fullAfter.isEmpty())
-            tiles_["slots"]->setValue(QString("%1 / 254").arg(fullNow), "plugin slots used now");
+            tiles_["slots"]->setValue(QString("%1 / %2").arg(fullNow).arg(fullLimit("slots_medium_now")),
+                                      "plugin slots used now");
         else
-            tiles_["slots"]->setValue(QString("%1 / 254").arg(fullAfter),
+            tiles_["slots"]->setValue(QString("%1 / %2").arg(fullAfter).arg(fullLimit("slots_medium_after")),
                                       QString("plugin slots after the build · now %1").arg(fullNow));
         tiles_["slots"]->setToolTip(QString("Fallout 4 loads at most 254 full plugins, and 4,096 light (ESL) plugins "
                                             "besides. Compiling frees the slots of the plugins it compiles; the "
                                             "outputs take a few.\n\nLight plugins: %1 of 4,096 now%2.")
                                         .arg(lightNow.isEmpty() ? QString("—") : n(lightNow),
-                                             lightAfter.isEmpty() ? QString() : ", " + n(lightAfter) + " after the build"));
+                                             lightAfter.isEmpty() ? QString() : ", " + n(lightAfter) + " after the build") +
+                                    mediumNote);
     }
     tiles_["conflicts"]->setValue(n(conflicts),
                                   conflicts.isEmpty() ? QString("conflicts · after Analyse")
@@ -709,7 +721,8 @@ void DashboardPage::refresh()
                                {"Not merged", meta("conflicts_type4").toDouble(), theme::kYellow},
                                {"Hard", meta("conflicts_type3").toDouble(), theme::kRed}});
     totals_->setText(have ? QString("ESM %1 · ESP %2 · ESL %3 · %4 archives · %5 loose files")
-                                .arg(formatCount(esm), formatCount(esp), formatCount(esl),
+                                .arg(formatCount(esm), formatCount(esp),
+                                     formatCount(esl) + (medium ? " · Medium " + formatCount(medium) : QString()),
                                      n(meta("archive_count")), n(meta("loose_file_count")))
                           : QString());
 

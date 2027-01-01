@@ -68,6 +68,11 @@ size_t leveledListSlots(const Field& f);
 // Into the order the game puts them in: by level, entries of one level as they were.
 void sortLeveledList(Field& f);
 
+// The voice file name a response (INFO) gives itself (IOVR, xEdit's "Filename Override"), lowercase: the game then
+// plays sound\voice\<its plugin>\<voice type>\<name>_<response number> and never looks for the response's FormID
+// (read in the decompiled game, 1.10.163: TESTopicInfo::GetOverrideFilename). Empty when it gives none.
+std::string voiceFileOverride(const FieldSet& response);
+
 // Human readable value, using `label` to describe referenced forms.
 std::string describeField(const Field* f, const std::function<std::string(FormKey)>& label, size_t maxLength = 240);
 

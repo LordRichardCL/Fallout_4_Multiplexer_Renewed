@@ -23,6 +23,9 @@ const std::vector<std::pair<const char*, const char*>> kTerms = {
                         "plugin) is a light plugin, which does not take one of the game's 254 full plugin slots."},
     {"Light plugin (ESL flag)", "A plugin that shares one load order slot with up to 4,096 others. It can hold at most "
                                 "4,096 new records."},
+    {"Medium plugin", "With the optional mod Medium Masters (MediumMasters.dll, Fallout 4 1.10.163 only), a plugin with up "
+                      "to 65,535 new records that shares one load order slot with up to 255 others. Without the mod it "
+                      "is an ordinary full plugin."},
     {"Record", "One thing in a plugin: a weapon, an NPC, a quest, a cell, a keyword..."},
     {"FormID", "A record's ID number. Saves remember records by FormID, which is why compiled records keep theirs "
                "from build to build."},

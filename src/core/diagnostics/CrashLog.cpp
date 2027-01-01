@@ -118,7 +118,8 @@ std::string formTypeName(const std::string& number)
 } // namespace
 
 CrashReport translateCrashLog(std::string_view text, const std::vector<FormMapping>& formMap,
-                              const std::set<std::string>& outputsIn, const std::set<std::string>& redirectedIn)
+                              const std::set<std::string>& outputsIn, const std::set<std::string>& redirectedIn,
+                              const std::vector<std::string>& medium)
 {
     CrashReport r;
     std::set<std::string> outputs, redirected;
@@ -316,6 +317,11 @@ CrashReport translateCrashLog(std::string_view text, const std::vector<FormMappi
             ref.objectId = id & 0xFFF;
             if (auto it = light.find(slot); it != light.end())
                 ref.plugin = it->second;
+        } else if (top == 0xFD && !medium.empty() && !full.count(top)) {
+            const uint32_t slot = (id >> 16) & 0xFF;
+            ref.objectId = id & 0xFFFF;
+            if (slot < medium.size())
+                ref.plugin = medium[slot];
         } else if (top == 0xFF) {
             ref.plugin = "(created in game)";
             ref.objectId = id & 0xFFFFFF;

@@ -132,12 +132,15 @@ Plan plan(const fs::path& folder, const fs::path& root, size_t count)
     for (const auto& [time, save] : saves) {
         p.files.push_back(save);
         p.bytes += fs::file_size(save, ec);
-        auto cosave = save;
+        // What belongs to it: F4SE's co-save, and the list of its medium plugins (MediumMasters.dll).
+        auto cosave = save, medium = save;
         cosave.replace_extension(".f4se");
-        if (fs::is_regular_file(cosave, ec)) {
-            p.files.push_back(cosave);
-            p.bytes += fs::file_size(cosave, ec);
-        }
+        medium += ".mm";
+        for (const auto& beside : {cosave, medium})
+            if (fs::is_regular_file(beside, ec)) {
+                p.files.push_back(beside);
+                p.bytes += fs::file_size(beside, ec);
+            }
     }
     p.saves = saves.size();
     if (const auto existing = backups(root); !existing.empty() && !p.files.empty() &&

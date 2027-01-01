@@ -302,7 +302,8 @@ PluginsPage::SummaryCard PluginsPage::makeSummaryCard(const QString& title, cons
         for (auto [name, slot] : {std::pair<const char*, QLabel**>{"ESL", &c.esl},
                                   {"ESL-flagged ESP", &c.eslFlaggedEsp},
                                   {"ESP", &c.esp},
-                                  {"ESM", &c.esm}}) {
+                                  {"ESM", &c.esm},
+                                  {"Medium", &c.medium}}) {
             auto* n = new QLabel(name);
             n->setObjectName("CardHint");
             *slot = new QLabel(QStringLiteral("—"));
@@ -310,6 +311,11 @@ PluginsPage::SummaryCard PluginsPage::makeSummaryCard(const QString& title, cons
             (*slot)->setStyleSheet("font-weight: 600;");
             grid->addWidget(n, row, 0);
             grid->addWidget(*slot, row, 1);
+            if (slot == &c.medium) {
+                c.mediumName = n;
+                n->hide();
+                (*slot)->hide();
+            }
             ++row;
         }
         outer->addSpacing(12);
@@ -354,6 +360,9 @@ void PluginsPage::updateSummary()
         card->eslFlaggedEsp->setText(n(counts->eslFlaggedEsp));
         card->esp->setText(n(counts->esp));
         card->esm->setText(n(counts->esm));
+        card->medium->setText(n(counts->medium));
+        card->medium->setVisible(counts->medium != 0);
+        card->mediumName->setVisible(counts->medium != 0);
         card->esm->setToolTip(counts->eslFlaggedEsm
                                   ? QString("including %1 ESM files with the ESL flag").arg(counts->eslFlaggedEsm)
                                   : QString());
@@ -425,9 +434,9 @@ void PluginsPage::reload()
         QString where = "name LIKE ?";
         binds << like;
         if (chip == "ESM")
-            where += " AND type = 'ESM'";
+            where += " AND type IN ('ESM', 'Medium ESM')";
         else if (chip == "ESP")
-            where += " AND type = 'ESP'";
+            where += " AND type IN ('ESP', 'Medium ESP')";
         else if (chip == "ESL")
             where += " AND type IN ('ESL', 'ESL Flagged ESP', 'ESL Flagged ESM')";
         else if (chip == "Conflicting")

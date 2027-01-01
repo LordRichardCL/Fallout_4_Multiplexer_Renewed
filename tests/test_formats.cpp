@@ -1825,6 +1825,50 @@ TEST(papyrus_log_uses_the_load_order_the_game_had)
 }
 
 
+// Medium plugins (MediumMasters.dll): F4SE's and the crash logger's lists do not number them; the DLL's own log, in
+// the same folder, does ("medium 00: Name.esp (form IDs FD000001-FD00FFFF)").
+TEST(logs_name_medium_plugins)
+{
+    const auto dir = std::filesystem::temp_directory_path() / "fo4mx_test_log_medium";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    auto write = [&](const char* name, const std::string& text) { std::ofstream(dir / name, std::ios::binary) << text; };
+    write("f4se.log", "Saving plugin list:\n\t[0]\tFallout4.esm\n\t[1]\tDummy_Plugin_01.esp\nSaving key input event\n");
+    diagnostics::RuntimeLoadOrder scanned;
+    scanned.full = {"Fallout4.esm", "Old.esp"};
+    scanned.medium = {"Scanned.esp"};
+    std::string source;
+    auto lo = diagnostics::loadOrderForLog(dir / "Papyrus.0.log", dir / "f4se.log", scanned, source);
+    CHECK(lo.full.size() == 2 && lo.medium == std::vector<std::string>{"Scanned.esp"}); // no log of the DLL's
+    const std::string list = "MediumMasters 1.0.0\r\n[12:00:01] medium 00: A (big): mod.esp (form IDs FD000001-FD00FFFF)\r\n"
+                             "medium 01: Second.esm (form IDs FD010001-FD01FFFF)\r\nmedium flag set\r\n";
+    write("MediumMasters.log", list);
+    lo = diagnostics::loadOrderForLog(dir / "Papyrus.0.log", dir / "f4se.log", scanned, source);
+    CHECK_EQ(lo.medium.size(), size_t(2));
+    CHECK_EQ(lo.resolve(0xFD00A802).first, std::string("A (big): mod.esp"));
+    CHECK_EQ(lo.resolve(0xFD01A802).first, std::string("Second.esm"));
+    CHECK_EQ(lo.resolve(0xFD01A802).second, 0xA802u);
+    CHECK(lo.resolve(0xFD02A802).first.empty());
+    // A list from before the DLL was removed: the plugin has a full slot again.
+    write("f4se.log", "Saving plugin list:\n\t[0]\tFallout4.esm\n\t[1]\tSecond.esm\nSaving key input event\n");
+    CHECK(diagnostics::loadOrderForLog(dir / "Papyrus.0.log", dir / "f4se.log", scanned, source).medium.empty());
+    CHECK(diagnostics::mediumPluginsIn("medium 0G: X.esp (form IDs FD\nmedium 00 (form IDs FD\nmedium ").empty());
+
+    const std::string crash = "Fallout 4 v1.10.163\nBuffout 4 v1.28.6\n\nUnhandled exception \"EXCEPTION_ACCESS_VIOLATION\" at "
+                              "0x7FF677C7FD33\nREGISTERS:\n\tRAX 0x26F1F5D8E00 (TESObjectWEAP*)\n\t\tFormID: 0xFD01A802\n\nPLUGINS:\n"
+                              "\t[00]     Fallout4.esm\n\t[01]     Dummy_Plugin_01.esp\n";
+    const auto r = diagnostics::translateCrashLog(crash, {}, {}, {}, diagnostics::mediumPluginsBeside(dir / "Crash-1.log"));
+    CHECK_EQ(r.refs.size(), size_t(1));
+    if (!r.refs.empty()) {
+        CHECK_EQ(r.refs[0].plugin, std::string("Second.esm"));
+        CHECK_EQ(r.refs[0].objectId, 0xA802u);
+    }
+    // Without the DLL, FD is a full slot like the others.
+    const auto full = diagnostics::translateCrashLog(crash + "\t[FD]     Full253.esp\n", {}, {}, {}, {"A.esp", "B.esp"});
+    CHECK(full.refs.size() == 1 && full.refs[0].plugin == "Full253.esp" && full.refs[0].objectId == 0x01A802u);
+    std::filesystem::remove_all(dir);
+}
+
 // A save made with an earlier build than the one the game loads now: saved before its outputs were written,
 // or naming an output it has not. Warned about: its FormIDs may now name other records.
 TEST(save_check_warns_about_a_save_from_an_earlier_build)

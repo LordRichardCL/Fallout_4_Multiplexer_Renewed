@@ -30,6 +30,8 @@ struct PluginHeader {
 
     bool isMasterFlagged() const { return (record.flags & RecordFlags::Master) != 0; }
     bool isLightFlagged() const { return (record.flags & RecordFlags::Light) != 0; }
+    // The flag alone: whether the game loads the plugin as medium is PluginInfo::medium.
+    bool isMediumFlagged() const { return (record.flags & (RecordFlags::Light | RecordFlags::Medium)) == RecordFlags::Medium; }
     bool isLocalized() const { return (record.flags & RecordFlags::Localized) != 0; }
 
     static PluginHeader fromRecord(const Record& rec);

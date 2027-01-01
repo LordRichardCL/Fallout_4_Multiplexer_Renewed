@@ -44,8 +44,9 @@ set(FO4MX_CACHE_PLUGINS engine/PluginScanner.cpp engine/PluginScanner.hpp)
 set(FO4MX_CACHE_PLUGINS_BOUNDARIES
     # BuildCache.hpp names the other components' types to serialise them; the index uses none of them.
     engine/ConflictEngine.hpp engine/FieldModel.hpp
-    # PluginScanner.cpp: which file a redirected plugin is read from (in the key), not how it is read.
-    engine/Redirection.hpp)
+    # PluginScanner.cpp: which file a redirected plugin is read from (in the key), not how it is read; and how many
+    # slots the load order takes, with medium plugins counted as the game does.
+    engine/Redirection.hpp engine/SlotUsage.hpp engine/MediumPlugins.hpp)
 
 # References of each winning record (DependencyEngine: normalise, split fields, collect references).
 set(FO4MX_CACHE_EDGES

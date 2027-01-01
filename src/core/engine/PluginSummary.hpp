@@ -17,6 +17,7 @@ struct PluginTypeCounts {
     size_t esp = 0;
     size_t esm = 0;           // includes eslFlaggedEsm
     size_t eslFlaggedEsm = 0; // ESM files with the ESL flag (part of esm)
+    size_t medium = 0;        // ESP and ESM files the game loads as medium (MediumMasters.dll); not in esp or esm
     size_t other = 0;         // a type name this summary does not know (should stay 0)
 
     void add(std::string_view typeName);

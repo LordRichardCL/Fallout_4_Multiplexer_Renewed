@@ -101,6 +101,7 @@ add_library(fo4mx_core STATIC
     engine/CopiedFiles.cpp
     engine/DiskSpace.cpp
     engine/SlotUsage.cpp
+    engine/MediumPlugins.cpp
     diagnostics/CrashLog.cpp
     diagnostics/GameFunctions.cpp
     ${CMAKE_CURRENT_BINARY_DIR}/generated/GameFunctionsData.cpp

@@ -68,9 +68,11 @@ struct CrashReport {
     std::string saveName;                       // the save named on the stack, when one is
 };
 
-// `outputs`: the build's output plugin names (lowercase or not); `redirected`: its redirected copies.
+// `outputs`: the build's output plugin names (lowercase or not); `redirected`: its redirected copies; `medium`: the
+// medium plugins in order (mediumPluginsBeside the log), which the log's own list does not number.
 CrashReport translateCrashLog(std::string_view text, const std::vector<FormMapping>& formMap,
-                              const std::set<std::string>& outputs, const std::set<std::string>& redirected);
+                              const std::set<std::string>& outputs, const std::set<std::string>& redirected,
+                              const std::vector<std::string>& medium = {});
 std::string formatCrashReport(const CrashReport& report);
 
 // The newest Crash-*.log in `folder` (default: Documents\My Games\Fallout4\F4SE).

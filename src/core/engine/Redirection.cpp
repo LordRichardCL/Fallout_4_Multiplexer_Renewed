@@ -1,6 +1,7 @@
 #include "engine/Redirection.hpp"
 
 #include "engine/FieldModel.hpp"
+#include "engine/MediumPlugins.hpp"
 #include "engine/Normalizer.hpp"
 #include "engine/PrevisCheck.hpp"
 #include "esp/PluginFile.hpp"
@@ -286,7 +287,8 @@ void build(Session& session, const CompiledOutput& out, RedirectedPlugin& rp,
         for (const auto& k : order)
             if (k.origin == q && k.objectId >= nextUnused)
                 nextUnused = k.objectId + 1;
-        const uint32_t maxObject = qp.isLight() ? 0xFFFu : 0xFFFFFFu;
+        // The copy keeps the plugin's flags, the medium one among them.
+        const uint32_t maxObject = qp.isLight() ? 0xFFFu : qp.header.isMediumFlagged() ? kMediumMaxObjectId : 0xFFFFFFu;
         auto express = [&](FormKey k, uint32_t& raw) {
             bool ok = true;
             const size_t before = rp.translated;

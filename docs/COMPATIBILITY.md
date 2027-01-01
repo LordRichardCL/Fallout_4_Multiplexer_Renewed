@@ -28,6 +28,7 @@ What has been confirmed, and how. **Fallout 4 Multiplexer Renewed is alpha softw
 | Light outputs | Experimental | |
 | Placeholders for unused masters | Experimental | |
 | Master Redirection | Experimental | Mod Organizer 2 only |
+| Medium plugins (Medium Masters, `MediumMasters.dll` beta 13, Fallout 4 1.10.163) | Tested | Automated tests; the rules were read in the DLL and its xEdit script. Counted, numbered and compiled as sources; the app's outputs are never medium. Not yet tried in game with it |
 | F4SE archive loader | Build verified | 22 Nov 2026: 421 of 421 archives loaded in game (Diagnostic Recorder) |
 | LOD billboards moved with their records | Experimental | |
 | Test Steps, Last Session Summary, Crash Search, Build History, settings profiles | Tested | Automated tests; they read logs and settings. Crash Search tells you what to switch off and changes nothing itself |

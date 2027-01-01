@@ -17,6 +17,7 @@ inline constexpr uint32_t Deleted = 0x00000020;
 inline constexpr uint32_t Localized = 0x00000080;
 inline constexpr uint32_t Light = 0x00000200;
 inline constexpr uint32_t Persistent = 0x00000400;
+inline constexpr uint32_t Medium = 0x00000400; // on a plugin's header: MediumMasters.dll (engine/MediumPlugins.hpp)
 inline constexpr uint32_t Ignored = 0x00001000;
 inline constexpr uint32_t Compressed = 0x00040000;
 } // namespace RecordFlags

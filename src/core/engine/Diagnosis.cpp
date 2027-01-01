@@ -1,5 +1,7 @@
 #include "engine/Diagnosis.hpp"
 
+#include "engine/MediumPlugins.hpp"
+
 #include "util/Text.hpp"
 
 namespace fo4mx::diagnosis {
@@ -20,8 +22,9 @@ std::string missingReference(const Session& session, PluginIndex source, FormKey
     const std::string src = source < session.plugins.size() ? session.plugins[source].name : std::string("The plugin");
 
     if (!target.valid()) {
-        if (masterIndexOf(raw) >= 0xFE)
-            return "A load-order FormID (" + formatFormId(raw) + ", FE/FF prefix) was saved into " + src +
+        if (masterIndexOf(raw) >= 0xFE || (session.medium.works && masterIndexOf(raw) == 0xFD))
+            return "A load-order FormID (" + formatFormId(raw) +
+                   (masterIndexOf(raw) == 0xFD ? ", FD" : ", FE/FF") + " prefix) was saved into " + src +
                    ". Those only exist while the game runs; a script, console command or tool wrote it into the file. "
                    "The game cannot resolve it, so it reads as none.";
         return src + " uses a FormID from a plugin that is not one of its masters. Usually the reference was added in "
@@ -42,6 +45,12 @@ std::string missingReference(const Session& session, PluginIndex source, FormKey
                " (light plugins only use 800-FFF). The reference was made against an older version of " + to.name +
                ", before it was compacted and ESL-flagged. Use a version of " + src + " made for your version of " +
                to.name + ".";
+    if (to.medium && target.objectId > kMediumMaxObjectId)
+        return to.name + " is a medium plugin (MediumMasters.dll), so it cannot contain object " + id +
+               " (medium plugins only use 1-FFFF). The reference was made before its records were renumbered for the "
+               "medium flag" + (target.origin == source ? std::string() : ", while " + src + " was not loaded in xEdit") +
+               ". The game reads it as none or as another record: run the mod's FO4Edit script again from a copy of the "
+               "plugin as it was, with every plugin that depends on it loaded.";
     if (target.origin == source)
         return src + " refers to its own record " + id + ", which it no longer contains. Usually the record was deleted "
                      "or renumbered (for example by ESL compaction) in an update and this reference was left behind. "

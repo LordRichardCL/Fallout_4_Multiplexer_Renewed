@@ -175,19 +175,27 @@ void readVmad(const std::vector<uint8_t>& b, std::vector<std::string>& scripts, 
 struct RuntimeNumbers {
     std::unordered_map<std::string, uint32_t> full;  // lower-case name -> index
     std::unordered_map<std::string, uint32_t> light; // lower-case name -> slot
+    std::unordered_map<std::string, uint32_t> medium; // lower-case name -> index after FD
     explicit RuntimeNumbers(const RuntimeLoadOrder& lo)
     {
         for (uint32_t i = 0; i < lo.full.size(); ++i)
             full.emplace(lower(lo.full[i]), i);
         for (uint32_t i = 0; i < lo.light.size(); ++i)
             light.emplace(lower(lo.light[i]), i);
+        for (uint32_t i = 0; i < lo.medium.size(); ++i)
+            medium.emplace(lower(lo.medium[i]), i);
     }
-    bool has(const std::string& plugin) const { return full.count(lower(plugin)) || light.count(lower(plugin)); }
+    bool has(const std::string& plugin) const
+    {
+        return full.count(lower(plugin)) || light.count(lower(plugin)) || medium.count(lower(plugin));
+    }
     uint32_t id(const std::string& plugin, uint32_t local) const
     {
         const auto key = lower(plugin);
         if (auto f = full.find(key); f != full.end())
             return (f->second << 24) | (local & 0xFFFFFF);
+        if (auto m = medium.find(key); m != medium.end())
+            return 0xFD000000u | (m->second << 16) | (local & 0xFFFF);
         if (auto l = light.find(key); l != light.end())
             return 0xFE000000u | (l->second << 12) | (local & 0xFFF);
         return 0;
@@ -1092,6 +1100,19 @@ std::vector<std::string> archivesOpened(std::string_view log)
     return out;
 }
 
+void addMediumPlugins(RuntimeLoadOrder& lo, const std::filesystem::path& f4seLog, std::vector<std::string> fallback)
+{
+    lo.medium = mediumPluginsBeside(f4seLog);
+    if (lo.medium.empty())
+        lo.medium = std::move(fallback);
+    // One of them with a full slot: the list is from before the DLL was removed.
+    std::set<std::string> full;
+    for (const auto& name : lo.full)
+        full.insert(lower(name));
+    if (std::any_of(lo.medium.begin(), lo.medium.end(), [&](const std::string& n) { return full.count(lower(n)) != 0; }))
+        lo.medium.clear();
+}
+
 RuntimeLoadOrder loadOrderForLog(const std::filesystem::path& log, const std::filesystem::path& f4seLog,
                                  RuntimeLoadOrder fallback, std::string& source)
 {
@@ -1104,6 +1125,7 @@ RuntimeLoadOrder loadOrderForLog(const std::filesystem::path& log, const std::fi
         const std::string text((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
         auto lo = loadOrderFromF4seLog(text);
         if (!lo.full.empty()) {
+            addMediumPlugins(lo, f4seLog, fallback.medium);
             source = "the load order the game had (" + pathToUtf8(f4seLog) + ")";
             return lo;
         }

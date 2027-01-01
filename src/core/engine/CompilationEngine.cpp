@@ -3082,6 +3082,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     }
 
     // ---- Materialise records -------------------------------------------------
+    std::map<PluginIndex, size_t> ownVoiceNames; // responses written without the voice file name they gave
     for (auto& op : out.outputs) {
         op.header = PluginHeader{};
         op.header.record.signature = sig::TES4;
@@ -3193,6 +3194,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                     }
                 }
             }
+            // A response that names its voice file itself (IOVR): the game looks for that name in the folder of the
+            // plugin that defines the response, now this output. The export copies the file there under the
+            // response's new FormID, where the game looks when there is no name; kept, two mods' names could meet.
+            if (e.isNew && e.sig == Signature("INFO") && !voiceFileOverride(e.fields).empty()) {
+                std::erase_if(rec.subrecords, [](const Subrecord& sr) { return sr.signature == Signature("IOVR"); });
+                ++ownVoiceNames[e.key.origin];
+            }
             // A worldspace's OFST is a table of positions in the plugin file it was saved in: copied into an
             // output it would point at the wrong bytes. Written as zeros, as Bethesda's DLC and Creation Club
             // plugins write it in their overrides (no offsets: the game finds the cells itself).
@@ -3275,6 +3283,12 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             op.seqFormIds.push_back(op.built[k].header.formId);
         }
     }
+    for (const auto& [plugin, lines] : ownVoiceNames)
+        addIssue(Severity::Info, "Voice File Names",
+                 session.pluginName(plugin) + ": " + std::to_string(lines) + " dialogue line" + (lines == 1 ? " names its" : "s name their") +
+                     " voice file directly (IOVR) instead of by FormID. The export copies those files under the lines' new "
+                     "FormIDs and leaves the names out, so the game finds them",
+                 FormKey{}, session.pluginName(plugin));
 
     // ---- Previs numbering (P2b) ------------------------------------------------
     // Every cell written to an output wins in game (outputs load last), so its previs file is read in the

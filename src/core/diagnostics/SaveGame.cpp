@@ -109,7 +109,9 @@ SaveGameInfo parseSaveGame(const std::vector<uint8_t>& bytes)
     return s;
 }
 
-SaveGameInfo readSaveGame(const fs::path& file)
+namespace {
+
+SaveGameInfo readSaveFile(const fs::path& file)
 {
     std::ifstream in(file, std::ios::binary);
     if (!in)
@@ -128,6 +130,18 @@ SaveGameInfo readSaveGame(const fs::path& file)
     std::ifstream all(file, std::ios::binary);
     std::vector<uint8_t> whole((std::istreambuf_iterator<char>(all)), std::istreambuf_iterator<char>());
     return parseSaveGame(whole);
+}
+
+} // namespace
+
+SaveGameInfo readSaveGame(const fs::path& file)
+{
+    auto info = readSaveFile(file);
+    auto medium = file;
+    medium += ".mm";
+    std::error_code ec;
+    info.mediumPlugins = fs::is_regular_file(medium, ec);
+    return info;
 }
 
 SaveCheck checkSave(const SaveGameInfo& save, const SaveCheckInput& in)
@@ -206,7 +220,7 @@ std::string formatSaveCheck(const SaveGameInfo& s, const SaveCheck& c, bool next
     std::string o = s.player + ", level " + std::to_string(s.level) + ", " + s.location + " (save " +
                     std::to_string(s.saveNumber) + ", played " + s.playTime + ", game " + s.gameVersion + ")\n" +
                     std::to_string(s.plugins.size()) + " full and " + std::to_string(s.lightPlugins.size()) +
-                    " light plugins in the save" +
+                    " light plugins in the save" + (s.mediumPlugins ? " (its medium plugins counted as light)" : "") +
                     (c.outputsInSave.empty() ? std::string(", none of them a Multiplexer output")
                                              : ", " + std::to_string(c.outputsInSave.size()) + " of them outputs") +
                     ".\nCompared with " + (nextBuild ? "the load order after the next build" : "the load order now") +

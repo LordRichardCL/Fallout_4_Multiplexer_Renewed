@@ -257,6 +257,10 @@ Post-export, every written plugin is re-read: the master list must match the pla
 
 Every source of every path is recorded, so the Asset Conflict Viewer shows the winner, the reason and every alternative.
 
+## Medium plugins
+
+`markMediumPlugins` (`engine/MediumPlugins.hpp`, called by `PluginScanner` once the load order is known) finds `MediumMasters.dll` in the virtual Data folder and sets `PluginInfo::medium` for the plugins it makes medium: header flags `& 0x600 == 0x400`, not an `.esl`, next object ID up to `010000`, the first 256, on game 1.10.163. Everything else treats `medium` as a third size: `SlotUsage` (253 full plugins beside them), `Session::loadOrderFormId` (`FDxxyyyy`), `RuntimeLoadOrder` for logs (the DLL's own `MediumMasters.log` first, since F4SE's list does not have them), and the plugin kinds *Medium ESP* and *Medium ESM*. Plugins with the flag that load as full ones are in `Session::mediumAsFull` with the reason. Without the DLL none of this applies. The outputs never have the flag.
+
 ## Filename references
 
 ```text

@@ -45,6 +45,8 @@ private:
         QLabel* eslFlaggedEsp = nullptr;
         QLabel* esp = nullptr;
         QLabel* esm = nullptr;
+        QLabel* mediumName = nullptr; // shown only when there are medium plugins (MediumMasters.dll)
+        QLabel* medium = nullptr;
     };
     SummaryCard makeSummaryCard(const QString& title, const QString& chip, const QColor& accent, bool breakdown);
     void updateSummary();

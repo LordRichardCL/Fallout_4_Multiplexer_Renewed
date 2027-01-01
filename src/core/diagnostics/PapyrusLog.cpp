@@ -9,6 +9,7 @@
 #include <cctype>
 #include <cstdio>
 #include <fstream>
+#include <iterator>
 #include <map>
 
 namespace fo4mx::diagnostics {
@@ -22,7 +23,45 @@ std::pair<std::string, uint32_t> RuntimeLoadOrder::resolve(uint32_t id) const
         const uint32_t slot = (id >> 12) & 0xFFF;
         return {slot < light.size() ? light[slot] : std::string(), id & 0xFFF};
     }
+    if (top == 0xFD && !medium.empty()) {
+        const uint32_t slot = (id >> 16) & 0xFF;
+        return {slot < medium.size() ? medium[slot] : std::string(), id & 0xFFFF};
+    }
     return {top < full.size() ? full[top] : std::string(), id & 0xFFFFFF};
+}
+
+std::vector<std::string> mediumPluginsIn(std::string_view log)
+{
+    std::vector<std::string> out;
+    constexpr std::string_view kLine = "medium ", kAfter = " (form IDs FD";
+    for (size_t pos = 0; pos < log.size();) {
+        const size_t end = std::min(log.find('\n', pos), log.size());
+        const std::string_view line = log.substr(pos, end - pos);
+        pos = end + 1;
+        const size_t at = line.find(kLine), after = line.rfind(kAfter);
+        if (at == std::string_view::npos || after == std::string_view::npos || at + kLine.size() + 4 > after ||
+            line.substr(at + kLine.size() + 2, 2) != ": ")
+            continue;
+        const std::string index(line.substr(at + kLine.size(), 2));
+        if (!std::isxdigit(static_cast<unsigned char>(index[0])) || !std::isxdigit(static_cast<unsigned char>(index[1])))
+            continue;
+        const size_t i = std::stoul(index, nullptr, 16);
+        if (i == 0)
+            out.clear(); // a later list replaces an earlier one
+        if (out.size() <= i)
+            out.resize(i + 1);
+        const size_t name = at + kLine.size() + 4;
+        out[i] = std::string(line.substr(name, after - name));
+    }
+    return out;
+}
+
+std::vector<std::string> mediumPluginsBeside(const std::filesystem::path& log)
+{
+    std::ifstream in(log.parent_path() / "MediumMasters.log", std::ios::binary);
+    if (!in)
+        return {};
+    return mediumPluginsIn(std::string((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>()));
 }
 
 namespace {
@@ -478,7 +517,7 @@ RuntimeLoadOrder runtimeLoadOrder(const Session& session)
     RuntimeLoadOrder lo;
     for (auto pi : session.loadOrder) {
         const auto& p = session.plugins[pi];
-        (p.isLight() ? lo.light : lo.full).push_back(p.name);
+        (p.isLight() ? lo.light : p.medium ? lo.medium : lo.full).push_back(p.name);
     }
     return lo;
 }

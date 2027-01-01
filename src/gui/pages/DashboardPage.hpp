@@ -29,6 +29,9 @@ private:
     void fillHero(bool have);
     qint64 pendingChoices();
     void fillAttention(bool have);
+    // The game's limit of full plugins: one less with medium plugins (the count stored under that name), which
+    // share the last full slot.
+    int fullLimit(const QString& mediumCount) { return meta(mediumCount).toInt() > 0 ? 253 : 254; }
     // Scan, after asking what to read (ScanDialog) unless the user said not to ask.
     void requestScan();
 

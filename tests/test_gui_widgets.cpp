@@ -430,6 +430,46 @@ private slots:
         QVERIFY(found);
     }
 
+    // Medium plugins (MediumMasters.dll): their own row and slot limit, and nothing about them without any.
+    void medium_plugins_are_shown_only_when_there_are_any()
+    {
+        auto results = [&](const char* type, const char* medium) {
+            fo4mx::db::Database db(gui::toPath(dbPath()));
+            db.exec("UPDATE Plugins SET type = '" + std::string(type) + "' WHERE name = 'Quest.esp'");
+            db.exec("INSERT OR REPLACE INTO Meta (key, value) VALUES ('slots_full_now', '200'), ('slots_light_now', '3'), "
+                    "('slots_medium_now', '" + std::string(medium) + "')");
+        };
+        auto shown = [&](const char* label) { // labels with that text, not hidden, on the open page
+            int n = 0;
+            for (auto* l : currentPage()->findChildren<QLabel*>())
+                n += l->text() == label && !l->isHidden();
+            return n;
+        };
+        results("Medium ESP", "1");
+        start();
+        window_->resize(1500, 900);
+        window_->showPage("Plugins");
+        window_->findChild<gui::PluginsPage*>()->refresh();
+        QCOMPARE(shown("Medium"), 1); // on the card of the plugins that stay; the one of those that compile has none
+        const QString shots = qEnvironmentVariable("FO4MX_SHOTS");
+        if (!shots.isEmpty())
+            window_->grab().save(shots + "/medium_plugins.png");
+        window_->showPage("Dashboard");
+        QCOMPARE(shown("200 / 253"), 1);
+        if (!shots.isEmpty())
+            window_->grab().save(shots + "/medium_dashboard.png");
+
+        results("ESP", "0");
+        start();
+        window_->showPage("Plugins");
+        window_->findChild<gui::PluginsPage*>()->refresh();
+        QCOMPARE(shown("Medium"), 0);
+        window_->showPage("Dashboard");
+        QCOMPARE(shown("200 / 254"), 1);
+        fo4mx::db::Database db(gui::toPath(dbPath()));
+        db.exec("DELETE FROM Meta WHERE key LIKE 'slots_%'");
+    }
+
     // Reopening the app shows the page that was open, with its search text and the selected row as they were.
     void the_view_is_restored_when_the_app_reopens()
     {

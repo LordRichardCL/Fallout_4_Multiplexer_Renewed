@@ -10,6 +10,7 @@
 #include "util/Log.hpp"
 #include "diagnostics/SaveGame.hpp"
 #include "engine/CacheVersions.hpp"
+#include "engine/MediumPlugins.hpp"
 #include "engine/SlotUsage.hpp"
 
 #include <chrono>
@@ -2806,15 +2807,16 @@ Pipeline::Readiness Pipeline::readiness(const std::filesystem::path& save) const
     // 3. Plugin slots.
     if (const CompiledOutput* c = compiled_ ? &*compiled_ : restored_ ? &restored_->compiled : nullptr) {
         const auto after = slotsAfter(*session_, *c);
-        const std::string counts = std::to_string(after.full) + " of 254 full plugins and " +
-                                   std::to_string(after.light) + " of 4,096 light plugins after switching over";
-        if (after.full > SlotUsage::kFullLimit || after.light > SlotUsage::kLightLimit)
+        const std::string counts = after.text() + " after switching over";
+        if (after.overLimit())
             add(S::Fail, "Plugin slots", counts + ": over the game's limit.");
         else if (after.full > 240)
             add(S::Warn, "Plugin slots", counts + ": close to the limit.");
         else
             add(S::Pass, "Plugin slots", counts + ".");
     }
+    if (const auto text = mediumWarning(*session_); !text.empty())
+        add(S::Warn, "Medium plugins", text);
     // 4. The save to test with.
     if (save.empty())
         add(S::Pass, "Your newest save", "No save found: testing with a new game is what the testing guide asks for.");

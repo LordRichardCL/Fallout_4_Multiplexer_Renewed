@@ -3,7 +3,9 @@
 
 #include "engine/BuildCache.hpp"
 #include "engine/EarlierBuilds.hpp"
+#include "engine/MediumPlugins.hpp"
 #include "engine/ParallelFor.hpp"
+#include "engine/SlotUsage.hpp"
 #include "esp/PluginFile.hpp"
 #include "util/Compression.hpp"
 #include "util/Text.hpp"
@@ -328,7 +330,8 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
 
     // Plugins compiled by the last build are switched back on here only to be read as sources: the game does not
     // load them, so they do not count against its limits.
-    int fullIndex = 0, lightIndex = 0, fullInGame = 0, lightInGame = 0;
+    markMediumPlugins(session);
+    int fullIndex = 0, lightIndex = 0, mediumIndex = 0, fullInGame = 0, lightInGame = 0, mediumInGame = 0;
     for (size_t i = 0; i < session.loadOrder.size(); ++i) {
         auto& p = session.plugins[session.loadOrder[i]];
         p.loadOrder = static_cast<int32_t>(i);
@@ -336,6 +339,9 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
         if (p.isLight()) {
             std::snprintf(buf, sizeof(buf), "FE %03X", lightIndex++);
             lightInGame += p.reactivated ? 0 : 1;
+        } else if (p.medium) {
+            std::snprintf(buf, sizeof(buf), "FD %02X", mediumIndex++);
+            mediumInGame += p.reactivated ? 0 : 1;
         } else {
             std::snprintf(buf, sizeof(buf), "%02X", fullIndex++);
             fullInGame += p.reactivated ? 0 : 1;
@@ -350,8 +356,16 @@ void PluginScanner::discoverPlugins(Session& session, ProgressSink& progress)
                          "loads {} (at most {})",
                          read, kind, read - inGame, inGame, limit);
     };
-    checkLimit("full", fullIndex, fullInGame, 254);
-    checkLimit("light", lightIndex, lightInGame, 4096);
+    SlotUsage inGame;
+    inGame.full = static_cast<size_t>(fullInGame);
+    inGame.medium = static_cast<size_t>(mediumInGame);
+    checkLimit("full", fullIndex, fullInGame, static_cast<int>(inGame.fullLimit()));
+    checkLimit("light", lightIndex, lightInGame, static_cast<int>(SlotUsage::kLightLimit));
+    if (mediumIndex)
+        spdlog::info("{} medium plugins share the last full slot ({}, from {})", mediumInGame, kMediumPluginsDll,
+                     session.medium.source);
+    if (const auto text = mediumWarning(session); !text.empty())
+        spdlog::warn("{}", text);
 
     // Masters.
     for (auto& p : session.plugins) {

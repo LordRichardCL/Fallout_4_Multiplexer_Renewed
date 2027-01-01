@@ -573,9 +573,20 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
         }
     {
         std::map<std::tuple<Signature, std::string, uint32_t>, const FormMapping*> moved; // (type, plugin, id)
-        for (const auto& m : c.mappings)
+        // Responses that name their voice file themselves (IOVR): the game looks for "<name>_<response>" only, never
+        // for the FormID. Several may use one name. The outputs leave the name out (CompilationEngine), so each
+        // gets its own copy under its new FormID.
+        std::map<std::pair<std::string, std::string>, std::vector<const FormMapping*>> named; // (plugin, name)
+        for (const auto& m : c.mappings) {
+            if (m.sig == Signature("INFO"))
+                if (const auto at = c.indexByKey.find(m.source); at != c.indexByKey.end())
+                    if (auto name = voiceFileOverride(c.records[at->second].fields); !name.empty()) {
+                        named[{toLower(m.sourcePlugin), std::move(name)}].push_back(&m);
+                        continue;
+                    }
             if (m.sig == Signature("INFO") || m.sig == Signature("NPC_"))
                 moved[{m.sig, toLower(m.sourcePlugin), m.sourceObjectId}] = &m;
+        }
         const auto& idx = session.assets;
         // Collected first, copied in parallel, then listed in this order.
         struct Done {
@@ -590,7 +601,7 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
         for (const auto& rel : relocations) {
             const char* manifest = rel.manifest ? rel.manifest : lastManifest;
             lastManifest = manifest;
-            if (moved.empty())
+            if (moved.empty() && named.empty())
                 continue;
             const size_t plen = std::strlen(rel.prefix);
             for (const auto& e : idx.entries) {
@@ -608,24 +619,39 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
                     ok = next != std::string::npos;
                     fileStart = ok ? next + 1 : fileStart;
                 }
-                if (!ok || path.find('\\', fileStart) != std::string::npos || path.size() < fileStart + 9 ||
+                if (!ok)
+                    continue;
+                const std::string plugin = path.substr(plen, pluginEnd - plen);
+                auto copyFor = [&](const FormMapping& m, size_t nameEnd) { // the file's name up to there: the new FormID
+                    char id[16];
+                    std::snprintf(id, sizeof(id), "%08x", m.objectId);
+                    const std::string dest = std::string(rel.prefix) + toLower(m.outputPlugin) +
+                                             path.substr(pluginEnd, fileStart - pluginEnd) + id + path.substr(nameEnd);
+                    std::string destFs = dest;
+                    std::replace(destFs.begin(), destFs.end(), '\\', '/');
+                    jobs.push_back({&e, e.sources.size() - 1, r.directory / utf8ToPath(destFs)});
+                    done.push_back({manifest, rel.counter, dest, &path});
+                };
+                if (rel.sig == Signature("INFO") && !named.empty()) {
+                    // <name>_<response number>.<ext>
+                    const size_t dot = path.rfind('.'), bar = path.rfind('_');
+                    if (dot != std::string::npos && bar != std::string::npos && bar > fileStart && bar + 1 < dot &&
+                        std::all_of(path.begin() + static_cast<std::ptrdiff_t>(bar) + 1,
+                                    path.begin() + static_cast<std::ptrdiff_t>(dot),
+                                    [](char ch) { return ch >= '0' && ch <= '9'; }))
+                        if (const auto it = named.find({plugin, path.substr(fileStart, bar - fileStart)}); it != named.end())
+                            for (const auto* m : it->second)
+                                copyFor(*m, bar);
+                }
+                if (path.find('\\', fileStart) != std::string::npos || path.size() < fileStart + 9 ||
                     (path[fileStart + 8] != '_' && path[fileStart + 8] != '.'))
                     continue;
                 const std::string hex = path.substr(fileStart, 8);
                 if (!std::all_of(hex.begin(), hex.end(), [](char ch) { return std::isxdigit(static_cast<unsigned char>(ch)); }))
                     continue;
-                auto it = moved.find({rel.sig, path.substr(plen, pluginEnd - plen),
-                                      static_cast<uint32_t>(std::strtoul(hex.c_str(), nullptr, 16))});
-                if (it == moved.end())
-                    continue;
-                char id[16];
-                std::snprintf(id, sizeof(id), "%08x", it->second->objectId);
-                const std::string dest = std::string(rel.prefix) + toLower(it->second->outputPlugin) +
-                                         path.substr(pluginEnd, fileStart - pluginEnd) + id + path.substr(fileStart + 8);
-                std::string destFs = dest;
-                std::replace(destFs.begin(), destFs.end(), '\\', '/');
-                jobs.push_back({&e, e.sources.size() - 1, r.directory / utf8ToPath(destFs)});
-                done.push_back({manifest, rel.counter, dest, &path});
+                const auto it = moved.find({rel.sig, plugin, static_cast<uint32_t>(std::strtoul(hex.c_str(), nullptr, 16))});
+                if (it != moved.end())
+                    copyFor(*it->second, fileStart + 8);
             }
         }
         runCopies(idx, session.vfs, jobs, false);

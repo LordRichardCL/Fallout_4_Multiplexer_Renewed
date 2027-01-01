@@ -26,7 +26,7 @@
 
 namespace fo4mx {
 
-enum class PluginKind : uint8_t { ESM, ESP, ESL, LightESP, LightESM };
+enum class PluginKind : uint8_t { ESM, ESP, ESL, LightESP, LightESM, MediumESP, MediumESM };
 const char* pluginKindName(PluginKind k);
 
 // Whether a plugin can be folded into the compiled output.
@@ -84,7 +84,8 @@ struct PluginInfo {
     // active in the game, still a source when the last build compiled it. `name` has no ".ghost".
     bool ghosted = false;
     int32_t loadOrder = -1;     // position among active plugins
-    std::string loadOrderHex;   // "0A" or "FE 001"
+    std::string loadOrderHex;   // "0A", "FE 001" or "FD 02" (medium)
+    bool medium = false;        // the game loads it as a medium plugin (engine/MediumPlugins.hpp)
 
     std::vector<PluginIndex> masters; // resolved, kInvalidPlugin when missing
     std::vector<std::string> missingMasters;
@@ -283,6 +284,15 @@ public:
     std::vector<PluginInfo> plugins;
     std::vector<PluginIndex> loadOrder; // active plugins, final order
     std::vector<RecordInstance> records; // sorted by FormKey, then load order
+    // MediumMasters.dll: in the Data folder (and by which mod), and made for this game's version. The plugins with its
+    // flag that load as full ones all the same, and why.
+    struct MediumSupport {
+        bool installed = false;
+        bool works = false;
+        std::string source;
+    };
+    MediumSupport medium;
+    std::vector<std::pair<PluginIndex, std::string>> mediumAsFull;
     std::vector<TypeMismatch> typeMismatches; // overrides of another record type, left out of `records`
     std::vector<FormGroup> groups;
     StringPool strings;

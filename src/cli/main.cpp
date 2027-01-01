@@ -462,11 +462,13 @@ PipelineConfig makeConfig(const Args& a)
 void printDashboard(const Pipeline& p)
 {
     const auto& s = p.session();
-    size_t esm = 0, esp = 0, esl = 0;
+    size_t esm = 0, esp = 0, esl = 0, medium = 0;
     for (auto pi : s.loadOrder) {
         const auto& pl = s.plugins[pi];
         if (pl.isLight())
             ++esl;
+        else if (pl.medium)
+            ++medium;
         else if (pl.isMaster())
             ++esm;
         else
@@ -477,6 +479,8 @@ void printDashboard(const Pipeline& p)
     std::printf("  Plugins (active)    %s of %s\n", formatCount(s.loadOrder.size()).c_str(),
                 formatCount(s.plugins.size()).c_str());
     std::printf("  ESM / ESP / ESL     %zu / %zu / %zu\n", esm, esp, esl);
+    if (medium)
+        std::printf("  Medium              %zu\n", medium);
     std::printf("  Records             %s (%s unique forms)\n", formatCount(s.records.size()).c_str(),
                 formatCount(s.groups.size()).c_str());
     std::printf("  Archives            %s\n", formatCount(s.assets.archives.size()).c_str());
@@ -548,8 +552,8 @@ int cmdInfo(const Args& a)
     auto file = PluginFile::load(utf8ToPath(a.positional[0]));
     const auto& h = file.header();
     std::printf("Plugin:      %s\n", a.positional[0].c_str());
-    std::printf("Flags:       0x%08X%s%s%s\n", h.record.flags, h.isMasterFlagged() ? " ESM" : "",
-                h.isLightFlagged() ? " ESL" : "", h.isLocalized() ? " Localized" : "");
+    std::printf("Flags:       0x%08X%s%s%s%s\n", h.record.flags, h.isMasterFlagged() ? " ESM" : "",
+                h.isLightFlagged() ? " ESL" : "", h.isMediumFlagged() ? " Medium" : "", h.isLocalized() ? " Localized" : "");
     std::printf("Version:     %.2f  form version %u\n", static_cast<double>(h.version), h.record.formVersion);
     std::printf("Records:     %d  next object id %06X\n", h.numRecords, h.nextObjectId);
     std::printf("Author:      %s\n", h.author.c_str());
@@ -767,7 +771,8 @@ int cmdCrashLog(const Args& a)
                 !note.empty())
                 std::printf("%s\n", note.c_str());
     }
-    const auto report = diagnostics::translateCrashLog(text, map, {}, redirected);
+    const auto report =
+        diagnostics::translateCrashLog(text, map, {}, redirected, diagnostics::mediumPluginsBeside(file));
     std::printf("%s", diagnostics::formatCrashReport(report).c_str());
     std::error_code ec;
     const auto when = std::filesystem::last_write_time(file, ec);
@@ -992,8 +997,10 @@ int cmdStartupCheck(const Args& a)
     in.mcmLog = slurp(a.has("--mcm-log") ? utf8ToPath(a.get("--mcm-log")) : diagnostics::defaultMcmLog());
     if (a.has("--build"))
         in.exportRoot = utf8ToPath(a.get("--build"));
-    if (a.has("--f4se-log"))
+    if (a.has("--f4se-log")) {
         in.loadOrder = diagnostics::loadOrderFromF4seLog(slurp(utf8ToPath(a.get("--f4se-log"))));
+        diagnostics::addMediumPlugins(in.loadOrder, utf8ToPath(a.get("--f4se-log")));
+    }
     in.archiveLoaderLog = slurp(a.has("--archive-loader-log") ? utf8ToPath(a.get("--archive-loader-log"))
                                                                : diagnostics::defaultArchiveLoaderLog());
     std::filesystem::path gameDir;
@@ -1078,7 +1085,8 @@ std::string crashReadingAgainst(const std::filesystem::path& crashLog, const std
             note += "\n" + n;
     }
     return pathToUtf8(crashLog.filename()) + "\n" + note + "\n\n" +
-           diagnostics::formatCrashReport(diagnostics::translateCrashLog(text, map, {}, redirected));
+           diagnostics::formatCrashReport(diagnostics::translateCrashLog(text, map, {}, redirected,
+                                                                         diagnostics::mediumPluginsBeside(crashLog)));
 }
 
 // Two exports compared: what the later one changes for saves made with the earlier one.

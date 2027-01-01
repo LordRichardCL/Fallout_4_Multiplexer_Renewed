@@ -1,8 +1,10 @@
 #include "engine/ValidationEngine.hpp"
 
 #include "engine/Diagnosis.hpp"
+#include "engine/MediumPlugins.hpp"
 #include "engine/Normalizer.hpp"
 #include "engine/ParallelFor.hpp"
+#include "engine/SlotUsage.hpp"
 #include "esp/LayoutCheck.hpp"
 #include "esp/PluginFile.hpp"
 #include "util/Text.hpp"
@@ -108,13 +110,15 @@ ValidationReport ValidationEngine::validate(const Session& session, const Compil
     }
 
     // Load order slots after switching over: Fallout 4 loads at most 254 full (not ESL-flagged)
-    // plugins; the plugins that stay and every output that is not ESL-flagged share them.
+    // plugins; the plugins that stay and every output that is not ESL-flagged share them. Medium plugins
+    // (MediumMasters.dll) take none of them, but together they need the last one.
     {
         size_t full = 0, outputsFull = 0;
+        SlotUsage after;
         for (auto pi : session.loadOrder) {
             const auto& p = session.plugins[pi];
             if (p.active && !p.isLight() && !c.isCompiled(pi)) // an archive loader is ESL-flagged
-                ++full;
+                ++(p.medium ? after.medium : full);
         }
         for (const auto& op : c.outputs)
             if (!op.records.empty() && !op.light)
@@ -122,14 +126,19 @@ ValidationReport ValidationEngine::validate(const Session& session, const Compil
         const size_t total = full + outputsFull;
         const std::string counts = std::to_string(total) + " full plugins after switching over (" +
                                    std::to_string(full) + " that stay, " + std::to_string(outputsFull) +
-                                   " outputs); Fallout 4 loads at most 254";
-        if (total > 254)
+                                   " outputs); Fallout 4 loads at most " + std::to_string(after.fullLimit()) +
+                                   (after.medium ? " beside " + std::to_string(after.medium) + " medium plugin" +
+                                                       (after.medium == 1 ? "" : "s")
+                                                 : std::string());
+        if (total > after.fullLimit())
             v.fail(Severity::Error, "Load Order", counts + ". Lower the number of output plugins, or ESL-flag "
                                                   "some plugins that stay");
         else if (total > 240)
             v.fail(Severity::Warning, "Load Order", counts + ": little room is left");
         else
             v.pass();
+        if (const auto text = mediumWarning(session); !text.empty())
+            v.fail(Severity::Warning, "Load Order", text);
     }
 
     // Output plugins: masters and their order.

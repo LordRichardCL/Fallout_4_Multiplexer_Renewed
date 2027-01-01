@@ -201,6 +201,10 @@ std::string formatStartupCheck(const StartupCheck& check);
 // The load order the game had, from f4se.log: the plugin list F4SE writes with each save ("[0A] Mod.esp",
 // "[FE:012] Light.esl"). Empty lists when the log holds none.
 RuntimeLoadOrder loadOrderFromF4seLog(std::string_view text);
+// F4SE's list has no medium plugins (MediumMasters.dll): added from the MediumMasters.log beside f4se.log, or else
+// `fallback` (the scanned load order's).
+void addMediumPlugins(RuntimeLoadOrder& loadOrder, const std::filesystem::path& f4seLog,
+                      std::vector<std::string> fallback = {});
 // The load order to read a log's FormIDs with. F4SE writes the game's load order to f4se.log at each save and
 // load, so for the latest session's log (Papyrus.0.log, or any log not numbered Papyrus.N.log) that list is the
 // one the log was written with; otherwise, or when f4se.log lists none, `fallback` (the scanned load order,

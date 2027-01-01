@@ -1627,15 +1627,18 @@ TEST(plugin_summary_counts_every_plugin_once)
     s.add("ESP", "Eligible", 2);
     s.add("ESM", "Retained");
     s.add("ESL Flagged ESM", "Ineligible");
+    s.add("Medium ESP", "Ineligible");
+    s.add("Medium ESM", "Ineligible");
     s.add("ESP", "Inactive");
     s.add("ESP", "Error");
-    CHECK_EQ(s.total, size_t(10));
+    CHECK_EQ(s.total, size_t(12));
     CHECK_EQ(s.eligible.total + s.ineligible.total, s.total);
     CHECK(s.eligible.esl == 1 && s.eligible.eslFlaggedEsp == 3 && s.eligible.esp == 2 && s.eligible.esm == 0);
     CHECK(s.ineligible.esm == 2 && s.ineligible.eslFlaggedEsm == 1 && s.ineligible.esp == 2);
-    CHECK(s.retained == 1 && s.notEligibleIneligible == 1 && s.inactive == 1 && s.error == 1);
+    CHECK_EQ(s.ineligible.medium, size_t(2));
+    CHECK(s.retained == 1 && s.notEligibleIneligible == 3 && s.inactive == 1 && s.error == 1);
     for (const auto* c : {&s.eligible, &s.ineligible}) {
-        CHECK_EQ(c->esl + c->eslFlaggedEsp + c->esp + c->esm + c->other, c->total);
+        CHECK_EQ(c->esl + c->eslFlaggedEsp + c->esp + c->esm + c->medium + c->other, c->total);
         CHECK_EQ(c->other, size_t(0));
     }
     // From a real analysis: the same names the database stores.
