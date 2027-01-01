@@ -120,14 +120,22 @@ std::string CompilationEngine::outputFileName(const CompileOptions& options, int
     return options.outputPrefix + buf + ".esp";
 }
 
-std::vector<FormMapping> CompilationEngine::readFormMap(const std::filesystem::path& path)
+std::vector<FormMapping> CompilationEngine::readFormMap(const std::filesystem::path& path, std::vector<FormMapping>* kept,
+                                                        std::vector<FormMapping>* subLists)
 {
     std::vector<FormMapping> out;
     std::ifstream in(path);
     std::string line;
     while (std::getline(in, line)) {
-        if (line.empty() || line[0] == '#')
+        auto* to = &out;
+        if (kept && line.rfind("#kept\t", 0) == 0)
+            to = kept;
+        else if (subLists && line.rfind("#sublist\t", 0) == 0)
+            to = subLists;
+        else if (line.empty() || line[0] == '#')
             continue;
+        if (to != &out)
+            line.erase(0, line.find('\t') + 1);
         auto cols = split(line, '\t', false);
         if (cols.size() < 4)
             continue;
@@ -140,7 +148,7 @@ std::vector<FormMapping> CompilationEngine::readFormMap(const std::filesystem::p
             m.sig = Signature::fromString(cols[4]);
         if (cols.size() > 5)
             m.editorId = cols[5];
-        out.push_back(std::move(m));
+        to->push_back(std::move(m));
     }
     return out;
 }
@@ -2201,8 +2209,7 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
     // master lists all fit (tried from 1 up, doubling, then narrowed down); each try starts over.
     // The previous compilation's FormIDs, read once for every try (a large build has over a million).
     // With `reuse`, read once for all the rounds of a build too (the same file, unchanged since).
-    using PreviousMap = std::map<std::pair<std::string, uint32_t>, FormMapping>;
-    std::shared_ptr<const PreviousMap> previousHeld;
+    std::shared_ptr<const PreviousFormIds> previousHeld;
     if (std::error_code ec; !options.previousFormMap.empty() && std::filesystem::exists(options.previousFormMap, ec)) {
         const auto size = std::filesystem::file_size(options.previousFormMap, ec);
         const auto time = std::filesystem::last_write_time(options.previousFormMap, ec);
@@ -2210,11 +2217,13 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             reuse->formMapTime == time) {
             previousHeld = reuse->formMap;
         } else {
-            auto map = std::make_shared<PreviousMap>();
-            for (auto& m : readFormMap(options.previousFormMap))
-                (*map)[{toLower(m.sourcePlugin), m.sourceObjectId}] = std::move(m);
-            spdlog::info("Loaded {} FormID mappings from the previous compilation", map->size());
-            previousHeld = map;
+            auto ids = std::make_shared<PreviousFormIds>();
+            for (auto& m : readFormMap(options.previousFormMap, &ids->kept, &ids->subLists))
+                ids->map[{toLower(m.sourcePlugin), m.sourceObjectId}] = std::move(m);
+            spdlog::info("Loaded {} FormID mappings from the previous compilation, and {} FormIDs kept for records it "
+                         "did not write",
+                         ids->map.size(), ids->kept.size());
+            previousHeld = ids;
             if (reuse) {
                 reuse->formMapFile = options.previousFormMap;
                 reuse->formMapSize = size;
@@ -2223,8 +2232,25 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             }
         }
     }
-    static const PreviousMap kNoPrevious;
-    const PreviousMap& previous = previousHeld ? *previousHeld : kNoPrevious;
+    static const PreviousFormIds kNoPrevious;
+    const PreviousFormIds& previousIds = previousHeld ? *previousHeld : kNoPrevious;
+    const auto& previous = previousIds.map;
+    // Every FormID an earlier build gave out, by output (lowercase): a save can hold any of them, so none goes to
+    // another record. And those of records the previous build did not write, by record, for when one returns.
+    std::map<std::string, std::vector<uint32_t>> givenOut;
+    std::map<std::tuple<std::string, uint32_t, std::string>, std::vector<const FormMapping*>> earlier; // (.., sub-list)
+    {
+        for (const auto& [where, m] : previous)
+            givenOut[toLower(m.outputPlugin)].push_back(m.objectId);
+        for (const auto& m : previousIds.kept) {
+            givenOut[toLower(m.outputPlugin)].push_back(m.objectId);
+            earlier[{toLower(m.sourcePlugin), m.sourceObjectId, std::string()}].push_back(&m);
+        }
+        for (const auto& m : previousIds.subLists) {
+            givenOut[toLower(m.outputPlugin)].push_back(m.objectId);
+            earlier[{toLower(m.sourcePlugin), m.sourceObjectId, m.editorId}].push_back(&m);
+        }
+    }
     const size_t issuesBeforeAllocation = out.issues.size();
     auto allocate = [&](const int N) -> bool {
     out.issues.resize(issuesBeforeAllocation);
@@ -2465,9 +2491,20 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         auto it = previous.find({session.plugins[e.key.origin].key, e.key.objectId});
         return it == previous.end() ? nullptr : &it->second;
     };
+    // A new record the previous build did not write, or a sub-list: the places earlier builds gave it.
+    static const std::vector<const FormMapping*> kNowhere;
+    auto earlierFor = [&](const EmittedRecord& e) -> const std::vector<const FormMapping*>& {
+        if (!e.isNew || earlier.empty() || previousFor(e))
+            return kNowhere;
+        const bool made = e.madeFor.valid();
+        const FormKey& key = made ? e.madeFor : e.key;
+        auto it = earlier.find({session.plugins[key.origin].key, key.objectId, made ? e.editorId : std::string()});
+        return it == earlier.end() ? kNowhere : it->second;
+    };
     std::map<std::string, int> outputByName;
     for (int o = 0; o < N; ++o)
         outputByName[toLower(out.outputs[static_cast<size_t>(o)].name)] = o;
+    std::vector<int> earlierOutput(out.records.size(), -1); // where it goes back to if nothing speaks against it
     std::vector<int> previousOutput(out.records.size(), -1);
     for (uint32_t v = 0; v < out.records.size(); ++v)
         if (auto m = previousFor(out.records[v])) {
@@ -2477,6 +2514,11 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 if (out.records[v].patch || (it->second >= tierLo(v) && it->second < tierHi(v)))
                     pref[v] = it->second; // a record whose load tier changed moves (and is reported)
             }
+        } else {
+            for (const auto* k : earlierFor(out.records[v]))
+                if (auto it = outputByName.find(toLower(k->outputPlugin));
+                    it != outputByName.end() && it->second >= tierLo(v) && it->second < tierHi(v))
+                    pref[v] = earlierOutput[v] = it->second;
         }
 
     // Each output's light state in the previous build, from its installed plugin: -1 unknown, 0 full, 1 light.
@@ -2610,6 +2652,9 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                 int previousOf = -1;
                 for (auto v : members)
                     previousOf = std::max(previousOf, previousOutput[v]);
+                if (previousOf < 0) // all of it returns
+                    for (auto v : members)
+                        previousOf = std::max(previousOf, earlierOutput[v]);
                 if (previousOf >= (t == 0 ? 0 : K) && previousOf < tierEnd && previousOf != o) {
                     auto [kept, fresh] = keptMasters.try_emplace(previousOf);
                     if (fresh)
@@ -2821,29 +2866,49 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
             }
         }
         const uint32_t maxId = op.light ? kLightPluginMaxObjectId : 0x00FFFFFFu;
-        std::set<uint32_t> used;
+        std::vector<bool> used(size_t(maxId) + 1);
+        auto take = [&](EmittedRecord& e, const FormMapping& m) {
+            if (m.objectId < kFirstObjectId || m.objectId > maxId || used[m.objectId])
+                return false;
+            e.objectId = m.objectId;
+            used[m.objectId] = true;
+            return true;
+        };
         for (auto v : op.records) {
             auto& e = out.records[v];
-            if (!e.isNew) {
-                e.objectId = e.key.objectId;
-                continue;
-            }
-            if (auto m = previousFor(e); m && previousOutput[v] == e.output && m->objectId >= kFirstObjectId &&
-                                         m->objectId <= maxId && !used.count(m->objectId)) {
-                e.objectId = m->objectId;
-                used.insert(e.objectId);
-            } else {
-                e.objectId = 0;
-            }
+            e.objectId = e.isNew ? 0 : e.key.objectId;
+            if (auto m = previousFor(e); m && previousOutput[v] == e.output)
+                take(e, *m);
         }
+        for (auto v : op.records) // back again after a build without them, and sub-lists
+            if (auto& e = out.records[v]; e.isNew && !e.objectId)
+                for (const auto* m : earlierFor(e))
+                    if (iequals(m->outputPlugin, op.name) && take(e, *m))
+                        break;
+        // New ones: past every FormID an earlier build gave out, as long as there are others.
+        std::vector<bool> given = used;
+        if (const auto it = givenOut.find(toLower(op.name)); it != givenOut.end())
+            for (uint32_t id : it->second)
+                if (id <= maxId)
+                    given[id] = true;
         uint32_t next = kFirstObjectId;
+        auto nextFree = [&] {
+            while (next <= maxId && given[next])
+                ++next;
+            return next <= maxId;
+        };
+        bool usedBefore = false; // none is left but those (a light plugin has 2,048)
+        size_t taken = 0;
         for (auto v : op.records) {
             auto& e = out.records[v];
             if (!e.isNew || e.objectId)
                 continue;
-            while (used.count(next))
-                ++next;
-            if (next > maxId) {
+            if (!nextFree() && !usedBefore) {
+                usedBefore = true;
+                given = used;
+                next = kFirstObjectId;
+            }
+            if (!nextFree()) {
                 addIssue(Severity::Error, "FormID Allocation", op.name + " ran out of FormIDs");
                 break;
             }
@@ -2853,8 +2918,16 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
                                      session.formLabel(e.key) + " received a new FormID in " + op.name});
             }
             e.objectId = next;
-            used.insert(next++);
+            used[next] = given[next] = true;
+            ++next;
+            taken += usedBefore;
         }
+        if (taken)
+            addIssue(Severity::Info, "FormID Stability",
+                     op.name + " is a light plugin with few FormIDs left: " + std::to_string(taken) +
+                         " new record(s) got one that a record no longer in the build had. A save that still holds the "
+                         "old record (an item you carry, an object you moved) can show the new one in its place",
+                     FormKey{}, op.name);
     }
 
     constexpr size_t kStabilityListed = 100;
@@ -3448,6 +3521,45 @@ CompiledOutput CompilationEngine::compile(Session& session, const CompileOptions
         lost.objectId = m.objectId;
         lost.editorId = m.editorId;
         out.lostFromPrevious.push_back(std::move(lost));
+    }
+    // FormIDs for the next build to leave alone: every one an earlier build gave out that is not in use now.
+    {
+        std::map<std::string, std::unordered_set<uint32_t>> inUse; // by output, lowercase
+        for (const auto& op : out.outputs) {
+            auto& ids = inUse[toLower(op.name)];
+            for (auto v : op.records)
+                if (out.records[v].isNew)
+                    ids.insert(out.records[v].objectId);
+        }
+        auto free = [&](const FormMapping& m) {
+            const auto it = inUse.find(toLower(m.outputPlugin));
+            return it == inUse.end() || !it->second.count(m.objectId);
+        };
+        for (const auto& [where, m] : previous)
+            if (free(m))
+                out.keptFormIds.push_back(m);
+        for (const auto& m : previousIds.kept)
+            if (free(m))
+                out.keptFormIds.push_back(m);
+        for (const auto& e : out.records) {
+            if (!e.madeFor.valid())
+                continue;
+            FormMapping m;
+            m.source = e.madeFor;
+            m.sourcePlugin = session.pluginName(e.madeFor.origin);
+            m.sourceObjectId = e.madeFor.objectId;
+            m.output = e.output;
+            m.outputPlugin = out.outputName(e.output);
+            m.objectId = e.objectId;
+            m.sig = e.sig;
+            m.editorId = e.editorId;
+            out.subListFormIds.push_back(std::move(m));
+        }
+        for (const auto& m : previousIds.subLists)
+            if (free(m))
+                out.subListFormIds.push_back(m);
+        if (!out.keptFormIds.empty())
+            spdlog::info("{} FormIDs of records no longer written stay reserved for them", out.keptFormIds.size());
     }
     for (auto pi : out.compiledPlugins) {
         const auto& p = session.plugins[pi];

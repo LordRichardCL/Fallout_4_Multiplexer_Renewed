@@ -225,6 +225,16 @@ struct FormMapping {
     std::string editorId;
 };
 
+// The FormIDs of the build before this one, from its Multiplexer_FormMap.tsv.
+struct PreviousFormIds {
+    std::map<std::pair<std::string, uint32_t>, FormMapping> map; // its new records, by plugin (lowercase) and ID
+    // FormIDs of records that builds before it wrote and it did not ("#kept" lines). A save can still name them, so
+    // no other record gets them, and the record gets its own back when its plugin returns.
+    std::vector<FormMapping> kept;
+    // Its sub-lists ("#sublist" lines): the source is the leveled list, the editor ID the sub-list's.
+    std::vector<FormMapping> subLists;
+};
+
 struct CompileIssue {
     Severity severity = Severity::Warning;
     std::string category;
@@ -324,6 +334,10 @@ struct CompiledOutput {
         std::string editorId;
     };
     std::vector<LostRecord> lostFromPrevious;
+    // For the next build, as in PreviousFormIds: FormIDs earlier builds gave to records this one does not write, and
+    // the sub-lists' (those of this build, and those earlier builds had).
+    std::vector<FormMapping> keptFormIds;
+    std::vector<FormMapping> subListFormIds;
     size_t sourceRecords = 0;      // instances in compiled plugins
     size_t retainedWins = 0;       // overrides left to retained plugins
     size_t identicalToRetained = 0;
@@ -368,7 +382,7 @@ struct CompileReuse {
     std::filesystem::path formMapFile;
     uintmax_t formMapSize = 0;
     std::filesystem::file_time_type formMapTime{};
-    std::shared_ptr<const std::map<std::pair<std::string, uint32_t>, FormMapping>> formMap;
+    std::shared_ptr<const PreviousFormIds> formMap;
     // Where the automatic output count's search starts: the previous build's count (set by the caller), then
     // each round's result for the next round.
     int outputCountHint = 0;
@@ -385,7 +399,9 @@ public:
     static std::string outputFileName(const CompileOptions& options, int index);
     // Multiplexer_Patch.esp, Multiplexer_Patch_2.esp, ...
     static std::string patchFileName(const CompileOptions& options, int index);
-    static std::vector<FormMapping> readFormMap(const std::filesystem::path& path);
+    // The build's new records. With `kept` and `subLists`, those lines too (PreviousFormIds).
+    static std::vector<FormMapping> readFormMap(const std::filesystem::path& path, std::vector<FormMapping>* kept = nullptr,
+                                                std::vector<FormMapping>* subLists = nullptr);
 };
 
 } // namespace fo4mx

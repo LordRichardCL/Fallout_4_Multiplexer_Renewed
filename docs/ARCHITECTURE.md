@@ -221,6 +221,8 @@ References from each emitted record to other **new** records form a graph. Tarja
 
 Then one constraint is enforced in dependency order: **a record may only live in an output at or after every output it references**. Output plugins can only reference their masters, and masters must load first. This makes the output master graph acyclic by construction. When a previous `Multiplexer_FormMap.tsv` exists, each record prefers its previous output and object id. A move forced by new dependencies is reported as a FormID-stability warning.
 
+An object ID an earlier build gave out is not given to another record, because a save can still name it. The map carries the ones not in use as `#kept` lines (and the sub-lists of leveled lists as `#sublist` lines); every other reader skips them as comments. In each output, records of the previous build take their IDs first, then records that return take theirs, then new ones take IDs never used before. Only a light output with none of those left reuses old ones, with a *FormID Stability* info line.
+
 ### FormID translation and materialisation
 
 Each output gets:

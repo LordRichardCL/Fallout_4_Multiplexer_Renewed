@@ -3,6 +3,8 @@
 #include "PipelineFixtures.hpp"
 #include "Test.hpp"
 
+#include <random>
+
 using namespace fo4mx;
 using namespace fo4mx::fixtures;
 
@@ -1085,6 +1087,188 @@ TEST(lookups_through_one_name_share_an_output)
     auto together = outputsOf(true);
     CHECK_EQ(together["ModK_Keyword"], together["ModK_Item"]);
     CHECK_EQ(together["ModK_Item"], split["ModK_Item"]);
+}
+
+// A save can hold the FormID of a record whose mod has left the build: no other record gets it, in any later build,
+// and the record gets it back when its mod returns.
+TEST(formids_of_removed_records_are_not_given_to_others)
+{
+    namespace fs = std::filesystem;
+    auto root = buildInstall("freedids");
+    auto data = root / "Game" / "Data";
+    std::map<std::string, uint32_t> keywords = {{"ModX", 1}, {"ModY", 1}, {"ModZ", 1}}; // how many each mod has
+    auto install = [&](const std::string& mod, uint32_t count) {
+        std::vector<Record> records;
+        for (uint32_t i = 0; i < count; ++i)
+            records.push_back(record("KYWD", 0x01000800 + i, {zs("EDID", mod + "_Keyword" + std::to_string(i))}));
+        writePlugin(data / (mod + ".esp"), {"Fallout4.esm"}, records);
+    };
+    auto cfg = configFor(root);
+    cfg.exportOptions.outputDirectory = data; // installed: the next build reads its FormID map
+    cfg.compile.outputCount = 1;
+    std::string map;
+    size_t reused = 0;
+    auto build = [&](const std::vector<std::string>& mods) { // editor ID -> object ID
+        std::string list = "*ModA.esp\n*ModB.esp\n*ModC.esp\n";
+        for (const auto& [m, count] : keywords)
+            fs::remove(data / (m + ".esp")); // a compiled plugin only switched off is still read
+        for (const auto& m : mods) {
+            install(m, keywords.at(m));
+            list += "*" + m + ".esp\n";
+        }
+        writeFile(root / "plugins.txt", list);
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        const auto& c = *p.compiledOutput();
+        std::map<std::string, uint32_t> ids;
+        for (const auto& m : c.mappings)
+            ids[m.editorId] = m.objectId;
+        std::set<uint32_t> distinct;
+        for (const auto& [name, id] : ids)
+            distinct.insert(id);
+        CHECK_EQ(distinct.size(), ids.size());
+        reused = 0;
+        for (const auto& is : c.issues)
+            reused += is.category == "FormID Stability" && is.message.find("few FormIDs left") != std::string::npos;
+        map = slurp(p.exportOutputs().formMap);
+        return ids;
+    };
+    const auto first = build({"ModX"});
+    const uint32_t x = first.at("ModX_Keyword0");
+    CHECK(map.find("#kept") == std::string::npos);
+
+    const auto second = build({"ModY"});
+    const uint32_t y = second.at("ModY_Keyword0");
+    CHECK(y != x);
+    CHECK_EQ(second.at("ModA_Gun"), first.at("ModA_Gun"));
+    CHECK(map.find("#kept\tModX.esp\t000800\t") != std::string::npos);
+    // Only the next build reads those lines.
+    writeFile(root / "map.tsv", map);
+    for (const auto& m : CompilationEngine::readFormMap(root / "map.tsv"))
+        CHECK(m.sourcePlugin != "ModX.esp");
+
+    // Still so two builds later, and a build with nothing changed writes the same map.
+    const std::string before = map;
+    CHECK(build({"ModY"}) == second);
+    CHECK_EQ(map, before);
+    const uint32_t z = build({"ModY", "ModZ"}).at("ModZ_Keyword0");
+    CHECK(z != x && z != y);
+
+    const auto back = build({"ModX", "ModY", "ModZ"});
+    CHECK_EQ(back.at("ModX_Keyword0"), x);
+    CHECK_EQ(back.at("ModY_Keyword0"), y);
+    CHECK_EQ(back.at("ModZ_Keyword0"), z);
+    CHECK(map.find("#kept") == std::string::npos);
+
+    // A light output has 2,048: when no others are left, they are given out again, and the report says so.
+    for (const auto& entry : fs::directory_iterator(data))
+        if (entry.path().filename().string().rfind("Dummy_Plugin_", 0) == 0 ||
+            entry.path().filename().string().rfind("Multiplexer_", 0) == 0)
+            fs::remove_all(entry.path());
+    cfg.compile.lightOutputsWhenPossible = true;
+    cfg.compile.lightHeadroom = 0;
+    keywords = {{"ModX", 2000}, {"ModY", 100}};
+    build({"ModX"});
+    CHECK_EQ(reused, size_t(0));
+    const auto full = build({"ModY"});
+    CHECK_EQ(reused, size_t(1));
+    for (const auto& [name, id] : full)
+        CHECK(id >= 0x800 && id <= 0xFFF);
+}
+
+// Mods added, removed, updated and moved between outputs at random, build after build: a FormID never changes the
+// record it names, and every reference in the written plugins is to the record it was made for.
+TEST(random_builds_never_give_a_formid_to_another_record)
+{
+    namespace fs = std::filesystem;
+    using Place = std::pair<std::string, uint32_t>; // plugin, object ID
+    for (unsigned seed = 1; seed <= 6; ++seed) {
+        std::mt19937 rng(seed);
+        auto pick = [&](unsigned n) { return static_cast<unsigned>(rng() % n); };
+        auto root = buildInstall("randombuilds" + std::to_string(seed));
+        auto data = root / "Game" / "Data";
+        auto cfg = configFor(root);
+        cfg.exportOptions.outputDirectory = data; // installed
+        cfg.exportOptions.writeZip = false;
+        cfg.compile.acceptFormIdChanges = true;
+        cfg.compile.outputCount = 1 + static_cast<int>(pick(4));
+        cfg.compile.lightOutputsWhenPossible = pick(2) == 0;
+        cfg.compile.esmOutputs = pick(2) == 0;
+        cfg.compile.strategy = AllocationStrategy::UserDefined;
+        struct Mod {
+            std::string file;
+            bool esm = false, installed = true;
+            std::map<uint32_t, bool> records; // object ID -> a form list of the keywords and lists before it
+        };
+        std::vector<Mod> mods(7);
+        for (size_t m = 0; m < mods.size(); ++m) {
+            mods[m].esm = pick(3) == 0;
+            mods[m].installed = pick(3) != 0;
+            mods[m].file = "Rnd" + std::to_string(m) + (mods[m].esm ? ".esm" : ".esp");
+            for (uint32_t i = 0, n = 3 + pick(20); i < n; ++i)
+                mods[m].records[0x800 + i] = i && pick(2);
+            cfg.compile.rules.push_back({mods[m].file, 1 + static_cast<int>(pick(4))});
+        }
+        auto editorId = [](const Mod& mod, uint32_t id) { return mod.file + "_" + std::to_string(id); };
+        auto listed = [](const Mod& mod, uint32_t id) { // the record a form list names
+            const auto at = static_cast<size_t>(std::distance(mod.records.begin(), mod.records.find(id)));
+            return std::next(mod.records.begin(), static_cast<std::ptrdiff_t>(id * 7 % at))->first;
+        };
+        std::map<Place, Place> owner; // in an output -> in its mod
+        for (int round = 0; round < 6; ++round) {
+            std::string masters, others;
+            for (const auto& mod : mods) {
+                fs::remove(data / mod.file);
+                if (!mod.installed)
+                    continue;
+                std::vector<Record> records;
+                for (const auto& [id, list] : mod.records) {
+                    std::vector<Subrecord> subs{zs("EDID", editorId(mod, id))};
+                    if (list)
+                        subs.push_back(u32("LNAM", 0x01000000 | listed(mod, id)));
+                    records.push_back(record(list ? "FLST" : "KYWD", 0x01000000 | id, subs));
+                }
+                writePlugin(data / mod.file, {"Fallout4.esm"}, records, mod.esm ? ESM : 0);
+                (mod.esm ? masters : others) += "*" + mod.file + "\n";
+            }
+            writeFile(root / "plugins.txt", masters + others + "*ModA.esp\n*ModB.esp\n*ModC.esp\n");
+            Pipeline p(cfg);
+            p.scan();
+            p.analyse();
+            CHECK(p.compile());
+            std::map<Place, Place> now; // in its mod -> in an output
+            for (const auto& m : p.compiledOutput()->mappings) {
+                const Place at{m.outputPlugin, m.objectId}, source{m.sourcePlugin, m.sourceObjectId};
+                CHECK(owner.emplace(at, source).first->second == source);
+                now[source] = at;
+            }
+            OutputSet out(p.exportOutputs().pluginFiles);
+            CHECK_EQ(p.validation()->errors, uint64_t(0));
+            for (const auto& mod : mods)
+                for (const auto& [id, list] : mod.records) {
+                    if (!mod.installed)
+                        continue;
+                    const auto* written = out.byEditorId(editorId(mod, id));
+                    CHECK(written != nullptr);
+                    CHECK(out.identity(*written) == now.at({mod.file, id}));
+                    if (list)
+                        CHECK(out.resolve(*written, loadLE<uint32_t>(written->record.find(Signature("LNAM"))->data.data())) ==
+                              now.at({mod.file, listed(mod, id)}));
+                }
+            for (auto& mod : mods) { // the next round's changes
+                if (pick(4) == 0)
+                    mod.installed = !mod.installed;
+                if (pick(3) == 0)
+                    mod.records[mod.records.rbegin()->first + 1] = pick(2);
+                if (pick(4) == 0)
+                    mod.records.erase(std::prev(mod.records.end()));
+            }
+            if (pick(4) == 0)
+                cfg.compile.outputCount = 1 + static_cast<int>(pick(4));
+        }
+    }
 }
 
 TEST(rebuilds_keep_the_formids_of_the_build_in_use)

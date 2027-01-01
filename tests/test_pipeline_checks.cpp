@@ -2097,6 +2097,39 @@ TEST(leveled_list_over_the_games_limit_is_split)
     }
 }
 
+// A sub-list keeps its FormID when mods come and go: a save can hold it, and no new record gets it.
+TEST(sub_lists_keep_their_formids)
+{
+    auto root = buildBigList("lvsplitids", "LVLI");
+    auto cfg = configFor(root);
+    cfg.exportOptions.outputDirectory = root / "Game" / "Data"; // installed
+    auto build = [&] {
+        Pipeline p(cfg);
+        p.scan();
+        p.analyse();
+        CHECK(p.compile());
+        std::vector<FormMapping> made;
+        const auto records = CompilationEngine::readFormMap(p.exportOutputs().formMap, nullptr, &made);
+        std::map<std::string, std::pair<std::string, uint32_t>> ids; // the sub-lists'
+        for (const auto& m : made) {
+            CHECK(m.sig == Signature("LVLI"));
+            ids.emplace(m.editorId, std::pair(m.outputPlugin, m.objectId)); // this build's come before earlier ones
+            for (const auto& r : records)
+                CHECK(!(r.outputPlugin == m.outputPlugin && r.objectId == m.objectId));
+        }
+        return ids;
+    };
+    const auto first = build();
+    CHECK_EQ(first.size(), size_t(2));
+    std::vector<Record> words;
+    for (uint32_t i = 0; i < 40; ++i)
+        words.push_back(record("KYWD", 0x01000800 + i, {zs("EDID", "New" + std::to_string(i))}));
+    // Before the list in the load order, so its records are numbered first.
+    writePlugin(root / "Game" / "Data" / "AddedMod.esm", {"Fallout4.esm"}, words, ESM);
+    writeFile(root / "plugins.txt", "*AddedMod.esm\n" + slurp(root / "plugins.txt"));
+    CHECK(build() == first);
+}
+
 // A mod whose entry names a record that does not exist is kept out for it, whether the entry is in the list or in a
 // sub-list, and the finding names the list; without that mod the list fits.
 TEST(broken_entry_in_a_split_leveled_list_keeps_only_its_mod_out)

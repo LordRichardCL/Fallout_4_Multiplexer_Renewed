@@ -14,6 +14,7 @@ Recent changes in plain words, newest first. The [User Guide](USER_GUIDE.md) has
 - **Move precombined new cells (experimental, off by default):** new interior cells can compile with their precombined meshes. **More → Cells to Walk Through** lists each one with the console command to go there.
 - **Merge NPCs and other whole records (experimental, off by default).**
 - **Leveled lists that always load:** the game reads at most 255 entries of a leveled list. A longer merged list is now split into sub-lists, so every mod's items stay in, about as likely as before.
+- **Safer saves when mods come and go:** a removed mod's FormIDs are never given to another mod, and a mod that returns gets its own back.
 - **No more silent lines:** dialogue that names its own voice file keeps its voice after compiling. Run Update Build once to get it.
 - **Medium plugins:** with the optional mod Medium Masters installed, the app counts and numbers them as the game does.
 - **What the game was doing, by name:** for Fallout 4 1.10.163, the Load Monitor and crash log readings name the game's own functions.

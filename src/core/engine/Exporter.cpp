@@ -915,9 +915,22 @@ ExportResult Exporter::write(const Session& session, const CompiledOutput& c, co
     r.formMap = r.directory / "Multiplexer_FormMap.tsv";
     std::string map = "# Fallout 4 Multiplexer Renewed FormID map v1\n"
                       "#source_plugin\tsource_object_id\toutput_plugin\toutput_object_id\tsignature\teditor_id\n";
-    for (const auto& m : c.mappings)
-        map += m.sourcePlugin + "\t" + formatFormId(m.sourceObjectId).substr(2) + "\t" + m.outputPlugin + "\t" +
+    auto mapRow = [&](const char* start, const FormMapping& m) {
+        map += start + m.sourcePlugin + "\t" + formatFormId(m.sourceObjectId).substr(2) + "\t" + m.outputPlugin + "\t" +
                formatFormId(m.objectId).substr(2) + "\t" + m.sig.str() + "\t" + m.editorId + "\n";
+    };
+    for (const auto& m : c.mappings)
+        mapRow("", m);
+    // Comments to everything but the next build (PreviousFormIds).
+    if (!c.subListFormIds.empty())
+        map += "# Sub-lists made for the leveled list named first.\n";
+    for (const auto& m : c.subListFormIds)
+        mapRow("#sublist\t", m);
+    if (!c.keptFormIds.empty())
+        map += "# FormIDs earlier builds gave to records this one does not have. A save can still hold them, so no other "
+               "record gets them.\n";
+    for (const auto& m : c.keptFormIds)
+        mapRow("#kept\t", m);
     writeText(r.formMap, map);
 
     // What this build compiled, installed with its outputs: the next build reads the plugins in it as

@@ -1436,7 +1436,7 @@ The game keeps a leveled list's length in one byte. Ten functions of 1.10.163 re
 - One-entry lists: the entries of a level go into a sub-list, and the main list names it as many times as keeps that level's share. More than 255 in one level: several sub-lists of equal size. Entries in a sub-list have level 1; the main list's entry holds the real level.
 - *Use All* lists: the last entries go into *Use All* sub-lists, each named once.
 - The main list has about 200 entries. Adding to a list in game (scripts, RobCo Patcher) needs free places: the game does not check for 255.
-- The sub-lists are new records of an output. They are in no plugin, so the FormID map does not list them; every other record keeps its FormID. For lists the conflict resolution patch merges, they are in an output that the patch has as a master.
+- The sub-lists are new records of an output. They are in no plugin, so the FormID map names them by their leveled list, in `#sublist` lines that only the next build reads: a rebuild gives them the same FormIDs, and every other record keeps its own. For lists the conflict resolution patch merges, they are in an output that the patch has as a master.
 
 **What differs from one long list:** in lists that use all levels, the levels' shares are whole entries of about 200, so an item's chance moves by 1 to 8% on average (measured on made-up lists of 280 to 340 entries), and one that is alone at its level can come up about half as often again. What a script adds counts for a little more (the main list is shorter), and something that removes an item by name does not find it in a sub-list.
 
